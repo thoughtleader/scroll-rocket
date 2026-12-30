@@ -4,6 +4,8 @@ import { clamp, lerp, smooth, wrap } from '../core/math';
 import { BELLY, STEP } from '../core/physics';
 import { ORBIT_STAYS, orbitLeaves } from '../core/orbit';
 import { type Fx, NO_FX } from '../core/state';
+import { extrasOn } from '../core/extras';
+import { SCORCH_MAX, scorchStep } from '../core/wear';
 import { SMOKE } from './particles';
 import type { Rig } from './rig';
 
@@ -168,6 +170,8 @@ export function createFlight(r: Rig) {
     // Heat: it builds with speed through the air and goes when it turns upright.
     const target = ship.stage === 'flop' ? clamp((ship.vy / Math.max(1, ship.vTerm) - 0.2) / 0.7, 0, 1) * Math.sqrt(e) : 0;
     ship.plasmaCur += (target - ship.plasmaCur) * Math.min(1, dt * (ship.stage === 'flop' ? 4 : 18));
+    // The heat marks its tiles as it burns: each flight home leaves a little more, for the visit.
+    if (extrasOn()) ship.scorch = scorchStep(ship.scorch, ship.scorchTo, ship.plasmaCur, dt);
     // The nose-and-tail thrusters that swing it round (thin air only).
     const turn = wrap(BELLY - ship.ang);
     if (ship.stage === 'flop' && e < 0.7 && Math.abs(turn) > 12 && t - ship.rcsT.r > 55) {
@@ -200,6 +204,7 @@ export function createFlight(r: Rig) {
     if (ship.orbit.on && !orbitLeaves(ship.orbit, ship.x, scrollTarget.pos.r, world.dims.cw)) return false;
     ship.stowWaitT = -1;
     if (!seq.askLand()) return false; // the arms are busy (never, without a booster)
+    ship.scorchTo = Math.min(SCORCH_MAX, ship.scorch + 1);
     ship.phase = 'land'; ship.arc.s = 1; ship.orbit.on = false; ship.homeSize = ship.shown; ship.goAround = false; ship.landWanted = false; ship.touched = false; ship.thrNow = 0; ship.acc = 0; ship.man = null; ship.fxNow = NO_FX; ship.xf.ph = 0; ship.xf.want = 0;
     logEv(t, `land begins (${ship.landWhy}${ship.landQuick ? ', quick' : ''}) scrollY=${Math.round(scrollY)} max=${Math.round(mind.maxScroll)} userAge=${Math.round(t - mind.userT)} navAge=${Math.round(t - mind.navT)}`);
     ship.x0 = ship.x; ship.y0 = ship.y; ship.anchorY = thumb(); ship.landT = t;

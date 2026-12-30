@@ -21,6 +21,8 @@ const AWAY = 1.6;
 const MARK = -0.95, BURN = 1.9;
 /** Coming in: how many times the slow pace at most and the speed (px/s) that may be, the share of it the engine takes off a second, how much of it goes on the first burn, and seconds to turn end for end. */
 const FAST = 3.4, FAST_PX = 175, BRAKE = 0.32, FIRST_BURN = 0.55, FLIP = 0.9;
+/** A planet spun up by a scroll carries it round quicker: this share of what the moons gain, coming on and going off over these seconds. */
+const WHIRL = 0.45, WHIRL_UP = 0.7, WHIRL_DOWN = 1.6;
 /** How hard the orbit is pulled after the planet, px/s2, and how quickly it swings into a new lie, 1/s. */
 const PULL = 190, SWING = 1.5;
 
@@ -42,13 +44,17 @@ export type Orbit = Lie & {
   flip: number; tail: 0 | 1; dir: number;
   /** It wants to go home: round to the near side, quicker. */
   hurry: boolean;
+  /** Something has hold of it, or it is getting away: this much off or on its pace (`tug` is where that is heading). */
+  held: number; tug: number;
+  /** How many times its own pace the planet's spin has it going at (1 with the page still). */
+  quick: number;
 };
 /** Nobody touching the page sends it home after a while; round a planet it stays this many times as long, or it would never see its orbit over the poles. */
 export const ORBIT_STAYS = 2.5;
 
 export const createOrbit = (): Orbit => ({
   on: false, th: JOIN, pass: 0, ...FIRST, want: { ...FIRST }, v: { far: 0, inc: 0, ax: 0 }, cx: 0, cy: 0, cvx: 0, cvy: 0, burn: 0, next: 3, thrust: 0, z: 0, vz: 0, age: 0,
-  pace: 1, came: 1, flip: 0, tail: 0, dir: 0, hurry: false,
+  pace: 1, came: 1, flip: 0, tail: 0, dir: 0, hurry: false, held: 0, tug: 0, quick: 1,
 });
 
 /** The angle of the far end: the point of the orbit farthest to the left, as it lies. */
@@ -77,8 +83,11 @@ export function orbitStart(o: Orbit, ship: { x: number; y: number; vx: number; v
   o.cx = ship.x - p.x; o.cy = ship.y - p.y; o.cvx = ship.vx - p.vx; o.cvy = ship.vy - p.vy;
 }
 
-/** `h` seconds on round a planet at (x, y) of radius `r`; the orbit itself moves no faster than `top` px/s. Returns the ship's place, speed and attitude. `rnd` picks the next orbit. */
-export function orbitMove(o: Orbit, h: number, x: number, y: number, r: number, top: number, rnd: () => number = Math.random) {
+/**
+ * `h` seconds on round a planet at (x, y) of radius `r`; the orbit itself moves no faster than `top` px/s. Returns the ship's place, speed and attitude.
+ * `rnd` picks the next orbit; `whirl` is how many times their resting pace the planet's moons go round at (a scroll spins it up).
+ */
+export function orbitMove(o: Orbit, h: number, x: number, y: number, r: number, top: number, rnd: () => number = Math.random, whirl = 1) {
   o.age += h;
   // after the planet: up to speed, along, and down again so as to stop on it
   const ex = x - o.cx, ey = y - o.cy, d = Math.hypot(ex, ey), go = Math.min(top, 3 * d, Math.sqrt(1.3 * PULL * d)) / Math.max(d, 1e-6);
@@ -87,7 +96,11 @@ export function orbitMove(o: Orbit, h: number, x: number, y: number, r: number, 
   const chasing = Math.hypot(o.cvx, o.cvy) > sped + 0.3 * PULL * h ? 1 : 0;
   // round it goes; each time it comes into view in front of the planet is a pass
   const phase = () => wrap((o.th - farEnd(o)) / DEG) * DEG, before = phase();
-  o.th = (o.th + orbitPoint(o, r, o.pace * (o.hurry ? 2.6 : 1)).w * h) % TAU;
+  o.held += (o.tug - o.held) * (1 - Math.exp(-h / 0.22));
+  const quick = 1 + WHIRL * Math.max(0, whirl - 1);
+  o.quick += (quick - o.quick) * (1 - Math.exp(-h / (quick > o.quick ? WHIRL_UP : WHIRL_DOWN)));
+  const going = o.pace * (1 + o.held) * o.quick;
+  o.th = (o.th + orbitPoint(o, r, going * (o.hurry ? 2.6 : 1)).w * h) % TAU;
   const came = before < MARK && phase() >= MARK && before > MARK - 1;
   if (came) o.pass++;
   // the passes: two to brake on, two to swing up over the poles, then a small change every one or two (if it is where it should be by then)
@@ -106,11 +119,16 @@ export function orbitMove(o: Orbit, h: number, x: number, y: number, r: number, 
   if (braking) o.pace = Math.max(aim, o.pace - BRAKE * o.came * h);
   const lit = Math.max(chasing, braking ? 1 : 0, o.burn > 0 ? smooth(clamp(o.burn / 0.4, 0, 1)) : 0);
   o.thrust += clamp(lit - o.thrust, -h / 0.35, h / 0.25);
-  const p = orbitPoint(o, r, o.pace), vx = o.cvx + p.vx, vy = o.cvy + p.vy, was = o.dir;
+  const p = orbitPoint(o, r, going), vx = o.cvx + p.vx, vy = o.cvy + p.vy, was = o.dir;
   o.z = p.z; o.vz = p.vz; o.dir = heading(vx, vy);
   // `turn` is how far the way it goes has swung round in this step, deg: the ship swings with it
   return { x: o.cx + p.x, y: o.cy + p.y, vx, vy, turn: wrap(o.dir - was), a: o.dir + 180 * smooth(o.flip) };
 }
+
+/** Down to its slow pace and nose first, with no call home: there is time now for what it unfolds, and for a visitor. */
+export const orbitSettled = (o: Orbit) => o.on && o.pace === 1 && o.flip === 0 && !o.hurry && o.pass >= 2;
+/** A pull on it from outside: `tug` below 0 holds it back, above 0 is the dash it gets away with (it lights its engine), 0 lets it be. */
+export function orbitTug(o: Orbit, tug: number) { o.tug = tug; if (tug > 0) o.burn = Math.max(o.burn, BURN); }
 
 /** It can leave for home from here: on the near side or well out to the left, in view and clear of the window's edge at `right`. */
 export const orbitLeaves = (o: Orbit, x: number, r: number, right: number) => (o.z > 0 || x < o.cx - 1.4 * r) && x < right - 24;

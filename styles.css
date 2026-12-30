@@ -109,6 +109,9 @@ html[data-rocket-flying] .rocket-pill__icon { visibility: hidden; }
 .rocket__steel-base { stop-color: color-mix(in oklab, var(--muted) 58%, var(--paper)); }
 .rocket__steel-hi { stop-color: color-mix(in oklab, var(--muted) 14%, white); }
 .pad__steel { fill: color-mix(in oklab, var(--muted) 84%, var(--ink)); }
+/* What a flight home through the air leaves on the ship's tiles (RocketArt ShipWear; --ship-wear says how much shows). */
+.rocket__ash { fill: color-mix(in oklab, var(--paper) 78%, var(--muted)); }
+.rocket__grey { fill: color-mix(in oklab, var(--muted) 88%, var(--paper)); }
 /* Fuelling (the flight sets html[data-rocket-fuel] while the vapor boils off): a faint tanking shiver on the pad rocket. */
 @media (prefers-reduced-motion: no-preference) {
   html[data-rocket-fuel] .rocket-pill__icon { animation: rocket-tank 0.37s linear infinite; }

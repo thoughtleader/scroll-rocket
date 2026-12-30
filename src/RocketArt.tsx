@@ -32,11 +32,40 @@ function Steel({ id, x0, x1 }: { id: string; x0: number; x1: number }) {
   );
 }
 
+/**
+ * What its flights home have left on the tiles facing us (the 3D hull paints the like, rocketParts3d scorch): streaks down its length, most of them toward the nose, ash white
+ * and grey. A streak is [x, top, bottom, half width]; it comes in over flight `k` + 1 (--ship-wear, 0 to 3).
+ */
+const SCORCH: { k: number; tone: 'ash' | 'grey'; alpha: number; at: [number, number, number, number] }[] = [
+  { k: 0, tone: 'ash', alpha: 0.5, at: [11.4, 2.4, 7.2, 1] }, { k: 0, tone: 'grey', alpha: 0.65, at: [9, 4.5, 12.5, 0.45] },
+  { k: 0, tone: 'grey', alpha: 0.6, at: [15.2, 6.5, 17, 0.45] }, { k: 0, tone: 'grey', alpha: 0.6, at: [8.1, 10, 18, 0.35] },
+  { k: 1, tone: 'ash', alpha: 0.45, at: [14, 3.8, 8.6, 0.5] }, { k: 1, tone: 'grey', alpha: 0.6, at: [10.4, 15.2, 21.5, 0.45] },
+  { k: 1, tone: 'grey', alpha: 0.6, at: [13.6, 15.5, 23, 0.4] }, { k: 1, tone: 'grey', alpha: 0.55, at: [16.6, 9, 15.5, 0.35] },
+  { k: 2, tone: 'ash', alpha: 0.4, at: [9.9, 6.2, 10.2, 0.45] }, { k: 2, tone: 'grey', alpha: 0.55, at: [7.3, 13, 21, 0.35] },
+  { k: 2, tone: 'grey', alpha: 0.5, at: [12.2, 4.2, 8.8, 0.4] }, { k: 2, tone: 'grey', alpha: 0.5, at: [15.9, 18, 24.5, 0.35] },
+];
+/** A streak's outline: a hair at its head, widest two thirds of the way down, kept inside the hull's own outline. */
+function streakPath([x, top, bottom, half]: [number, number, number, number]) {
+  const rows = [0, 0.3, 0.68, 1].map((t, i) => { const y = top + (bottom - top) * t, w = half * [0.15, 0.7, 1, 0.45][i], R = hullR(y) - 0.25; return [y, Math.max(12 - R, x - w), Math.min(12 + R, x + w)]; });
+  return `M${[...rows.map(([y, l]) => `${f2(l)} ${f2(y)}`), ...rows.slice().reverse().map(([y, , r]) => `${f2(r)} ${f2(y)}`)].join(' L')}Z`;
+}
+function ShipWear() {
+  return (
+    <g className="rocket__wear">
+      {SCORCH.map((m, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list
+        <path key={i} className={`rocket__${m.tone}`} d={streakPath(m.at)} fillOpacity={m.alpha} style={{ opacity: `clamp(0, calc(var(--ship-wear, 0) - ${m.k}), 1)` }} />
+      ))}
+    </g>
+  );
+}
+
 export function RocketBody() {
   return (
     <>
       <path className="rocket__fin" d="M6 18 L1 27.5 L6 25.5 Z M18 18 L23 27.5 L18 25.5 Z" />
       <path className="rocket__body" d="M12 1.9 C13.5 1.9 18 6.6 18 19 L18 26 L6 26 L6 19 C6 6.6 10.5 1.9 12 1.9 Z" />
+      <ShipWear />
       <circle className="rocket__window" cx="12" cy="12" r="2.8" />
       <rect className="rocket__nozzle" x="8.5" y="26" width="7" height="2.2" rx="0.6" />
     </>
@@ -134,6 +163,7 @@ export function RocketRollBody() {
       <defs><Steel id={id} x0={6} x1={18} /></defs>
       <g className="rocket__rfins rocket__rfins--back">{r.fins.map((f, k) => fin(f, k, false))}</g>
       <path className="rocket__body" d="M12 1.9 C13.5 1.9 18 6.6 18 19 L18 26 L6 26 L6 19 C6 6.6 10.5 1.9 12 1.9 Z" />
+      <ShipWear />
       <path className="rocket__steel" d={r.steel} fill={`url(#${id})`} />
       <path className="rocket__window" d={r.win} />
       <rect className="rocket__nozzle" x="8.5" y="26" width="7" height="2.2" rx="0.6" />
@@ -390,6 +420,8 @@ const Part = ({ name, children }: { name: string; children: ReactNode }) => (
 
 const BOOSTER_ENGINES = 'M6.1 25.8h2.6l0.5 2.4h-3.6z M10.7 25.8h2.6l0.5 2.4h-3.6z M15.3 25.8h2.6l0.5 2.4h-3.6z';
 const BOOSTER_HULL = 'M6 -16.3 Q6 -16.8 6.5 -16.8 H17.5 Q18 -16.8 18 -16.3 V20.5 L19.1 25.4 V25.8 H4.9 V25.4 L6 20.5 Z';
+/** The hull is rings welded one on the next: the seams between them (the 3D hull's RING apart), and the raceway down its side. */
+const BOOSTER_SEAMS = `${Array.from({ length: 13 }, (_, i) => `M6 ${(-10.2 + 2.4 * i).toFixed(1)}h12v0.2h-12z`).join(' ')} M15.9 -11.6h0.3v31.4h-0.3z`;
 /** The booster's paper outline: hull, fins and bells as one shape. */
 export const BOOSTER_OUTLINE = `${BOOSTER_HULL} M6 -10.8H1.2V-6H6Z M18 -10.8H22.8V-6H18Z ${BOOSTER_ENGINES}`;
 /** The booster, its bells at the ship's nozzle line (y 28.2). */
@@ -400,6 +432,7 @@ export function BoosterBody() {
       <defs><Steel id={id} x0={5.6} x1={18.4} /></defs>
       <path className="pad__muted" d={BOOSTER_ENGINES} />
       <path d={BOOSTER_HULL} fill={`url(#${id})`} />
+      <path className="pad__ink" fillOpacity="0.2" d={BOOSTER_SEAMS} />
       <path className="pad__paper" d="M7.35 -15.4h2.2v2.8h-2.2z M10.9 -15.4h2.2v2.8h-2.2z M14.45 -15.4h2.2v2.8h-2.2z" />
       <BoosterWear />
       <g className="rocket__bfins">

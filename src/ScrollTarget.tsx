@@ -54,6 +54,8 @@ export const scrollTarget = {
   moonAt: (_i: number, _tau: number, out: { x: number; y: number; r: number; z?: number }) => { out.r = 0; },
   /** The planet's settled centre and drawn radius, window px (the slide is not in it): the rocket's depth reads its distance from the lane against this. 0 until the first frame. */
   pos: { cx: 0, cy: 0, r: 0 },
+  /** How many times their resting pace the moons go round at: above 1 while a scroll has spun the planet up. What orbits it goes quicker with it (core/orbit). */
+  whirl: 1,
   /** The rocket's attached deployables (rocketParts3d): `req` is written by Rocket when it wants to leave (stow now, start nothing new); `busy` is written by planet3d each frame, true while the hatch is open or anything attached is out. Rocket does not begin its landing burn until busy is false. */
   stow: { req: false, busy: false },
 };
@@ -501,6 +503,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
 
       // The moons: their orbit follows the spin; they unfold from the planet with its slide (and fold back into it when turned off).
       omega = cfg.orbitK * (ORBIT_PER_SPIN * cfg.spin + ORBIT_BOOST * Math.tanh(spinExcess / ORBIT_KNEE));
+      scrollTarget.whirl = cfg.spin > 0 ? 1 + (ORBIT_BOOST * Math.tanh(spinExcess / ORBIT_KNEE)) / (ORBIT_PER_SPIN * cfg.spin) : 1;
       for (let i = 0; i < MOONS.length; i++) th[i] = (th[i] + omega * kepler(i) * dt) % (Math.PI * 2);
       moonOn += ((cfg.moons ? 1 : 0) - moonOn) * (1 - Math.exp(-dt / 0.35));
       if (Math.abs(moonOn - cfg.moons) < 0.002) moonOn = cfg.moons;

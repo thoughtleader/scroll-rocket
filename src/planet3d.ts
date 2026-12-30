@@ -124,6 +124,10 @@ export type RocketFrame = {
   zr: number;
   /** Without its paper outline: in orbit, where it turns out of the page and the flat outline would show beside it. */
   bare?: boolean;
+  /** In its slow orbit, with time for what it unfolds there (rocketParts3d); absent: told from its speed, depth and flame. */
+  park?: boolean;
+  /** What its flights home have left on the tiles, 0 (new) to 3. */
+  wear?: number;
   /** Debug only (pin): draw it in the planet's wide camera as it was first drawn, to compare the takeoff stretch. */
   oneCam?: boolean;
   /** Atmospheric fade with depth, 0 (none) to 1 (into the paper). */
@@ -719,7 +723,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     return m;
   };
   const haloMat = flatMat(pal.paper, 0);
-  const saucer = createSaucer3D(flatMat, pal);
+  const saucer = createSaucer3D(flatMat, pal, U.uL);
   let saucerF: SaucerFrame | null = null;
   scene.add(saucer.group);
   const flame3 = createFlame3D(pal);
@@ -920,7 +924,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       flame3.tick({ t: rf.t, f: f3, opacity: fo, reduced, fz, rx: rf.x, ry: rf.y, ppu: rocket.scale.x * fz, rocket, base: PIVOT_Y - 28, puffsIn: rf.puffs, hide: oneCam });
     } else { rocket.visible = false; flame3.tick({ t: 0, f: BASE_R.fl3 ?? { len: 0.001, wid: 1, th: 0, dying: 0, e: 1, brake: false, flick: 1, core: 0.62, parts: 1 }, opacity: 0, reduced: true, fz: 1, rx: 0, ry: 0, ppu: 1, rocket, base: 0, hide: true }); parts.update({ rf: null, pf, quat: qb, spinRoll: 0, X: 0, Y: 0, rz: 0, fz: 1, scale: 1, left, cw, ch, camD, rocket, toWorld: (px, py, z) => tmpW.set(px - left - curCX, -(py - curCY), z), toScreen: (w) => ({ x: w.x + curCX + left, y: curCY - w.y }) }); }
 
-    saucer.apply(pf ? saucerF : null, { left, cx: curCX, cy: curCY, camD }); // only with the planet: without it the axis moves onto the rocket
+    saucer.apply(pf ? saucerF : null, { left, cx: curCX, cy: curCY, camD, t: pf?.t ?? 0 }); // only with the planet: without it the axis moves onto the rocket
     booster.apply(boosterF, rf ? { group: rocket, x: rf.x, y: rf.y, roll: (spin.rotation.y * 180) / Math.PI } : null, camD, flameReduced());
 
     drawn = rf; dirty = true; drawMs += performance.now() - t0;

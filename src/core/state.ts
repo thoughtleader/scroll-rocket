@@ -16,6 +16,8 @@ export type Sky = {
   glLeft: number;
   /** The planet where it settles, window px, and the 3D space it is drawn in (none: the flat planet). */
   pos?: { cx: number; cy: number; r: number }; gl?: unknown;
+  /** How many times their resting pace the planet's moons go round at: above 1 while a scroll has spun it up. */
+  whirl?: number;
   moonAt: (i: number, tau: number, out: Moon) => void;
   stow: { req: boolean; busy: boolean };
 };
@@ -40,7 +42,7 @@ export const createWorld = (vh: number, cw: number, sh: number): World => ({
 /** The ship: where it is, what it is doing and what its engines were asked for. The flight physics works on this and nothing else of its own. */
 export const createShip = () => ({
   phase: 'pad' as 'pad' | 'chase' | 'land', stage: 'flop' as 'flop' | 'flip' | 'bounce',
-  x: 0, y: 0, vx: 0, vy: 0, ang: 0, angV: 0, sCur: 1, liftT: -1, launchT: -1e9, acc: 0, rising: false, goAround: false, inLane: false, thrNow: 0, plasmaCur: 0,
+  x: 0, y: 0, vx: 0, vy: 0, ang: 0, angV: 0, sCur: 1, liftT: -1, launchT: -1e9, acc: 0, rising: false, goAround: false, inLane: false, thrNow: 0, plasmaCur: 0, scorch: 0, scorchTo: 0,
   // coming home
   landWanted: false, landWhy: 'idle', landQuick: false, homing: false, holdY: -1, x0: 0, y0: 0, yFlip: 0, vTerm: 600, landT: 0, anchorY: 0, bounceT: 0, touched: false, stowWaitT: -1,
   man: null as Man | null, manCount: 0, fxNow: NO_FX, jinkT: -1e9, near: 0,

@@ -45,6 +45,11 @@ export function wearStep(n: number, limit: number, s: PadState, was: PadState) {
   return brought && n >= limit ? 0 : n;
 }
 
+/** The most a ship's tiles show of its flights home: this many leave it as marked as it gets. */
+export const SCORCH_MAX = 3;
+/** One flight home on the tiles: `plasma` (0 to 1) is the heat on them now, over `dt` seconds; the marks come in while it burns, up to `to`. */
+export const scorchStep = (now: number, to: number, plasma: number, dt: number) => Math.min(to, now + 0.75 * plasma * dt);
+
 let count = 0;
 /** Catches the booster in use has on it. */
 export const wear = () => count;

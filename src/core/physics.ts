@@ -238,7 +238,7 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     if (!round) ship.orbit.on = false;
     else if (!ship.orbit.on && !seq.s.stacked && ship.arc.s >= 1 && ship.y < catchY() - 40) { orbitStart(ship.orbit, ship, round.r); ship.goAround = false; }
     if (ship.orbit.on && round) {
-      const o = ship.orbit, p = orbitMove(o, h, round.cx, round.cy, round.r, topSpeed());
+      const o = ship.orbit, p = orbitMove(o, h, round.cx, round.cy, round.r, topSpeed(), Math.random, sky.whirl ?? 1);
       ship.x = p.x; ship.y = p.y; ship.vx = p.vx; ship.vy = p.vy;
       ship.ctl.legacy = false; ship.xf.ph = 0; ship.orbK = ship.orbKT = 0; ship.orb.ox = ship.orb.oy = 0; ship.inLane = false;
       ship.Rx = ship.Ry = 0; ship.Tact = world.tune.main * 0.075 * o.thrust;

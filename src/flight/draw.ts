@@ -3,8 +3,8 @@ import { arcRoll, arcSize, rollRate, rollStep } from '../core/arc';
 import { rocketRollArt } from '../RocketArt';
 import { scrollTarget } from '../ScrollTarget';
 import type { Space3D } from '../planet3d';
-import { clamp, easeIO, lerp, smooth } from '../core/math';
-import { orbitTall } from '../core/orbit';
+import { clamp, easeIO, lerp, smooth, wrap } from '../core/math';
+import { orbitSettled, orbitTall } from '../core/orbit';
 import { STACK } from '../core/scene';
 import type { Rig } from './rig';
 
@@ -12,7 +12,7 @@ import type { Rig } from './rig';
 const Z_PAD = 0.68;
 
 export function createDraw(r: Rig) {
-  const { ship, world, docEl, seq, logEv } = r;
+  const { ship, world, docEl, seq, logEv, at } = r;
   const { rocketEl, flameEl, plasmaEl, splashEl, clipEl, hullEl } = r.els;
   const { sPad, groundY, parkY, offPad } = r.geo;
   const { puffQ } = r.fx;
@@ -31,6 +31,14 @@ export function createDraw(r: Rig) {
   const finB = Array.from(hullEl.querySelectorAll<SVGPathElement>('.rocket__rfins--back path'));
   const finF = Array.from(hullEl.querySelectorAll<SVGPathElement>('.rocket__rfins--front path'));
   const steelEl = hullEl.querySelector<SVGPathElement>('.rocket__steel')!, winEl = hullEl.querySelector<SVGPathElement>('.rocket__window')!;
+  // What its flights home have left on the tiles (RocketArt ShipWear reads --ship-wear): on the flier, and on the pill's own rocket, which is the one seen parked.
+  const wearEl = hullEl.querySelector<SVGGElement>('.rocket__wear');
+  let wearShown = 0;
+  const drawWear = () => {
+    if (Math.abs(ship.scorch - wearShown) < 0.04) return;
+    wearShown = ship.scorch;
+    for (const el of [rocketEl, document.querySelector<HTMLElement>(at.current.icon)]) el?.style.setProperty('--ship-wear', wearShown.toFixed(2));
+  };
   const drawRoll = (force = false) => {
     if (!force && Math.abs(art.phi - art.phiDrawn) < 0.05) return;
     art.phiDrawn = art.phi;
@@ -44,6 +52,7 @@ export function createDraw(r: Rig) {
       on.style.strokeWidth = f.edge > 0.01 ? (0.55 * f.edge).toFixed(2) : '0';
     });
     steelEl.setAttribute('d', r.steel);
+    if (wearEl) wearEl.style.display = Math.abs(wrap(art.phi)) < 1 ? '' : 'none'; // the marks are drawn for the tiles facing us
     winEl.setAttribute('d', r.win);
   };
   const stepRoll = (t: number, dt: number) => {
@@ -206,13 +215,14 @@ export function createDraw(r: Rig) {
       if (want3d && gl3) {
         art.sent = gl3;
         gl3.setRocket({
-          x: xw, y: ship.y + ship.fxNow.oy, u: (size / 24) * ship.sCur, a, roll: art.phi, vx: ship.vx, vy: ship.vy, shade,
+          x: xw, y: ship.y + ship.fxNow.oy, u: (size / 24) * ship.sCur, a, roll: art.phi, vx: ship.vx, vy: ship.vy, shade, wear: ship.scorch, park: ship.orbit.on ? orbitSettled(ship.orbit) : undefined,
           fx: sx, fy: sy, fo: flameOp * lit,
           fl3: { len: lenQ, wid: widBase, th, dying, e, brake: ship.fxNow.brake || burn, flick: world.tune.flameFlick, core: world.tune.flameCore, parts: world.tune.flameParts }, puffs: puffQ.splice(0),
           bare: ship.orbit.on, bankOn: world.r3dBankCfg >= 0.5 && !ship.orbit.on, depthOn: world.r3dDepthCfg >= 0.5 && !ship.orbit.on, zf: ship.zf, zN: ship.zN, zr: ship.zR, fade: world.r3dFadeCfg >= 0.5 ? 0.3 * ship.zf : 0, t: t / 1000, tilt: ship.orbit.on ? clamp((Math.atan2(ship.orbit.vz, Math.hypot(ship.vx, ship.vy)) * 180) / Math.PI, -50, 50) * smooth(clamp(ship.orbit.age / 0.6, 0, 1)) * Math.cos(Math.PI * smooth(ship.orbit.flip)) : ship.phase === 'chase' && ship.xf.ph !== 0 ? clamp(ship.angV * 0.06, -38, 38) : 0,
         });
       } else { puffQ.length = 0; drop3d(); }
     }
+    drawWear();
     // Re-entry heat along the belly: strongest at speed, flickering, gone when it turns upright.
     if (ship.plasmaCur > 0.01) {
       streaksLive(true);

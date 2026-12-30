@@ -99,7 +99,7 @@ The rocket's behaviour is read from custom properties on `:root`. None has to be
 | `--rocket-hover-dwell` | 2500 | ms the pointer rests on the button before the countdown |
 | `--rocket-stiff`, `--rocket-damp` | 12, 4.5 | the spring that chases the planet |
 | `--rocket-smoke` | 1 | smoke, 0 for none |
-| `--rocket-crew`, `--rocket-alien` | 50, 25 | chance in percent of a pad visitor and of a saucer |
+| `--rocket-crew`, `--rocket-alien` | 50, 25 | chance in percent of a pad visitor and of a saucer (it tries its beam on a ship in orbit; the ship gets away) |
 | `--rocket-stage-at` | 4000ms | how long after liftoff the ship parts from the booster: longer is a slower, heavier climb |
 | `--rocket-stage-up` | 225 | how high above the pad they part, px |
 | `--rocket-pad-far` | 0.55 | how small the pad looks from high up (1: it never recedes) |

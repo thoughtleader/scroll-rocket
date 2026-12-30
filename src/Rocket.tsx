@@ -212,6 +212,8 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
     crew.sync(); // the pad may be parked already
     if (seq.s.launchQueued) start(); // the page was scrolled before the flight was up
     // Debug hook for captures and checks: `next dev` only (NODE_ENV is production in every `next build`, previews included).
+    // Dev checks only: put a number of flights home on the ship's tiles.
+    if (process.env.NODE_ENV !== 'production') dbg.__shipWear = (n: number) => { ship.scorch = ship.scorchTo = n; };
     if (process.env.NODE_ENV !== 'production') dbg.__rocket = () => ({
       phase: ship.phase, stage: ship.stage, eligible: world.eligible, pre: seq.s.pre ? { ms: Math.round(now() - seq.s.pre.t0), left: Math.round(seq.s.pre.go - now()), v: Math.round(seq.s.pre.v) } : null, mouse: mind.mouse && { ...mind.mouse, pillD: Math.round(pillDist(mind.mouse.x, mind.mouse.y)) }, x: ship.x, y: ship.y, vx: ship.vx, vy: ship.vy, ang: ship.ang, thumb: thumb(), s: ship.sCur, man: ship.man ? { kind: ship.man.kind, u: (now() - ship.man.t0) / ship.man.dur } : null,
       e: earthOf(ship.y, ship.phase === 'land' ? ship.anchorY : thumb()), station: ship.ctl.station, vTerm: ship.vTerm, plasma: ship.plasmaCur, yFlip: ship.yFlip, landT: ship.landT,

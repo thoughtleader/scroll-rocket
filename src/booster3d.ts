@@ -210,7 +210,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
     if (!src) throw new Error(`booster3d: the ship has no material of kind ${kind}`);
     const m = new ShaderMaterial({
       vertexShader: src.vertexShader, fragmentShader: src.fragmentShader, side: DoubleSide, defines: { ...src.defines },
-      uniforms: { ...src.uniforms, uShade, uFade, uBase: { value: (src.uniforms.uBase.value as Vector3).clone() }, uDecal: { value: 0 }, uSkin: { value: 1 }, uFace: { value: 3 }, uInner: { value: inner } },
+      uniforms: { ...src.uniforms, uShade, uFade, uBase: { value: (src.uniforms.uBase.value as Vector3).clone() }, uDecal: { value: 0 }, uSkin: { value: 1 }, uFace: { value: 3 }, uInner: { value: inner }, uWear: { value: 0 } },
     });
     return { m, src };
   };

@@ -13,7 +13,7 @@ import type { Page } from './page';
 import type { Particles } from './particles';
 import type { VaporFx } from './vapor';
 
-export type Dbg = { __rocketTimeScale?: number; __rocket?: () => unknown; __rocketTraceOn?: boolean; __rocketTrace?: number[][] };
+export type Dbg = { __rocketTimeScale?: number; __rocket?: () => unknown; __shipWear?: (n: number) => void; __rocketTraceOn?: boolean; __rocketTrace?: number[][] };
 
 export type Rig = {
   els: {
