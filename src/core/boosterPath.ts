@@ -1,6 +1,6 @@
 /**
  * The booster's way home, scripted (not physics): one pure function of a 0 to 1 clock. It parts from the ship at the ship's own speed,
- * is blown down and over by the ship's engines, falls flat on its belly, turns upright late, brakes with its landing burn, comes straight down into the arms, tips a little toward them and hangs upright at no speed. Hurrying it is a faster clock (createBoosterClock), never another curve. No DOM, no timers.
+ * is blown down and over by the ship's engines, rides the air down on its belly, rocking, turns upright late, brakes with its landing burn, comes straight down into the arms, tips a little toward them and hangs upright at no speed. Hurrying it is a faster clock (createBoosterClock), never another curve. No DOM, no timers.
  *
  * Lengths are window px (y down) and degrees (clockwise, 0 = nose up). The booster's reference point is its middle: half of its 45 units.
  * A unit is one of the rocket art's (core/scene.ts); `u` is px per unit on screen.
@@ -137,7 +137,7 @@ export function createBoosterPath(i: PathInput) {
   // ---- the turns ----
   const va = i.va ?? 0;
   const a0 = wrap(i.a), a1 = a0 + va * 0.125;
-  /** The belly flop: nose to the left like the ship's own, flat when there is the height for it. */
+  /** The belly flop: nose to the left like the ship's own, on its belly when there is the height for it. */
   const dir = -1;
   const flop = dir * lerp(10, 90, unit((top - hm - 10) / 120));
   const roll0 = i.roll ?? 0, roll1 = 180 * Math.round(roll0 / 180);
@@ -153,8 +153,17 @@ export function createBoosterPath(i: PathInput) {
   const crooked = (t: number) => (miss ? seg(t, 0.6 * T, 0.74 * T) * (1 - seg(t, 0.85 * T, 0.99 * T)) : 0);
   const wobble = (t: number) => miss * crooked(t) * (9 + 9 * Math.sin((t / T - 0.6) * 2 * Math.PI * 5.5));
 
+  /**
+   * It rides the air on its belly, as the ship does: the nose comes up and dips as it rocks, and it slides the way it leans, out to the left and
+   * back. `air` is how much of that there is, from the end of the flop until it turns upright.
+   */
+  const deep = unit((top - hm - 10) / 120), beat = (2 * Math.PI) / Math.max(1.15, (upAt[0] - flopAt[1]) / 1.6);
+  const riding = (t: number) => deep * seg(t, flopAt[1] * 0.45, flopAt[1] * 1.15) * (1 - seg(t, upAt[0] - 0.1, upAt[1]));
+  const rock = (t: number) => riding(t) * (9 + 11 * Math.sin(beat * (t - flopAt[1])) + 2.5 * Math.sin(2.7 * beat * t));
+  const slide = (t: number) => -riding(t) * u0 * (8 - 7 * Math.cos(beat * (t - flopAt[1])));
+
   const angleAt = (t: number) =>
-    a0 + va * 0.25 * coast(unit(t / 0.25)) + (flop - a1) * seg(t, ...flopAt) - flop * seg(t, ...upAt) + TIP * seg(t, settleAt, 0.9 * T) * (1 - seg(t, 0.91 * T, T)) + wobble(t);
+    a0 + va * 0.25 * coast(unit(t / 0.25)) + (flop - a1) * seg(t, ...flopAt) - flop * seg(t, ...upAt) + TIP * seg(t, settleAt, 0.9 * T) * (1 - seg(t, 0.91 * T, T)) + rock(t) + wobble(t);
 
   const at = (p: number): BoosterState => {
     const q = unit(p), t = q * T;
@@ -163,7 +172,7 @@ export function createBoosterPath(i: PathInput) {
     let y = arms.y - h;
     const body = angleAt(t);
     const a = body + spin(t);
-    x -= 9 * u1 * crooked(t);
+    x += slide(t) - 9 * u1 * crooked(t);
     // Its size goes by its height, as the ship's does: it is as big as the ship was there, never bigger beside it.
     const size = H > 60 ? smooth(unit(1 - h / H)) : seg(t, 0.15 * T, settle);
     const u = lerp(u0, u1, size);

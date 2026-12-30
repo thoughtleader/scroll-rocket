@@ -1,4 +1,5 @@
 /** The rocket's state, one object for each part of it. Pure data: the frame loop owns the objects, the functions that work on them live beside it. */
+import { createOrbit } from './orbit';
 import { DEFAULTS, type Tune, type Tuned } from './tune';
 
 export type Man = { kind: 'tumble' | 'side' | 'flip'; t0: number; dur: number; dir: number; n: number; acc: number };
@@ -11,6 +12,10 @@ type Moon = { x: number; y: number; r: number; z?: number };
 /** What the flight needs from the planet target (ScrollTarget's shared object fits). */
 export type Sky = {
   on: boolean; left: number; moonN: number;
+  /** The left edge of the canvas the planet and the 3D rocket are drawn in, window px. */
+  glLeft: number;
+  /** The planet where it settles, window px, and the 3D space it is drawn in (none: the flat planet). */
+  pos?: { cx: number; cy: number; r: number }; gl?: unknown;
   moonAt: (i: number, tau: number, out: Moon) => void;
   stow: { req: boolean; busy: boolean };
 };
@@ -64,6 +69,9 @@ export const createShip = () => ({
   // zN the gap between those planes (px of world), zK the size the camera gives it against its flat size (1 on the pad, about the near ratio at the planet).
   // Everything drawn in 2D on it or off it (plasma, puffs, the lane, the moons' clearance) scales by zK.
   r3d: false, zf: 0, zN: 0, zR: 0, zK: 1,
+  // The way up with a booster (core/arc): how far along (1: over, or none), when the booster parted (clock ms, -1 not yet), how long the rest takes (s) and the share of that gone by.
+  orbit: createOrbit(), shown: 1, homeSize: 1, // round the planet (core/orbit); its size as last drawn, whatever its depth, and as it was when it left for home
+  arc: { s: 1, t0: -1, T: 0, q: 0, up: 0, out: 0, low: 0 },
 });
 export type Ship = ReturnType<typeof createShip>;
 

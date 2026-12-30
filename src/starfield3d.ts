@@ -425,7 +425,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
       const dr = reduce ? 0 : t;
       // wrap: the layer's own drift and its scroll parallax, then the wobble
       let px = mod(sx[i] + WRAP_M - L.drift * 0.5 * dr, domW) - WRAP_M;
-      let py = mod(sy[i] + WRAP_M - L.drift * 0.85 * dr - L.par * par * sY, domH) - WRAP_M;
+      let py = mod(sy[i] + WRAP_M - L.drift * 0.85 * dr - L.par * par * (sY - 1.4 * scrollTarget.climb), domH) - WRAP_M;
       px += Math.sin(wob[i] + dr * 0.15) * 1.6; py += Math.cos(wob[i] * 1.3 + dr * 0.12) * 1.6;
       // the planet's approach swells the layers about it
       const zk = 1 + (sc - 1) * L.zoom;

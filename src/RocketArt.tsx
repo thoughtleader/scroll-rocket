@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import { BoosterWear } from './BoosterWear';
 
 /**
@@ -17,6 +17,21 @@ export const ICON_BOX = '0 0 24 29.2';
  */
 export const NOSE = { apexY: 1.9, runY: 19, r: [0, 1.5, 6, 6], y: [1.9, 1.9, 6.6, 19] } as const;
 
+/** Bare stainless steel across a hull from `x0` to `x1`: dark at the edges, a soft sheen down the side toward the light. */
+function Steel({ id, x0, x1 }: { id: string; x0: number; x1: number }) {
+  return (
+    <linearGradient id={id} gradientUnits="userSpaceOnUse" x1={x0} y1="0" x2={x1} y2="0">
+      <stop offset="0" className="rocket__steel-dark" />
+      <stop offset="0.14" className="rocket__steel-base" />
+      <stop offset="0.32" className="rocket__steel-hi" />
+      <stop offset="0.52" className="rocket__steel-base" />
+      <stop offset="0.86" className="rocket__steel-dark" />
+      <stop offset="0.93" className="rocket__steel-base" />
+      <stop offset="1" className="rocket__steel-dark" />
+    </linearGradient>
+  );
+}
+
 export function RocketBody() {
   return (
     <>
@@ -30,11 +45,11 @@ export function RocketBody() {
 
 /**
  * The roll program's hull (Rocket, the flier only). The side view is flat, so the roll reads through the hull art: the hull is a
- * body of revolution (its outline never changes), carrying four fins a quarter turn apart, the window and a painted band, each placed by its
+ * body of revolution (its outline never changes), black heat-shield tiles on the window's side and bare steel behind, carrying four fins a quarter turn apart, each placed by its
  * azimuth θ round the axis (θ 0 faces the viewer, 90 is the right-hand profile). A point at radius ρ, azimuth θ draws at x = 12 + ρ sin θ.
  * Fins facing away draw behind the hull in a lighter tone; facing the viewer they draw over it with a paper hairline (both are ink, so the
  * near fin would vanish against the hull otherwise). At roll 0 it is RocketBody exactly: the side fins at 90 and 270, the front and back
- * fins edge-on (no width), the band on the far side, the window the same circle (as a path).
+ * fins edge-on (no width), the steel on the far side, the window the same circle (as a path).
  */
 const HULL_R: number[] = (() => {
   // Half-width of the hull every 0.25 units of y from 0 to 28 (the rounded nose, NOSE, then straight at 6).
@@ -62,18 +77,22 @@ export const hullR = (y: number) => {
   return i >= 112 ? HULL_R[112] : HULL_R[i] + (HULL_R[i + 1] - HULL_R[i]) * f;
 };
 const D2R = Math.PI / 180;
+/** Half the width of the tiled side, degrees round the hull from the window (the 3D hull's TILES_DEG). */
+const TILES = 80;
 const f2 = (v: number) => v.toFixed(2);
-export type RollFin = { d: string; front: boolean; tone: number; edge: number };
-export type RollArt = { fins: RollFin[]; win: string; band: string; bandOp: number };
+export type RollFin = { d: string; front: boolean; tone: number; edge: number; steel: boolean };
+export type RollArt = { fins: RollFin[]; win: string; steel: string };
 /** The roll hull's parts at roll angle `phi` (degrees, positive turns the window to the right). */
 export function rocketRollArt(phi: number): RollArt {
   const fins: RollFin[] = [];
   for (let k = 0; k < 4; k++) {
     const th = (phi + 90 + k * 90) * D2R, s = Math.sin(th), c = Math.cos(th);
-    if (Math.abs(s) < 0.01) { fins.push({ d: '', front: c > 0, tone: 1, edge: 0 }); continue; }
+    if (Math.abs(s) < 0.01) { fins.push({ d: '', front: c > 0, tone: 1, edge: 0, steel: false }); continue; }
     // The fin plate: root 18..25.5 on the hull (radius 6), tip out at radius 11, y 27.5.
     const d = `M${f2(12 + 6 * s)} 18 L${f2(12 + 11 * s)} 27.5 L${f2(12 + 6 * s)} 25.5 Z`;
-    fins.push({ d, front: c > -1e-6, tone: c < 0 ? 1 - 0.38 * -c : 1, edge: c > 0 ? c : 0 });
+    fins.push({ d, front: c > -1e-6, tone: c < 0 ? 1 - 0.38 * -c : 1, edge: c > 0 ? c : 0,
+      // the face of the plate we see is tiled if it looks the way the window does; the fin on the window's own side is tiled all over, the one behind is bare
+      steel: k % 2 ? k === 1 : s * (k ? -1 : 1) < 0 });
   }
   // The window: a 2.8-radius porthole round (12, 12) on the hull, each of its points carried round by the roll; the part that has gone round the back is pinned just inside the limb.
   const w = (phi * D2R) % (2 * Math.PI);
@@ -88,33 +107,34 @@ export function rocketRollArt(phi: number): RollArt {
     pts.push(`${f2(12 + Math.max(-(R - 0.7), Math.min(R - 0.7, R * Math.sin(aa))))} ${f2(y)}`);
   }
   const win = seen ? `M${pts.join(' L')} Z` : '';
-  // The band: a painted stripe 50 degrees wide on the far side at rest, the length of the hull; it comes round as the window goes.
-  let th = ((phi + 180) % 360 + 540) % 360 - 180; // -180..180, 0 facing
-  const lo = Math.max(th - 25, -90), hi = Math.min(th + 25, 90);
-  let band = '', bandOp = 0;
-  if (hi - lo > 0.5) {
+  // The bare steel, all of the hull but the TILES each side of the window: what of it has come round into view, at either edge.
+  const at = ((phi % 360) + 540) % 360 - 180; // where the middle of the tiles is, -180..180, 0 facing
+  let steel = '';
+  for (const turn of [0, -360]) {
+    const lo = Math.max(at + TILES + turn, -90), hi = Math.min(at + 360 - TILES + turn, 90);
+    if (hi - lo < 10.01) continue; // at rest: a sliver no wider than a hair
     const left: string[] = [], right: string[] = [];
-    for (let y = 3; y <= 25.9; y += 1.15) {
+    for (let y: number = NOSE.apexY; y < 26.01; y = y === NOSE.apexY ? 2 : y < 6 ? y + 0.5 : y + 2) {
       const R = hullR(y);
       left.push(`${f2(12 + R * Math.sin(lo * D2R))} ${f2(y)}`);
       right.unshift(`${f2(12 + R * Math.sin(hi * D2R))} ${f2(y)}`);
     }
-    band = `M${left.join(' L')} L${right.join(' L')} Z`;
-    th = Math.max(-90, Math.min(90, th));
-    bandOp = Math.cos(th * D2R) ** 0.6;
+    steel += `M${left.join(' L')} L${right.join(' L')} Z`;
   }
-  return { fins, win, band, bandOp };
+  return { fins, win, steel };
 }
 
 /** The flier's hull, drawn for the roll (Rocket rewrites the parts each frame of a roll from rocketRollArt). At rest it is RocketBody. */
 export function RocketRollBody() {
+  const id = useId().replace(/\W/g, '');
   const r = rocketRollArt(0);
   const fin = (f: RollFin, k: number, front: boolean) => <path key={k} data-fin={k} d={front === f.front ? f.d : ''} />;
   return (
     <>
+      <defs><Steel id={id} x0={6} x1={18} /></defs>
       <g className="rocket__rfins rocket__rfins--back">{r.fins.map((f, k) => fin(f, k, false))}</g>
       <path className="rocket__body" d="M12 1.9 C13.5 1.9 18 6.6 18 19 L18 26 L6 26 L6 19 C6 6.6 10.5 1.9 12 1.9 Z" />
-      <path className="rocket__band" d={r.band} opacity="0" />
+      <path className="rocket__steel" d={r.steel} fill={`url(#${id})`} />
       <path className="rocket__window" d={r.win} />
       <rect className="rocket__nozzle" x="8.5" y="26" width="7" height="2.2" rx="0.6" />
       <g className="rocket__rfins rocket__rfins--front">{r.fins.map((f, k) => fin(f, k, true))}</g>
@@ -374,14 +394,16 @@ const BOOSTER_HULL = 'M6 -16.3 Q6 -16.8 6.5 -16.8 H17.5 Q18 -16.8 18 -16.3 V20.5
 export const BOOSTER_OUTLINE = `${BOOSTER_HULL} M6 -10.8H1.2V-6H6Z M18 -10.8H22.8V-6H18Z ${BOOSTER_ENGINES}`;
 /** The booster, its bells at the ship's nozzle line (y 28.2). */
 export function BoosterBody() {
+  const id = useId().replace(/\W/g, '');
   return (
     <>
+      <defs><Steel id={id} x0={5.6} x1={18.4} /></defs>
       <path className="pad__muted" d={BOOSTER_ENGINES} />
-      <path className="pad__ink" d={BOOSTER_HULL} />
+      <path d={BOOSTER_HULL} fill={`url(#${id})`} />
       <path className="pad__paper" d="M7.35 -15.4h2.2v2.8h-2.2z M10.9 -15.4h2.2v2.8h-2.2z M14.45 -15.4h2.2v2.8h-2.2z" />
       <BoosterWear />
       <g className="rocket__bfins">
-        <path className="pad__ink" d="M6 -10.8H1.2V-6H6Z M18 -10.8H22.8V-6H18Z" />
+        <path className="pad__steel" d="M6 -10.8H1.2V-6H6Z M18 -10.8H22.8V-6H18Z" />
         <path className="pad__paper" d="M2.3 -9.7H4.9V-7.1H2.3Z M19.1 -9.7H21.7V-7.1H19.1Z" />
       </g>
     </>
@@ -416,11 +438,11 @@ export function PadBack() {
       <Part name="mast">
         <g transform={PX}>
           <rect className="pad__paper" x="7.4" y="-44" width="6.2" height="44" />
-          <rect className="pad__ink" x="8" y="-44" width="1" height="44.8" />
-          <rect className="pad__ink" x="12" y="-44" width="1" height="44.8" />
-          <rect className="pad__ink" x="8" y="-44" width="5" height="1" />
+          <rect className="pad__ink" data-rail="8" x="8" y="-44" width="1" height="44.8" />
+          <rect className="pad__ink" data-rail="12" x="12" y="-44" width="1" height="44.8" />
+          <rect className="pad__ink" data-rung="-44" x="8" y="-44" width="5" height="1" />
           <rect className="pad__ink" x="10" y="-46" width="1" height="2" />
-          {RUNGS.map((y) => <rect className="pad__ink" key={y} x="9" y={y} width="3" height="1" />)}
+          {RUNGS.map((y) => <rect className="pad__ink" data-rung={y} key={y} x="9" y={y} width="3" height="1" />)}
           {CHEVRONS.filter((y) => y > -42).map((y) => <path className="pad__brace" key={y} d={`M9 ${y}L10.5 ${y + 2.4}L12 ${y}`} />)}
           <rect className="pad__accent pad__beacon" x="10" y="-47" width="1" height="1" />
         </g>

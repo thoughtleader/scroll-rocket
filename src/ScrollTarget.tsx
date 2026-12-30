@@ -1,5 +1,6 @@
 'use client';
 
+import { planetSize, planetWay } from './core/arc';
 import { useEffect, useRef } from 'react';
 import { TargetMoon, TargetPlanet } from './RocketArt';
 import type { Space3D, FrameMoon } from './planet3d';
@@ -36,6 +37,14 @@ export const TARGET_MQ = '(min-width: 768px) and (prefers-reduced-motion: no-pre
  */
 export const scrollTarget = {
   on: false, shown: false, y: 0, left: 0, dragging: false, flying: false,
+  /** How far the planet has come up on a launch (Rocket, core/arc): 0 out of sight, 1 where it stays. A planet already on show stays as it is. */
+  near: 1,
+  /** How far up the rocket is, px: the star field sinks past it. */
+  climb: 0,
+  /** How close by the pad the planet's place is (Rocket, core/arc): 0 well above it, 1 right by it. It then comes in from high up. */
+  low: 0,
+  /** The rocket flies on a booster (Rocket): the planet comes from far off and goes back there, rather than sliding in and out at the window's edge. */
+  arcs: false,
   /** How many obstacle slots `moonAt` answers for (0 while the moons are hidden, hidden by --target-moons, or still folded into the planet): slot i is moon i; slot MOONS.length + i is
    * the cloud of debris from moon i when it has been clicked (radius 0 when there is none, so the rocket's planner skips it). */
   moonN: 0,
@@ -52,10 +61,17 @@ export const scrollTarget = {
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 /** The drawing (RocketArt TargetPlanet) in disc radii: the box is 1.6 wide, the ring's outer edge reaches 1.484 from the centre. */
 const BOX = 1.6, REACH = 1.56, MARGIN = 8;
+/** Room above the planet at the top of the page: the ship goes round it there too. */
+const HEADROOM = 66;
+/** The planet's size (its --target-size) the moons' numbers below are drawn for; they grow with it. */
+const DRAWN = 64;
 /** The 3D camera's distance (px): the moons' screen positions are projected with it. A mild perspective with the "3D perspective" switch on, nearly flat with it off. */
 const CAM_D_PERSP = 620, CAM_D_FLAT = 1300;
 /** The strip canvas's width (px): the planet's column, the rocket's lane and the pad. */
 const STRIP_W = 300;
+/** How long the planet takes to go back into the distance when the rocket heads home, ms. */
+const AWAY_MS = 2600;
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** The rocket keeps station level with the planet's lower left limb, a few px off it: the ring's left reach is above the centre and
  * inside the disc below it, so there the rocket is never on the disc or the ring, and it sits as far right as the gutter allows. */
 const CHASE_DY = 0.45, GAP = 3;
@@ -134,6 +150,9 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
     const mq = matchMedia(TARGET_MQ);
     let raf = 0, last = 0, grabDy = 0;
     // Motion state: the drawn centre and its speed; the slide (0 out, 1 in) and where it started; the spin.
+    let nearK = 1;
+    /** Going back into the distance: since when, and from how near. */
+    let awayT0 = 0, awayFrom = 1;
     let cy = -1, vy = 0, slide = 0, slideFrom = 0, slideT0 = 0, slideTo = 0, spinPos = 0, spinV = -1, scrollV = 0, scrolled = 0, lastY = scrollY, driftPh = 0, boost = 0;
     // The colour band's two layers, the moons' orbit phases and how far they are folded out of the planet (0 in, 1 out), and the planet's centre in window px.
     let zoneAPos = 0, zoneBPos = 0, moonK = 0, moonOn = 0, omega = 0, pcx = 0, pcy = 0, spinExcess = 0;
@@ -155,14 +174,14 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
     const scr = MOONS.map(() => ({ x: 0, y: 0, r: 0, wz: 0, ok: false }));
     let aim = -1, lock = 0, swallowUntil = 0;
     // Tuned values (CSS custom properties) and the geometry, refreshed on resize, page change and the events that change them (the pill, the host's resnap event), not every frame.
-    const cfg = { size: 64, show: 0.4, follow: 9, spin: 3, gain: 1, inMs: 700, outMs: 450, drift: 3, driftSpeed: 1, scale: 0.03, moons: 1, moonSize: 9, orbitIn: 60, orbitOut: 92, tilt: 26, orbitK: 1, churn: 1, blastN: 16, blastForce: 1, reform: 12, gl: 1, light: 35, ringTilt: 15, ringContrast: 1, toon: 3, persp: 1, tiltOn: 1, termOn: 1, shadowOn: 1, limbOn: 1, glintOn: 1, appr: 1, apprNear: 1.7, apprFar: 1, apprCurve: 0.5 };
+    const cfg = { size: 92, show: 0.4, follow: 9, spin: 3, gain: 1, inMs: 700, outMs: 450, drift: 3, driftSpeed: 1, scale: 0.03, moons: 1, moonSize: 9, orbitIn: 60, orbitOut: 92, tilt: 26, orbitK: 1, churn: 1, blastN: 16, blastForce: 1, reform: 12, gl: 1, light: 35, ringTilt: 15, ringContrast: 1, toon: 3, persp: 1, tiltOn: 1, termOn: 1, shadowOn: 1, limbOn: 1, glintOn: 1, appr: 1, apprNear: 1.7, apprFar: 1, apprCurve: 0.5 };
     let geo = { r: 32, cx: 0, cw: 0, col: 0, slideD: 0, top: 0, end: 0, top0: 0, end0: 0, bottom: 0, ey: 60 };
     // Approach on scroll: the planet's nearness S (1 = its resting size) follows the scroll progress pS through the same follow spring as its height; the bottom of the page is its closest point.
     let pS = -1, pV = 0, appr = 1, apprMax = 1;
     const readCfg = () => {
       const cs = getComputedStyle(docEl);
       const num = (n: string, d: number) => { const v = parseFloat(cs.getPropertyValue(n)); return Number.isFinite(v) ? v : d; };
-      cfg.size = num('--target-size', 64);
+      cfg.size = num('--target-size', 92);
       cfg.show = clamp(num('--target-show', 40), 5, 100) / 100;
       cfg.follow = Math.max(0.5, num('--target-follow', 9));
       cfg.spin = Math.max(0, num('--target-spin', 3));
@@ -216,7 +235,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       const slideD = Math.ceil(cw - left + sway) + 2;
       const moonsOut = cfg.moons || moonOn > 0.001;
       // The 3D canvas covers only the column, and as tall as the planet's reach (ring, or the moons' orbits when they are out).
-      geo = { r, cx, cw, col: moonsOut ? Math.max(slideD, Math.ceil(ORBIT_MAX * apprMax + MOON_ROOM + sway - (cx - cw))) : slideD, slideD, top: MARGIN + r * appr, end: Math.max(MARGIN + r * appr, bottom - r * appr), top0: MARGIN + r, end0: Math.max(MARGIN + r, bottom - r), bottom, ey: 0 };
+      geo = { r, cx, cw, col: moonsOut ? Math.max(slideD, Math.ceil(ORBIT_MAX * (cfg.size / DRAWN) * apprMax + MOON_ROOM + sway - (cx - cw))) : slideD, slideD, top: HEADROOM + r * appr, end: Math.max(HEADROOM + r * appr, bottom - r * appr), top0: HEADROOM + r, end0: Math.max(HEADROOM + r, bottom - r), bottom, ey: 0 };
       // The 3D strip: a fixed canvas down the window's right edge, full height (planet column, rocket lane, pad).
       const stripW = Math.min(cw, STRIP_W);
       glHost.style.width = `${stripW}px`;
@@ -243,16 +262,16 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
     // rocket's avoidance sees the moons where the renderer draws them. wx/wy/wz/wr are the planet-relative world values the renderer gets (y down).
     // However the orbit tips, a moon is never drawn farther than CAP1 from the planet's centre on the screen (eased in from CAP0), and a wider orbit gets a slightly bigger moon.
     const moonPlace = (i: number, p: number, out: { x: number; y: number; r: number; z: number; wx: number; wy: number; wz: number; wr: number }) => {
-      const m = MOONS[i], R = i === 0 ? cfg.orbitIn : cfg.orbitOut, incl = (clamp(cfg.tilt * m.incl, 0, 80) * Math.PI) / 180, ax = (m.axis * Math.PI) / 180;
+      const m = MOONS[i], big = cfg.size / DRAWN, R0 = i === 0 ? cfg.orbitIn : cfg.orbitOut, R = R0 * big, incl = (clamp(cfg.tilt * m.incl, 0, 80) * Math.PI) / 180, ax = (m.axis * Math.PI) / 180;
       const u = R * Math.cos(p), w = R * Math.sin(p) * Math.sin(incl), ca = Math.cos(ax), sa = Math.sin(ax);
-      const grow = 0.9 + 0.3 * clamp((R - IN_MIN) / (OUT_MAX - IN_MIN), 0, 1);
+      const grow = (0.9 + 0.3 * clamp((R0 - IN_MIN) / (OUT_MAX - IN_MIN), 0, 1)) * big ** 0.6;
       out.z = Math.sin(p);
       out.wx = (u * ca - w * sa) * moonK;
       out.wy = (u * sa + w * ca) * moonK;
       out.wz = R * Math.sin(p) * Math.cos(incl) * moonK;
       const f = glOn ? camDNow / (camDNow - zpNow - out.wz) : 1;
       const d = Math.hypot(out.wx, out.wy) * f;
-      const c0 = CAP0 * appr, c1 = CAP1 * appr; // the cap grows with the planet's nearness: its orbit is in proportion to its size
+      const c0 = CAP0 * big * appr, c1 = CAP1 * big * appr; // the cap grows with the planet's nearness: its orbit is in proportion to its size
       if (d > c0) { const k = (c0 + (c1 - c0) * Math.tanh((d - c0) / (c1 - c0))) / d; out.wx *= k; out.wy *= k; }
       out.x = pcx + out.wx * f; out.y = pcy + out.wy * f;
       if (glOn) {
@@ -424,14 +443,23 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       // Slide: in while the rocket is up, out once it heads home. In decelerates, out accelerates.
       const sh0 = docEl.scrollHeight, pRaw = clamp(scrollY / Math.max(1, sh0 - innerHeight), 0, 1);
       // With the approach on, the planet stays at the bottom of the page (its closest point) whether or not the rocket is out.
-      const want = (scrollTarget.flying || (cfg.appr && pRaw >= 0.985)) && can ? 1 : 0;
-      if (want !== slideTo) { slideTo = want; slideFrom = slide; slideT0 = now; }
-      if (slide !== slideTo) {
+      const want = (scrollTarget.flying || (cfg.appr && !scrollTarget.arcs && pRaw >= 0.985)) && can ? 1 : 0;
+      if (want !== slideTo) { slideTo = want; slideFrom = slide; slideT0 = awayT0 = now; awayFrom = nearK; }
+      if (scrollTarget.arcs && !slideTo && slide > 0) {
+        // Home: the way it came, backward. It draws off, smaller and smaller, to a dot, and is gone.
+        const u = clamp(1 - (now - awayT0) / AWAY_MS, 0, 1);
+        nearK = awayFrom * u;
+        if (nearK < 0.004) { slide = 0; nearK = 1; }
+      } else if (slide !== slideTo) {
         const dur = slideTo ? cfg.inMs : cfg.outMs;
         const k = clamp((now - slideT0) / (dur * Math.abs(slideTo - slideFrom) || 1), 0, 1);
         slide = slideTo ? slideFrom + (1 - slideFrom) * easeOut(k) : slideFrom * (1 - easeIn(k));
         if (k >= 1) slide = slideTo;
       }
+
+      // A launch with a booster: it does not slide in. It is out of sight, then comes up from far off as the rocket's arc brings it round (never backward, never at a jump).
+      if (scrollTarget.near < 1 && scrollTarget.flying && slideFrom === 0 && slideTo === 1 && (nearK < 1 || slide < 0.5)) { nearK = nearK === 1 ? 0 : Math.max(nearK, scrollTarget.near); slide = 1; }
+      else if (nearK < 1) nearK = slide < 0.001 ? 1 : scrollTarget.flying ? Math.min(1, nearK + dt / 1.2) : nearK;
 
       // Spin: resting speed plus scroll speed (smoothed), winding up quickly and down slowly, never snapping.
       const inst = dt > 0 ? scrolled / dt : 0;
@@ -461,7 +489,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       pS = clamp(pS, 0, 1);
       const pc = (1 - cfg.apprCurve) * pS + cfg.apprCurve * Math.pow(pS, 2.4);
       appr = cfg.appr ? Math.min(cfg.apprFar + (cfg.apprNear - cfg.apprFar) * pc, Math.max(1, (0.15 * docEl.clientWidth) / cfg.size)) : 1;
-      geo.top = MARGIN + geo.r * appr; geo.end = Math.max(geo.top, geo.bottom - geo.r * appr);
+      geo.top = HEADROOM + geo.r * appr; geo.end = Math.max(geo.top, geo.bottom - geo.r * appr);
       // The crop at the window's edge stays in proportion as it grows.
       const dx = cfg.drift * wide * (MIX_A * Math.sin(ua) + MIX_B * Math.sin(ub)) + (1 - appr) * (cfg.size * cfg.show - geo.r);
       const sc = (1 + cfg.scale * wide * (MIX_A * Math.cos(ua) + MIX_B * Math.cos(ub))) * appr;
@@ -476,7 +504,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       for (let i = 0; i < MOONS.length; i++) th[i] = (th[i] + omega * kepler(i) * dt) % (Math.PI * 2);
       moonOn += ((cfg.moons ? 1 : 0) - moonOn) * (1 - Math.exp(-dt / 0.35));
       if (Math.abs(moonOn - cfg.moons) < 0.002) moonOn = cfg.moons;
-      moonK = easeIO(clamp(slide, 0, 1)) * easeIO(moonOn);
+      moonK = easeIO(clamp(slide, 0, 1)) * easeIO(moonOn) * easeIO(clamp(nearK * 2 - 1, 0, 1));
 
       const shown = can && slide > 0.001;
       // 3D on/off: a finished load waits for the planet to be hidden; --target-3d applies at once.
@@ -487,17 +515,20 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       glHost.dataset.gl = glOn ? '1' : '0';
       node.dataset.show = shown ? '1' : '0';
       // The grab zone is live only while the planet is on show and not heading out (the stylesheet's .target__hit takes pointer-events from this).
-      node.dataset.grab = shown && slideTo === 1 ? '1' : '0';
+      node.dataset.grab = shown && slideTo === 1 && nearK === 1 ? '1' : '0';
       // The rocket chases the planet as drawn: its height, and a lane just short of its limb.
       scrollTarget.y = cy + CHASE_DY * geo.r * sc;
       scrollTarget.left = geo.cx + dx - geo.r * sc - GAP + 4;
       scrollTarget.pos.cx = geo.cx + dx; scrollTarget.pos.cy = cy; scrollTarget.pos.r = geo.r * sc;
-      pcx = geo.cx + dx + (1 - slide) * geo.slideD; pcy = cy;
+      // On its way in or out (core/arc): small, over toward the top right corner, out of sight at the far end.
+      const way = planetWay(nearK, cy, scrollTarget.low), vis = nearK === 1 ? 1 : planetSize(nearK), farX = nearK < 0.004 ? 400 : way.x, farY = way.y;
+      if (vis !== 1) { if (cfg.persp) zpNow = camDNow * (1 - 1 / (sc * vis)); else RwNow = geo.r * sc * vis; }
+      pcx = geo.cx + dx + (1 - slide) * geo.slideD + farX; pcy = cy + farY;
       scrollTarget.moonN = shown && moonK > 0.35 ? MOONS.length * 2 : 0;
       if (shown) {
-        const x = (1 - slide) * geo.slideD + dx;
+        const x = (1 - slide) * geo.slideD + dx + farX;
         // Sub-pixel on purpose: the drift and swell are slow and continuous, and whole-pixel steps would read as a stutter.
-        art.style.transform = `translate3d(${x.toFixed(3)}px, ${(cy - BOX * geo.r).toFixed(3)}px, 0) scale(${sc.toFixed(5)})`;
+        art.style.transform = `translate3d(${x.toFixed(3)}px, ${(cy + farY - BOX * geo.r).toFixed(3)}px, 0) scale(${(sc * vis).toFixed(5)})`;
         if (glOn && gl) {
           // three.js: the same motion state, drawn as a lit sphere, a real ring and moons on 3D orbits (the SVG body above only keeps the grab circle).
           glT += dt;

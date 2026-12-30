@@ -157,7 +157,9 @@ export function padStep(s: PadState, e: PadEvent): PadState {
     case 'chase': {
       // With a booster the cycle's own events move the arms. Without one they close (or the tower rises) a beat after the ship is clear.
       // clearT is not reset once that has happened, so arms opened again later in the same chase close on the very next frame.
-      if (s.booster || (s.tower !== 'off' && s.tower !== 'open')) return s;
+      // On a booster the arms stay down at its shoulder until the whole stack is past the tower, then go up to wait for it.
+      if (s.booster) return s.stacked && e.clear && s.clearT < 0 ? { ...s, clearT: e.t } : s;
+      if (s.tower !== 'off' && s.tower !== 'open') return s;
       if (!e.clear) return s.clearT === -1 ? s : { ...s, clearT: -1 };
       const clearT = s.clearT < 0 ? e.t : s.clearT;
       if (e.t - clearT >= e.delay) return { ...s, clearT, tower: 'ready' };

@@ -45,18 +45,18 @@ const FS = /* glsl */ `
   void main() { if (vA <= 0.0) discard; gl_FragColor = vec4(uCol, vA * (1.0 - uFade)); }
 `;
 
-export function createSoot3D(paper: [number, number, number], uFade: { value: number }) {
+export function createSoot3D(ink: [number, number, number], uFade: { value: number }) {
   const uWear = { value: 0 };
   const material = new ShaderMaterial({
     vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false, side: DoubleSide,
-    uniforms: { uCol: { value: new Vector3(...paper) }, uFade, uWear },
+    uniforms: { uCol: { value: new Vector3(...ink) }, uFade, uWear },
   });
   const mesh = new Mesh(geometry(), material);
   mesh.visible = false;
   return {
     mesh,
     set(catches: number) { uWear.value = catches; mesh.visible = catches > 0; },
-    setPaper(c: [number, number, number]) { material.uniforms.uCol.value.set(...c); },
+    setInk(c: [number, number, number]) { material.uniforms.uCol.value.set(...c); },
     dispose() { mesh.geometry.dispose(); material.dispose(); },
   };
 }

@@ -1,8 +1,8 @@
 /**
  * A flight-proven booster: each catch leaves more soot and one tally mark, until the truck brings a clean one. The count lasts for the
  * visit, in memory. The marks are drawn once here, in the rocket art's units (BoosterBody), and both boosters paint them: the SVG one
- * (BoosterWear) on the pad, the truck, the arms and in flight, and the 3D one (soot3d) wrapped round its hull. All of it is paper at some
- * strength over ink, so it shows on the black hull: ash, thickest at the engines, streaks up from them, and the tally.
+ * (BoosterWear) on the pad, the truck, the arms and in flight, and the 3D one (soot3d) wrapped round its hull. All of it is ink at some
+ * strength over the steel hull: ash, thickest at the engines, streaks up from them, and the tally.
  */
 import type { PadState } from './pad';
 import { DEFAULTS } from './tune';

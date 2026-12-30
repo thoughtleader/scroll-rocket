@@ -3,7 +3,7 @@ import {
   HURRY, type PadEvent, type PadState, goAround, initialPad, mayLand, mayLaunch, mustStage, padStep, preDue, stagingY,
 } from '../src/core/pad';
 
-/** The pad sequencer (src/core/pad.ts): the tower alone (booster off), then every fast path with the booster. */
+/** The pad sequencer (packages/scroll-rocket/src/core/pad.ts): today's tower (booster off), then every row of the booster's "Fast paths" table. */
 const run = (s: PadState, ...events: PadEvent[]) => events.reduce(padStep, s);
 const off = () => initialPad();
 const on = (mode: PadState['mode'] = 'fly') => initialPad({ booster: true, mode });
@@ -11,7 +11,7 @@ const beat: PadEvent = { type: 'preStart', t: 1000, beat: 450, scrollY: 40 };
 /** Booster on: launched, staged, the booster home in the arms, lowered and driven off; the ship still out. */
 const cleared = () => run(on(), { type: 'ignition' }, { type: 'staged' }, { type: 'boosterCaught' }, { type: 'handover' }, { type: 'workDone' });
 
-describe('the tower alone (booster: false)', () => {
+describe('today: the tower alone (booster: false)', () => {
   it('a scroll launch stands the tower up, waits out the beat, then lets go at ignition', () => {
     const s = run(off(), beat);
     expect(s.tower).toBe('ready');
@@ -70,7 +70,7 @@ describe('the tower alone (booster: false)', () => {
 });
 
 describe('booster fast paths', () => {
-  it('scroll while parked with the stack ready: the usual timing', () => {
+  it('scroll while parked with the stack ready: today’s timing', () => {
     const s = run(on(), { type: 'launchWanted' });
     expect(mayLaunch(s)).toBe(true);
     expect(s).toMatchObject({ rate: 1, launchQueued: false });
@@ -143,7 +143,7 @@ describe('booster fast paths', () => {
     expect(run(s, { type: 'landBegin' }).landQueued).toBe(false);
   });
 
-  it('panel opened or tab hidden: snap to a parked full stack from any step, no half state left', () => {
+  it('chat opened or tab hidden: snap to a parked full stack from any step, no half state left', () => {
     const parked = { ship: 'pad', boosterAt: 'pad', stacked: true, work: null, truck: 'away', mount: false, mast: 'up', tower: 'off', rate: 1, launchQueued: false, landQueued: false, pre: null, wake: null };
     for (const s of [
       run(on(), { type: 'work', work: 'delivery' }, { type: 'launchWanted' }),
@@ -167,10 +167,13 @@ describe('booster fast paths', () => {
     expect(run(on('compact'), { type: 'snap' }).boosterAt).toBe('none');
   });
 
-  it('with a booster the chase override is gone: only the cycle moves the arms', () => {
+  it('with a booster the chase only says when the stack is clear of the tower, once', () => {
     const s = run(on(), { type: 'ignition' }, beat);
     const open = run(s, { type: 'ignition' });
-    expect(run(open, { type: 'chase', t: 9999, clear: true, delay: 0 })).toBe(open);
+    expect(run(open, { type: 'chase', t: 9000, clear: false, delay: 0 })).toBe(open);
+    const clear = run(open, { type: 'chase', t: 9999, clear: true, delay: 0 });
+    expect(clear).toEqual({ ...open, clearT: 9999 });
+    expect(run(clear, { type: 'chase', t: 10100, clear: true, delay: 0 })).toBe(clear);
   });
 
   it('a queued launch keeps the tower for itself: up as the delivery truck leaves', () => {

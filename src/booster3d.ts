@@ -1,5 +1,5 @@
 /**
- * The booster under the 3D ship: the same satin ink and paper halo, a hull the ship's width with a flared tail, a vented hot-staging ring you
+ * The booster under the 3D ship: bare stainless steel and a paper halo, a hull the ship's width with a flared tail, a vented hot-staging ring you
  * can see daylight through, four lattice grid fins and five bells. It lives in the ship's units (the 24 x 40 drawing of RocketArt), its origin
  * at its own middle, so a pose from core/boosterPath is used as it is.
  *
@@ -210,7 +210,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
     if (!src) throw new Error(`booster3d: the ship has no material of kind ${kind}`);
     const m = new ShaderMaterial({
       vertexShader: src.vertexShader, fragmentShader: src.fragmentShader, side: DoubleSide, defines: { ...src.defines },
-      uniforms: { ...src.uniforms, uShade, uFade, uBase: { value: (src.uniforms.uBase.value as Vector3).clone() }, uDecal: { value: 0 }, uInner: { value: inner } },
+      uniforms: { ...src.uniforms, uShade, uFade, uBase: { value: (src.uniforms.uBase.value as Vector3).clone() }, uDecal: { value: 0 }, uSkin: { value: 1 }, uFace: { value: 3 }, uInner: { value: inner } },
     });
     return { m, src };
   };
@@ -235,7 +235,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
   finGeo.setAttribute('position', finP); finGeo.setAttribute('normal', finN);
   const finMesh = new Mesh(finGeo, finMat.m);
   finMesh.frustumCulled = false;
-  const soot = createSoot3D(env.pal.paper, uFade);
+  const soot = createSoot3D(env.pal.ink, uFade);
   rolling.add(hull, bells, finMesh, soot.mesh);
   const flash = new Mesh(flashGeometry(), flashMat);
   flash.position.y = 19.7; flash.renderOrder = 5; flash.visible = false; flash.frustumCulled = false;
@@ -398,7 +398,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
       for (const { m: own, src } of [hullMat, finMat, bellMat]) (own.uniforms.uBase.value as Vector3).copy(src.uniforms.uBase.value as Vector3);
       flashMat.uniforms.uA.value.set(...p.accent); flashMat.uniforms.uB.value.set(...p.core);
       flame.setPalette(p);
-      soot.setPaper(p.paper);
+      soot.setInk(p.ink);
     },
     warm(renderer) {
       if (root.parent && root.parent !== scene) return;   // stacked: the ship's own compile covers it

@@ -8,7 +8,7 @@ export function BoosterWear() {
     <g>
       {MARKS.map((m, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list
-        <path key={i} className="pad__paper" d={path(m)} fillOpacity={m.alpha} style={{ opacity: `clamp(0, calc(var(--booster-wear, 0) - ${m.k}), 1)` }} />
+        <path key={i} className="pad__ink" d={path(m)} fillOpacity={m.alpha} style={{ opacity: `clamp(0, calc(var(--booster-wear, 0) - ${m.k}), 1)` }} />
       ))}
     </g>
   );

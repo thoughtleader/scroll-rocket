@@ -122,6 +122,8 @@ export type RocketFrame = {
   zf: number; zN: number;
   /** The rocket's depth now (world z, before the weave): the pad's plane at zf 0, parked in front of the planet at zf 1. */
   zr: number;
+  /** Without its paper outline: in orbit, where it turns out of the page and the flat outline would show beside it. */
+  bare?: boolean;
   /** Debug only (pin): draw it in the planet's wide camera as it was first drawn, to compare the takeoff stretch. */
   oneCam?: boolean;
   /** Atmospheric fade with depth, 0 (none) to 1 (into the paper). */
@@ -848,6 +850,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
 
     if (rf) {
       rocket.visible = true;
+      halo.visible = !rf.bare;
       // One depth axis: the planet sits at z ~ 0 (world origin, its size on screen is as drawn); the pad's plane is zN nearer the viewer. The flier's z
       // runs from the pad's plane (zf 0) to the planet's depth (zf 1), and the camera scales it: u is its size on the pad plane, so on the pad it is exactly
       // u and at the planet it is u x (camD - zN) / camD. Its place on screen is the flight's (x, y) whatever its depth (the world offset undoes the perspective).

@@ -1,0 +1,119 @@
+/**
+ * The ship in orbit of the planet. A long ellipse with the planet at one end, as Kepler has it: far out it all but hangs, close in it whips round. The far end
+ * lies on our side, over the page, and the near end behind the planet and past the window's edge, so nearly all of the time it is in sight. It comes in
+ * at speed at the left, up of the middle, and goes round behind; coming round in front it turns tail first and brakes on its engine, does that once more a lap later,
+ * and is in its slow orbit. Two burns on the next laps swing that up over the planet's poles; after those it lights up now and then for a small change.
+ * When the planet moves (the page is scrolled) the whole orbit follows it, at the ship's own pace. Pure: px and seconds, y down, z toward the viewer.
+ */
+import { clamp, lerp, smooth, wrap } from './math';
+
+const DEG = Math.PI / 180, TAU = 2 * Math.PI;
+/** How an orbit lies: its far end in planet radii, how far it is tipped open to us and how far it is turned on the screen (deg: 0 round the equator, 90 over the poles). */
+type Lie = { far: number; inc: number; ax: number };
+const FIRST: Lie = { far: 3, inc: 24, ax: 17 }, HALFWAY: Lie = { far: 2.8, inc: 40, ax: 54 };
+/** The orbits over the poles it changes between: each from and to. */
+const POLAR = { far: [2.5, 3.1], inc: [48, 62], ax: [80, 102] } as const;
+/** The near end in planet radii, the far end's limit in px (it is drawn in a strip), seconds for one lap once it has slowed, and where it joins (the angle: PI is the left end, then behind). */
+const NEAR = 1.32, FAR_PX = 190, LAP = 15, JOIN = 1.2 * Math.PI;
+/** How much quicker still it goes round where nobody sees it. */
+const AWAY = 1.6;
+/** Burns start this far before the far end (rad), where it has come into view, and an orbit change burns this long, s. */
+const MARK = -0.95, BURN = 1.9;
+/** Coming in: how many times the slow pace at most and the speed (px/s) that may be, the share of it the engine takes off a second, how much of it goes on the first burn, and seconds to turn end for end. */
+const FAST = 3.4, FAST_PX = 175, BRAKE = 0.32, FIRST_BURN = 0.55, FLIP = 0.9;
+/** How hard the orbit is pulled after the planet, px/s2, and how quickly it swings into a new lie, 1/s. */
+const PULL = 190, SWING = 1.5;
+
+export type Orbit = Lie & {
+  on: boolean;
+  /** The angle, and how often it has come round to the mark in front of the planet. */
+  th: number; pass: number;
+  /** Where the lie is changing to, and how fast it is. */
+  want: Lie; v: Lie;
+  /** The planet's place in it, and its speed: the planet's own, once it has caught up. */
+  cx: number; cy: number; cvx: number; cvy: number;
+  /** Seconds of an orbit change's burn left, the pass that has the next one, and the engine's level, 0 to 1. */
+  burn: number; next: number; thrust: number;
+  /** Its height toward the viewer from the planet's middle, px, and its speed there; seconds since it joined. */
+  z: number; vz: number; age: number;
+  /** How many times the slow pace it goes round at, and what it came in at. */
+  pace: number; came: number;
+  /** Turned tail first, 0 to 1 (`tail` is what it is turning to), and the way it was going at the last step, deg. */
+  flip: number; tail: 0 | 1; dir: number;
+  /** It wants to go home: round to the near side, quicker. */
+  hurry: boolean;
+};
+/** Nobody touching the page sends it home after a while; round a planet it stays this many times as long, or it would never see its orbit over the poles. */
+export const ORBIT_STAYS = 2.5;
+
+export const createOrbit = (): Orbit => ({
+  on: false, th: JOIN, pass: 0, ...FIRST, want: { ...FIRST }, v: { far: 0, inc: 0, ax: 0 }, cx: 0, cy: 0, cvx: 0, cvy: 0, burn: 0, next: 3, thrust: 0, z: 0, vz: 0, age: 0,
+  pace: 1, came: 1, flip: 0, tail: 0, dir: 0, hurry: false,
+});
+
+/** The angle of the far end: the point of the orbit farthest to the left, as it lies. */
+const farEnd = (o: Lie) => Math.atan2(Math.sin(o.inc * DEG) * Math.sin(o.ax * DEG), -Math.cos(o.ax * DEG));
+/** Where on its orbit it is, from the middle of a planet of radius `r`, how fast it goes there at `pace` times the slow pace, and how fast its angle turns. */
+export function orbitPoint(o: Lie & { th: number }, r: number, pace = 1) {
+  const near = NEAR, far = Math.max(near + 0.2, Math.min(o.far, FAR_PX / r)), e = (far - near) / (far + near), p = (2 * far * near) / (far + near);
+  const nu = o.th - farEnd(o) - Math.PI, q = 1 + e * Math.cos(nu), R = (p / q) * r;
+  const si = Math.sin(o.inc * DEG), ci = Math.cos(o.inc * DEG), ca = Math.cos(o.ax * DEG), sa = Math.sin(o.ax * DEG), c = Math.cos(o.th), s = Math.sin(o.th);
+  const u = R * c, d = R * s, x = u * ca - d * si * sa;
+  // past the middle of the planet it is behind it or beyond the window's edge: that part goes by quicker
+  const w = ((pace * (TAU / LAP) * q * q) / (1 - e * e) ** 1.5) * (1 + AWAY * smooth(clamp((x / r + 0.35) / 0.6, 0, 1))), dR = ((R * e * Math.sin(nu)) / q) * w;
+  const vu = dR * c - d * w, vd = dR * s + u * w;
+  return { x, y: u * sa + d * si * ca, z: d * ci, vx: vu * ca - vd * si * sa, vy: vu * sa + vd * si * ca, vz: vd * ci, w };
+}
+/** The pace it comes in at. */
+const paceIn = (r: number) => { const p = orbitPoint({ th: JOIN, ...FIRST }, r); return clamp(FAST_PX / Math.hypot(p.vx, p.vy, p.vz), 1, FAST); };
+/** Where the way up ends, and the speed it has there: on the orbit, already going round. */
+export const orbitJoin = (r: number) => orbitPoint({ th: JOIN, ...FIRST }, r, paceIn(r));
+const heading = (vx: number, vy: number) => Math.atan2(vx, -vy) / DEG;
+
+/** Join it from wherever the ship is, at whatever speed: the orbit starts out where that puts it, and is drawn to the planet. */
+export function orbitStart(o: Orbit, ship: { x: number; y: number; vx: number; vy: number }, r: number) {
+  const p = orbitJoin(r), pace = paceIn(r);
+  Object.assign(o, createOrbit(), { on: true, pace, came: pace, dir: heading(ship.vx, ship.vy), z: p.z });
+  o.cx = ship.x - p.x; o.cy = ship.y - p.y; o.cvx = ship.vx - p.vx; o.cvy = ship.vy - p.vy;
+}
+
+/** `h` seconds on round a planet at (x, y) of radius `r`; the orbit itself moves no faster than `top` px/s. Returns the ship's place, speed and attitude. `rnd` picks the next orbit. */
+export function orbitMove(o: Orbit, h: number, x: number, y: number, r: number, top: number, rnd: () => number = Math.random) {
+  o.age += h;
+  // after the planet: up to speed, along, and down again so as to stop on it
+  const ex = x - o.cx, ey = y - o.cy, d = Math.hypot(ex, ey), go = Math.min(top, 3 * d, Math.sqrt(1.3 * PULL * d)) / Math.max(d, 1e-6);
+  const dx = ex * go - o.cvx, dy = ey * go - o.cvy, dv = Math.hypot(dx, dy), k = dv > PULL * h ? (PULL * h) / dv : 1, sped = Math.hypot(o.cvx, o.cvy);
+  o.cvx += dx * k; o.cvy += dy * k; o.cx += o.cvx * h; o.cy += o.cvy * h;
+  const chasing = Math.hypot(o.cvx, o.cvy) > sped + 0.3 * PULL * h ? 1 : 0;
+  // round it goes; each time it comes into view in front of the planet is a pass
+  const phase = () => wrap((o.th - farEnd(o)) / DEG) * DEG, before = phase();
+  o.th = (o.th + orbitPoint(o, r, o.pace * (o.hurry ? 2.6 : 1)).w * h) % TAU;
+  const came = before < MARK && phase() >= MARK && before > MARK - 1;
+  if (came) o.pass++;
+  // the passes: two to brake on, two to swing up over the poles, then a small change every one or two (if it is where it should be by then)
+  if (came && o.pass >= o.next && o.pace === 1 && d < 12 && !o.hurry) {
+    const pick = ([lo, hi]: readonly [number, number], now: number) => { const v = lerp(lo, hi, rnd()); return Math.abs(v - now) < 0.3 * (hi - lo) ? (now > (lo + hi) / 2 ? lo : hi) : v; };
+    o.want = o.ax < 40 ? { ...HALFWAY } : { far: pick(POLAR.far, o.far), inc: pick(POLAR.inc, o.inc), ax: pick(POLAR.ax, o.ax) };
+    o.next = o.pass + (o.want.ax < 60 || rnd() < 0.5 ? 1 : 2); o.burn = BURN;
+  }
+  o.burn = Math.max(0, o.burn - h);
+  for (const q of ['far', 'inc', 'ax'] as const) { o.v[q] += (SWING * SWING * (o.want[q] - o[q]) - 2 * SWING * o.v[q]) * h; o[q] += o.v[q] * h; }
+  // slowing down: it turns tail first and burns, on the first pass and again on the second, until it is down to the slow pace
+  const aim = o.pass < 1 ? o.came : o.pass === 1 ? lerp(o.came, 1, FIRST_BURN) : 1;
+  o.tail = o.pass >= 1 && o.pace > 1 && !o.hurry ? 1 : 0;
+  o.flip = clamp(o.flip + (o.tail ? h : -h) / FLIP, 0, 1);
+  const braking = o.flip > 0.9 && o.pace > aim;
+  if (braking) o.pace = Math.max(aim, o.pace - BRAKE * o.came * h);
+  const lit = Math.max(chasing, braking ? 1 : 0, o.burn > 0 ? smooth(clamp(o.burn / 0.4, 0, 1)) : 0);
+  o.thrust += clamp(lit - o.thrust, -h / 0.35, h / 0.25);
+  const p = orbitPoint(o, r, o.pace), vx = o.cvx + p.vx, vy = o.cvy + p.vy, was = o.dir;
+  o.z = p.z; o.vz = p.vz; o.dir = heading(vx, vy);
+  // `turn` is how far the way it goes has swung round in this step, deg: the ship swings with it
+  return { x: o.cx + p.x, y: o.cy + p.y, vx, vy, turn: wrap(o.dir - was), a: o.dir + 180 * smooth(o.flip) };
+}
+
+/** It can leave for home from here: on the near side or well out to the left, in view and clear of the window's edge at `right`. */
+export const orbitLeaves = (o: Orbit, x: number, r: number, right: number) => (o.z > 0 || x < o.cx - 1.4 * r) && x < right - 24;
+
+/** How tall the ship looks there, px, round a planet of radius `r`: with the planet's size but less so, bigger on the near side. */
+export const orbitTall = (r: number, z = orbitJoin(r).z) => 4.1 * Math.sqrt(Math.max(r, 1)) * (1 + 0.2 * clamp(z / (2 * Math.max(r, 1)), -1, 1));

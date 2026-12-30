@@ -10,6 +10,8 @@ import { createPhysics } from './core/physics';
 import { createCount, createMind, createShip, createVapor, createWorld } from './core/state';
 import { createAlien } from './flight/alien';
 import { BoosterAlone, BoosterRide, BoosterRim, createBooster } from './flight/booster';
+import { arcLow, arcPlanet } from './core/arc';
+import { createAtmos } from './flight/atmos';
 import { createPadDepth } from './flight/padDepth';
 import { createCountdown } from './flight/countdown';
 import { createCrew } from './flight/crew';
@@ -148,7 +150,8 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
     const { cdCancel, cdTick, preTick } = count;
     const { frameChase, frameLand, finishLand } = flight;
 
-    const padDepth = createPadDepth(rig);
+    scrollTarget.arcs = seq.s.booster;
+    const padDepth = createPadDepth(rig), atmos = createAtmos(rig);
 
     const frame = () => {
       loop.raf = 0;
@@ -166,9 +169,13 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       else if (ship.phase === 'land') frameLand(t, dt);
       else framePad(t, dt);
       booster.flush(t);
+      atmos.frame(dt);
+      scrollTarget.arcs = seq.s.booster;
+      scrollTarget.low = seq.s.booster ? arcLow(ship.ctl.ty0, rig.geo.catchY(), world.dims.vh) : 0;
+      scrollTarget.near = ship.phase === 'chase' && ship.arc.s < 1 ? arcPlanet(ship.arc.s) : 1;
       scrollTarget.flying = ship.phase === 'chase'; // the planet (ScrollTarget) is out only while the rocket chases it
       renderPuffs(t, dt);
-      if (ship.phase === 'pad' && !anyPuff() && !fueling(t) && cnt.cd === 'idle' && !seq.s.pre && !seq.s.launchQueued && !booster.busy()) { layerEl.dataset.show = '0'; setShiver(false); drop3d(); alien.reset(); return; }
+      if (ship.phase === 'pad' && !anyPuff() && !atmos.busy() && !fueling(t) && cnt.cd === 'idle' && !seq.s.pre && !seq.s.launchQueued && !booster.busy()) { layerEl.dataset.show = '0'; setShiver(false); drop3d(); alien.reset(); return; }
       // Staying out for good (idle 0) and drifting to a stop: nothing left to animate.
       if (ship.phase === 'chase' && world.tune.idle <= 0 && ship.ctl.station && Math.abs(ship.vy) < 3 && Math.abs(ship.vx) < 3 && world.tune.orbit <= 0 && !anyPuff() && !ship.man && !seq.s.stacked && !booster.busy() && !alien.busy()) return;
       loop.raf = requestAnimationFrame(frame);
@@ -220,6 +227,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       cancelAnimationFrame(loop.raf);
       scrollTarget.flying = false;
       padDepth.near();
+      atmos.dispose();
       booster.reset();
       crew.dispose();
       alien.dispose();

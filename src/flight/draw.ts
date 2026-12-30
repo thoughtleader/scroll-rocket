@@ -1,8 +1,10 @@
 /** Drawing the ship each frame: the SVG hull's transform, flame, splash and heat, the roll program, and the frame handed to the 3D flier. */
+import { arcRoll, arcSize, rollRate, rollStep } from '../core/arc';
 import { rocketRollArt } from '../RocketArt';
 import { scrollTarget } from '../ScrollTarget';
 import type { Space3D } from '../planet3d';
 import { clamp, easeIO, lerp, smooth } from '../core/math';
+import { orbitTall } from '../core/orbit';
 import { STACK } from '../core/scene';
 import type { Rig } from './rig';
 
@@ -18,17 +20,17 @@ export function createDraw(r: Rig) {
   const art = {
     sT: 0, thSm: 0, thT: 0, thPk: 0, thDecT: 0,
     sent: null as Space3D | null,
-    rollArm: false, grown: 0, rollT0: -1, rollFrom: 0, rollTo: 0, rollDur: 800, phi: 0, phiDrawn: 0,
+    rollArm: false, rollT0: -1, rollFrom: 0, rollTo: 0, rollDur: 800, rollV: 0, phi: 0, phiDrawn: 0,
   };
   // The re-entry streaks flick (the stylesheet's rocket-flick) only while the heat shows: an animation on SVG paths repaints the page's root layer every frame,
   // seen or not, so it is paused (data-live="0") whenever the plasma is at 0.
   const streaksLive = (on: boolean) => { const v = on ? '1' : '0'; if (plasmaEl.getAttribute('data-live') !== v) plasmaEl.setAttribute('data-live', v); };
 
   // ---- the roll program: once per launch, a beat after it leaves the pad, it rolls (tuned: amount in turns, duration, delay) ----
-  // Art only (RocketArt rocketRollArt): the window slides round, the fins trade width, a band sweeps the hull. Physics never sees it.
+  // Art only (RocketArt rocketRollArt): the window slides round, the fins trade width, the steel of the far side comes into view. Physics never sees it.
   const finB = Array.from(hullEl.querySelectorAll<SVGPathElement>('.rocket__rfins--back path'));
   const finF = Array.from(hullEl.querySelectorAll<SVGPathElement>('.rocket__rfins--front path'));
-  const bandEl = hullEl.querySelector<SVGPathElement>('.rocket__band')!, winEl = hullEl.querySelector<SVGPathElement>('.rocket__window')!;
+  const steelEl = hullEl.querySelector<SVGPathElement>('.rocket__steel')!, winEl = hullEl.querySelector<SVGPathElement>('.rocket__window')!;
   const drawRoll = (force = false) => {
     if (!force && Math.abs(art.phi - art.phiDrawn) < 0.05) return;
     art.phiDrawn = art.phi;
@@ -38,14 +40,23 @@ export function createDraw(r: Rig) {
       if (!on || !off) return;
       off.setAttribute('d', '');
       on.setAttribute('d', f.d);
-      on.style.fill = f.tone < 0.999 ? `color-mix(in oklab, var(--ink) ${(f.tone * 100).toFixed(1)}%, var(--muted))` : '';
+      on.style.fill = f.steel ? `color-mix(in oklab, var(--muted) ${(94 - 24 * f.tone).toFixed(1)}%, var(--paper))` : f.tone < 0.999 ? `color-mix(in oklab, var(--ink) ${(f.tone * 100).toFixed(1)}%, var(--muted))` : '';
       on.style.strokeWidth = f.edge > 0.01 ? (0.55 * f.edge).toFixed(2) : '0';
     });
-    bandEl.setAttribute('d', r.band);
-    bandEl.setAttribute('opacity', r.bandOp.toFixed(2));
+    steelEl.setAttribute('d', r.steel);
     winEl.setAttribute('d', r.win);
   };
-  const stepRoll = (t: number) => {
+  const stepRoll = (t: number, dt: number) => {
+    // With a booster it is one slow turn, all the way up (core/arc): the steel side comes round, and at the planet its window and its tiles are
+    // toward us again. In the belly flop the tiles go down into the heat; upright again, they face us for the catch.
+    if (seq.s.booster && ship.phase !== 'pad') {
+      art.rollArm = false; art.rollT0 = -1;
+      const down = ship.phase === 'land', home = 360 * Math.round((art.phi + (down ? 45 : 0)) / 360);
+      const want = down ? home - (ship.stage === 'flop' ? 90 : 0) : ship.arc.s < 1 ? Math.sign(world.tune.roll) * arcRoll(ship.arc.s) : home;
+      [art.phi, art.rollV] = rollStep(art.phi, art.rollV, want, rollRate(ship.arc.s), dt);
+      drawRoll();
+      return;
+    }
     if (art.rollArm && ship.liftT >= 0 && t - ship.liftT >= world.tune.rollDelay) {
       art.rollArm = false;
       if (Math.abs(world.tune.roll) > 0.01) { art.rollT0 = t; art.rollFrom = art.phi; art.rollTo = art.phi + world.tune.roll * 360; art.rollDur = Math.max(100, world.tune.rollT); logEv(t, `roll ${world.tune.roll} turn`); }
@@ -61,6 +72,7 @@ export function createDraw(r: Rig) {
    *  whole turn during the fall, so the window is back where the icon has it by touchdown. */
   const rollHome = (t: number) => {
     art.rollArm = false;
+    if (seq.s.booster) return;
     const goal = art.rollT0 >= 0 ? art.rollTo : art.phi, end = Math.round(goal / 360) * 360;
     if (art.rollT0 >= 0 && end === art.rollTo) return;
     if (Math.abs(end - art.phi) < 0.05) { art.rollT0 = -1; art.phi = end; return; }
@@ -84,14 +96,10 @@ export function createDraw(r: Rig) {
     // The growth starts once it has actually left the pad (the engine spools up with it sitting there first).
     if (ship.phase === 'chase' && ship.liftT < 0 && ship.y < parkY() - 2) ship.liftT = t;
     const gk = ship.phase === 'chase' ? (ship.launchT > -1e8 && world.tune.growT > 0 ? (ship.liftT < 0 ? 0 : clamp((t - ship.liftT) / world.tune.growT, 0, 1)) : 1) : -1;
-    // On a booster the growth goes with the climb instead, and only makes up for the distance: the stack keeps its size while the pad falls away.
-    if (ship.liftT < 0) art.grown = 0;
-    else if (seq.s.booster && ship.phase === 'chase') art.grown = Math.max(art.grown, smooth(clamp((parkY() - ship.y) / (2 * world.tune.stageUp), 0, 1)));
-    const climbing = seq.s.booster && ship.phase === 'chase' && ship.launchT > -1e8;
-    const sWant = climbing ? lerp(sp, 1, art.grown) : lerp(sp, 1, gk >= 0 ? (gk < 0.5 ? 4 * gk * gk * gk : 1 - Math.pow(-2 * gk + 2, 3) / 2) : smooth(clamp(dp / 120, 0, 1)));
+    const sWant = lerp(sp, 1, gk >= 0 ? (gk < 0.5 ? 4 * gk * gk * gk : 1 - Math.pow(-2 * gk + 2, 3) / 2) : smooth(clamp(dp / 120, 0, 1)));
     const sRate = (Math.abs(1 - sp) / 0.3) * sDt;
     ship.sCur += clamp(sWant - ship.sCur, -sRate, sRate);
-    stepRoll(t);
+    stepRoll(t, sDt);
     const wob = ship.phase === 'chase'
       ? Math.sin(t / 60) * Math.exp(-(t - ship.jinkT) / 500) * 2.5 + (e > 0.3 ? Math.sin(t / 55) * (ship.thrNow / Math.max(1, world.tune.main)) * 2 : 0)
       : ship.stage === 'flop' ? Math.sin(t / 210) * 5 * clamp(ship.vy / Math.max(1, ship.vTerm), 0, 1) + Math.sin(t / 95) * 1.6 : 0;
@@ -99,7 +107,7 @@ export function createDraw(r: Rig) {
     // 3D or SVG this frame (see drop3d): flying, inside the strip, the switch on and the canvas ready. Decided first, since the depth sizes everything below.
     const gl3 = scrollTarget.gl, xw = ship.x + ship.fxNow.ox;
     const edge = scrollTarget.glLeft + (ship.r3d ? 8 : 36);
-    const want3d = world.r3dCfg >= 0.5 && !!gl3 && (ship.phase === 'chase' || ship.phase === 'land') && xw > edge && xw < docEl.clientWidth - 8;
+    const want3d = world.r3dCfg >= 0.5 && !!gl3 && (ship.phase === 'chase' || ship.phase === 'land') && (ship.orbit.on || (xw > edge && xw < docEl.clientWidth - 8));
     if (want3d !== ship.r3d) { ship.r3d = want3d; rocketEl.dataset.r3d = want3d ? '1' : '0'; }
     // Its depth follows the flight: the share of the way from the pad to the planet's lane it has covered (0 on the pad, 1 at the lane), eased. Continuous in x, y, so it never snaps.
     const sp3 = scrollTarget.pos;
@@ -119,6 +127,20 @@ export function createDraw(r: Rig) {
       ship.zR = ship.zN + (rzp - ship.zN) * ship.zf;
       ship.zK = (camD - ship.zN) / (camD - ship.zR);
     } else { ship.zf = 0; ship.zN = 0; ship.zK = 1; }
+    // On the way up with a booster its size is the arc's, whatever its depth makes of it.
+    const orbits = seq.s.booster && want3d && sp3.r > 1, tall = 27.2 * (size / 24);
+    if (ship.phase === 'chase' && ship.arc.s < 1) ship.sCur = arcSize(ship.arc.s, sp, orbits ? orbitTall(sp3.r) / tall : ship.zK, (world.tune.swell * 24) / size) / ship.zK;
+    // In orbit it has the planet's depth and its own before or behind it, so the planet hides it as it goes round the back.
+    else if (ship.orbit.on && want3d) {
+      const camD = scrollTarget.camD;
+      ship.zf = 1; ship.zR = scrollTarget.zp + (ship.orbit.z * (camD - scrollTarget.zp)) / camD; ship.zK = (camD - ship.zN) / (camD - ship.zR);
+      const size3 = orbitTall(sp3.r, ship.orbit.z) / tall;
+      ship.sCur = (ship.shown + (size3 - ship.shown) * (1 - Math.exp(-sDt * 4))) / ship.zK;
+    } else if (seq.s.booster && ship.phase === 'land') {
+      // home: from its size up there to its size on the pad, by how far down it is
+      ship.sCur = lerp(ship.homeSize, sp, smooth(clamp((ship.y - ship.y0) / Math.max(1, r.geo.catchY() - ship.y0), 0, 1))) / ship.zK;
+    }
+    ship.shown = ship.sCur * ship.zK;
     rocketEl.style.transform = `translate3d(${(ship.x + ship.fxNow.ox - size / 2).toFixed(2)}px, ${(ship.y + ship.fxNow.oy - 0.365 * H).toFixed(2)}px, 0) rotate(${a.toFixed(2)}deg) scale(${(ship.sCur * ship.zK).toFixed(3)})`;
     // The main engine's plume follows the throttle: idle is a small flicker, full thrust a plume about 1.7 rockets long (wide and bright),
     // in the vacuum it widens and fades. At liftoff it sputters, then grows with the spool-up (a ramped thrust is a growing flame).
@@ -160,8 +182,9 @@ export function createDraw(r: Rig) {
       // With the bells on the button the red fan shows along it from the moment of ignition, before there is any length of flame to lose.
       if (stacked && onPad && ship.phase === 'chase' && t - ship.launchT < 1200 && room < 4) cut = Math.max(cut, 9);
     }
-    const lenQ = lenBase * (sy / sy0);
-    const plume = `translate(12 28) scale(${sx.toFixed(2)} ${sy.toFixed(3)}) translate(-12 -28)`;
+    // (lit while still on the booster, its flame has nowhere to go but out through the ring: booster3d's flash)
+    const own = stacked ? 0.1 : 1, lenQ = lenBase * (sy / sy0) * own;
+    const plume = `translate(12 28) scale(${sx.toFixed(2)} ${(sy * own).toFixed(3)}) translate(-12 -28)`;
     flameEl.setAttribute('transform', plume);
     if (cut > 0.5) {
       const w = Math.min(80, 5 + cut * 2.4), hh = 2 + Math.min(cut, 20) * 0.15;
@@ -186,7 +209,7 @@ export function createDraw(r: Rig) {
           x: xw, y: ship.y + ship.fxNow.oy, u: (size / 24) * ship.sCur, a, roll: art.phi, vx: ship.vx, vy: ship.vy, shade,
           fx: sx, fy: sy, fo: flameOp * lit,
           fl3: { len: lenQ, wid: widBase, th, dying, e, brake: ship.fxNow.brake || burn, flick: world.tune.flameFlick, core: world.tune.flameCore, parts: world.tune.flameParts }, puffs: puffQ.splice(0),
-          bankOn: world.r3dBankCfg >= 0.5, depthOn: world.r3dDepthCfg >= 0.5, zf: ship.zf, zN: ship.zN, zr: ship.zR, fade: world.r3dFadeCfg >= 0.5 ? 0.3 * ship.zf : 0, t: t / 1000, tilt: ship.phase === 'chase' && ship.xf.ph !== 0 ? clamp(ship.angV * 0.06, -38, 38) : 0,
+          bare: ship.orbit.on, bankOn: world.r3dBankCfg >= 0.5 && !ship.orbit.on, depthOn: world.r3dDepthCfg >= 0.5 && !ship.orbit.on, zf: ship.zf, zN: ship.zN, zr: ship.zR, fade: world.r3dFadeCfg >= 0.5 ? 0.3 * ship.zf : 0, t: t / 1000, tilt: ship.orbit.on ? clamp((Math.atan2(ship.orbit.vz, Math.hypot(ship.vx, ship.vy)) * 180) / Math.PI, -50, 50) * smooth(clamp(ship.orbit.age / 0.6, 0, 1)) * Math.cos(Math.PI * smooth(ship.orbit.flip)) : ship.phase === 'chase' && ship.xf.ph !== 0 ? clamp(ship.angV * 0.06, -38, 38) : 0,
         });
       } else { puffQ.length = 0; drop3d(); }
     }
@@ -197,7 +220,7 @@ export function createDraw(r: Rig) {
       plasmaEl.style.setProperty('--pl', ship.plasmaCur.toFixed(2));
     } else { streaksLive(false); plasmaEl.style.opacity = '0'; }
     // Only the rocket's own small hit area takes the pointer, and not while it is on or near the pad (the pill is there) or setting down.
-    const hit = !stacked && (ship.phase === 'chase' || (ship.phase === 'land' && ship.stage === 'flop')) && dp > 40;
+    const hit = !stacked && !(ship.orbit.on && ship.orbit.z < 0) && (ship.phase === 'chase' || (ship.phase === 'land' && ship.stage === 'flop')) && dp > 40;
     if ((rocketEl.dataset.hit === '1') !== hit) rocketEl.dataset.hit = hit ? '1' : '0';
   };
   return { art, streaksLive, drawRoll, rollHome, drop3d, render };

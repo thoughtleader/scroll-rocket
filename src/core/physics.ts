@@ -1,6 +1,8 @@
 /** The ship's flight, one fixed step at a time: the chase, the transfers, the way home. Pure: it works on the state objects and on what the host hands it. */
+import { PART_AT, arcClimb, arcCruise, arcLean, arcWay, bow, bowOut, bowRate, cruisePush } from './arc';
 import type { Geometry } from './geometry';
 import { clamp, lerp, smooth, wrap } from './math';
+import { orbitJoin, orbitMove, orbitStart } from './orbit';
 import type { PadEvent, PadState } from './pad';
 import { type Ax, type Mind, type Ship, type Sky, type World } from './state';
 
@@ -59,7 +61,7 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
   // (the moon's radius + the rocket's half size + the tuned clearance, an ellipse because the rocket is tall) earns anything: ONE small shift of its
   // post (a burn out, a burn to stop), held until the moon is past. No push field, no steering, no extra damping. Mostly it burns nothing.
   const planAvoid = (t: number, bx: number, by: number) => {
-    if (scrollTarget.moonN <= 0 || seq.s.stacked) { ship.avoid.x = ship.avoid.y = 0; ship.avoid.hold = 0; return; } // (no dodges on a booster)
+    if (scrollTarget.moonN <= 0 || seq.s.stacked || ship.orbit.on) { ship.avoid.x = ship.avoid.y = 0; ship.avoid.hold = 0; return; } // (no dodges on a booster)
     if (t < ship.avoid.hold) return;
     if (ship.avoid.hold > 0) { ship.avoid.x = ship.avoid.y = 0; ship.avoid.hold = 0; } // the moon is past: its post is the lane again (inside the deadband that costs nothing)
     if (t < ship.avoid.next) return;
@@ -116,11 +118,15 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     const urgent = t < ship.avoid.hold || ae > 4 * band;
     if (!inBand && !hold && t - A.endT > gap * (urgent ? 0.25 : 1)) {
       const a = aFor(ae);
-      begin(1, sg(e), a, Math.min(world.tune.vmax, Math.sqrt(a * ae * 0.9)));
+      begin(1, sg(e), a, Math.min(topSpeed(), Math.sqrt(a * ae * 0.9)));
       return sg(e) * a;
     }
     return 0;
   };
+  /** The fastest it goes: with a booster not much more than the pace it went up at (the speed at the parting), whatever the scroll asks for. */
+  const topSpeed = () => (seq.s.booster ? Math.min(world.tune.vmax, (1.25 * 3 * world.tune.stageUp) / (world.tune.stageAt / 1000)) : world.tune.vmax);
+  /** The planet to orbit: only on a booster flight, and only in 3D (flat, there is no going round behind it). */
+  const planet = () => (seq.s.booster && world.r3dCfg >= 0.5 && sky.gl && sky.pos && sky.pos.r > 1 ? sky.pos : null);
   const xfGo = (ph: number, t: number) => {
     ship.xf.ph = ph; ship.xf.t0 = t; ship.xf.tt = 0;
     ship.fuel.log.push([Math.round(t), 'xf', XF[ph]]); if (ship.fuel.log.length > 400) ship.fuel.log.shift();
@@ -141,8 +147,8 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     ship.xf.eox = eo.x; ship.xf.eoy = eo.y; ship.xf.thS = th; ship.xf.so = Math.hypot(eo.vx, eo.vy);
     ship.vx += ship.orb.vx; ship.vy += ship.orb.vy; ship.orb.ox = ship.orb.oy = ship.orb.vx = ship.orb.vy = 0; // the orbit's own motion becomes plain velocity for the transfer
     ship.xf.ux = ux; ship.xf.uy = uy; ship.xf.th = 0;
-    ship.xf.aA = lerp(380, 900, clamp((D - world.tune.hop) / 320, 0, 1)); ship.xf.aB = ship.xf.aA * world.tune.brkRatio;
-    ship.xf.vc = Math.min(world.tune.vmax, Math.sqrt((2 * D) / (1 / ship.xf.aA + 1 / ship.xf.aB)) * 0.98);
+    ship.xf.aA = seq.s.booster ? 130 : lerp(380, 900, clamp((D - world.tune.hop) / 320, 0, 1)); ship.xf.aB = ship.xf.aA * world.tune.brkRatio;
+    ship.xf.vc = Math.min(topSpeed(), Math.sqrt((2 * D) / (1 / ship.xf.aA + 1 / ship.xf.aB)) * 0.98);
     ship.xf.want = (Math.atan2(ux, -uy) * 180) / Math.PI;
     rotBegin(ship.xf.want, lerp(0.3, world.tune.flipT / 1000, world.tune.elegance));
     xfGo(1, t);
@@ -227,7 +233,22 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     for (const A of [ship.bAx, ship.bAy]) { A.m = 0; A.a = 0; A.endT = t; }
   };
   const stepChase = (h: number) => {
-    const t = time.clock;
+    const t = time.clock, round = planet();
+    // In orbit the planet has it: it goes round, nose first, and the engine is lit only to change the orbit or to catch the planet up.
+    if (!round) ship.orbit.on = false;
+    else if (!ship.orbit.on && !seq.s.stacked && ship.arc.s >= 1 && ship.y < catchY() - 40) { orbitStart(ship.orbit, ship, round.r); ship.goAround = false; }
+    if (ship.orbit.on && round) {
+      const o = ship.orbit, p = orbitMove(o, h, round.cx, round.cy, round.r, topSpeed());
+      ship.x = p.x; ship.y = p.y; ship.vx = p.vx; ship.vy = p.vy;
+      ship.ctl.legacy = false; ship.xf.ph = 0; ship.orbK = ship.orbKT = 0; ship.orb.ox = ship.orb.oy = 0; ship.inLane = false;
+      ship.Rx = ship.Ry = 0; ship.Tact = world.tune.main * 0.075 * o.thrust;
+      ship.fuel.dv += ship.Tact * h; ship.out.T += ship.Tact * h; ship.out.h += h;
+      // it points along its way (tail first while it brakes), and what is left of the attitude it came in with dies away
+      const was = ship.ang;
+      ship.ang = wrap(ship.ang + p.turn); ship.ang = wrap(ship.ang + wrap(p.a - ship.ang) * (1 - Math.exp(-h / 0.16)));
+      ship.angV = wrap(ship.ang - was) / h;
+      return;
+    }
     const e = earthOf(ship.y, ship.ctl.thumb);
     const g = world.tune.grav * e, kd = world.tune.drag * e;
     const lt = (t - ship.launchT) / 1000;
@@ -238,12 +259,46 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     if (seq.s.stacked && ship.launchT > -1e8) {
       const T = world.tune.stageAt / 1000, k = world.tune.stageUp / (T * T * T);
       ship.ctl.legacy = true;
-      ship.vx = 0; ship.vy = Math.max(-3 * k * lt * lt, -world.tune.vmax * 1.2);
-      ship.y += ship.vy * h;
+      ship.vy = Math.max(-3 * k * lt * lt, -world.tune.vmax * 1.2);
+      // Straight up past the tower, then leaning over toward the middle of the window, and pointing the way it goes.
+      const slope = ship.arc.s < 1 ? arcLean(parkY() - ship.y, world.tune.stageUp, world.tune.lean).slope : 0;
+      ship.vx = slope * ship.vy;
+      ship.x += ship.vx * h; ship.y += ship.vy * h;
       ship.Rx = ship.Ry = 0; ship.Tact = world.tune.main * 0.17 * smooth(clamp(lt / 0.7, 0, 1));
       ship.fuel.dv += ship.Tact * h; ship.out.T += ship.Tact * h; ship.out.h += h;
-      aim(0, h);
+      if (ship.arc.s < 1) ship.arc.s = arcClimb(parkY() - ship.y, world.tune.stageUp);
+      aim((-Math.atan(slope) * 180) / Math.PI, h, 40, 11);
       return;
+    }
+    // Then on its own engine, which is far weaker for its weight than the whole stack's was: it keeps about the speed it had, builds a little and eases onto its post.
+    if (ship.arc.s < 1) {
+      const arc = ship.arc, to3 = round && orbitJoin(round.r), goal = round && to3 ? round.cy + to3.y : ship.ctl.ty0, goalX = round && to3 ? round.cx + to3.x : ship.ctl.tx;
+      if (arc.t0 < 0) { // (into an orbit it goes at speed, so it is there sooner)
+        const way = arcWay(ship.y, -ship.vy, goal, catchY(), world.dims.vh);
+        arc.t0 = t; arc.q = 0; arc.T = way.T * (to3 ? 0.88 : 1); arc.up = way.up; arc.low = way.low; arc.out = world.tune.bow * (1 + 0.4 * way.low); arc.s = Math.max(arc.s, PART_AT);
+      }
+      // A scroll that moves the planet away makes the trip longer, not faster.
+      const far = Math.hypot(goal - ship.y, goalX - ship.x), was = arc.T, need = ((to3 ? 1.3 : 1.5) * far) / topSpeed();
+      if ((1 - arc.q) * arc.T < need && arc.q < 0.97) arc.T = Math.min(need / (1 - arc.q), arc.T + 6 * h);
+      const el = (t - arc.t0) / 1000, left = (1 - arc.q) * arc.T;
+      if (left > 0.12) {
+        // The way there without the bow is steered; the bow, out toward the middle of the window and (the planet low) up over the top, is laid over it.
+        const to = Math.max(left, 0.35), q = arc.q, b = bow(q), r = bowRate(q) / was, n = q + h / arc.T, dr = (bowRate(Math.min(1, n)) / arc.T - r), db = bow(Math.min(1, n)) - b;
+        const o = bowOut(q, arc.low), o1 = bowOut(Math.min(1, n), arc.low);
+        ship.ctl.legacy = false; ship.xf.ph = 0;
+        const vy = ship.vy + arc.up * r, vx = ship.vx + (arc.out * o.rate) / was, y = ship.y + arc.up * b, x = ship.x + arc.out * o.at;
+        const ay = cruisePush(goal - y, vy, to, to3 ? to3.vy : 0) * h, ax = cruisePush(goalX - x, vx, to, to3 ? to3.vx : 0) * h;
+        ship.vy += ay - arc.up * dr; ship.vx += ax - arc.out * (o1.rate / arc.T - o.rate / was);
+        ship.y += (vy + ay) * h - arc.up * db; ship.x += (vx + ax) * h - arc.out * (o1.at - o.at);
+        ship.Rx = ship.Ry = 0; ship.Tact = world.tune.main * 0.075 * smooth(clamp(el / 0.3, 0, 1)) * smooth(clamp((left - 0.5) / 1.1, 0, 1));
+        ship.fuel.dv += ship.Tact * h; ship.out.T += ship.Tact * h; ship.out.h += h;
+        arc.q = n; arc.s = Math.min(0.9999, arcCruise(q));
+        // It points the way it goes, over the top too, and stands up again as it slows.
+        const way = Math.atan2(ship.vx, lerp(Math.max(70, -ship.vy), -ship.vy, to3 ? smooth(q) : arc.low)) * lerp(1, to3 ? 1 : smooth(clamp((Math.hypot(ship.vx, ship.vy) - 25) / 60, 0, 1)), to3 ? 1 : arc.low);
+        aim((way * 180) / Math.PI, h, 40, 11);
+        return;
+      }
+      ship.arc.s = 1; ship.xf.endT = t;
     }
     const d = ship.ctl.ty + ship.orb.oy - ship.y, ex = ship.ctl.tx + ship.orb.ox - ship.x;
     // Away from the pad's thick air the flight is a transfer: burn, coast, flip, brake (stepXf). Near the pad the old engine-and-spring law lifts it off.
@@ -284,7 +339,7 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     const brake = ship.fxNow.brake ? 6 : 0;
     ship.vy += (g - ship.Tact + ship.Ry - (kd + brake + 3 * ship.ctl.avd) * ship.vy + ship.ctl.avy) * h;
     ship.vx += (ship.Rx - (kd + brake + 3 * ship.ctl.avd) * ship.vx + ship.ctl.avx) * h;
-    ship.vy = clamp(ship.vy, -world.tune.vmax * 1.2, world.tune.vmax * 1.6);
+    ship.vy = clamp(ship.vy, seq.s.booster ? -topSpeed() : -world.tune.vmax * 1.2, world.tune.vmax * 1.6);
     ship.vx = clamp(ship.vx, -world.tune.vmax, world.tune.vmax);
     ship.x += ship.vx * h; ship.y += ship.vy * h;
     // In orbit it travels its slow ellipse about the post (no thrust, so no puff and no fuel).
@@ -344,12 +399,14 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     }
   };
   const clampChase = (yMin: number, yMax: number) => {
+    if (ship.orbit.on) { ship.rising = false; return; } // the planet's own pull keeps it in bounds
     const hi = gx();
     // With moons out the lane's left wall gives way (a little over the page's edge), so it can step aside from one; its pull back to the lane is unchanged.
     const lo = scrollTarget.moonN > 0 ? Math.min(xBand(), hi - MOON_SIDE) : xBand();
     // It lifts off from the icon wherever that is, then drifts into the gutter lane; the lane's walls only hold once it is inside.
     if (!ship.inLane && ship.x >= lo - 0.5 && ship.x <= hi + 0.5) ship.inLane = true;
-    if (!ship.inLane) { /* still crossing from the pad */ } else if (ship.x < lo) { ship.x = lo; ship.vx = Math.max(ship.vx, 0); } else if (ship.x > hi) { ship.x = hi; ship.vx = Math.min(ship.vx, 0); }
+    // A launch's arc swings out over the page on its way; only the edge of the canvas it is drawn in holds it.
+    if (ship.arc.s < 1) { ship.inLane = false; ship.x = Math.max(ship.x, Math.min(hi, scrollTarget.glLeft + 50)); } else if (!ship.inLane) { /* still crossing from the pad */ } else if (ship.x < lo) { ship.x = lo; ship.vx = Math.max(ship.vx, 0); } else if (ship.x > hi) { ship.x = hi; ship.vx = Math.min(ship.vx, 0); }
     if (ship.y < yMin) { ship.y = yMin; ship.vy = Math.max(ship.vy, 0); } else if (ship.y > yMax) {
       // Climbing out of the pill (the pad sits inside it): don't snap above it, let it rise out; the clamp bites once it is clear.
       if (!ship.rising) { ship.y = yMax; ship.vy = Math.min(ship.vy, 0); }
@@ -360,7 +417,7 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
   // Shy of the pointer: a cursor inside the radius makes the rocket sidestep once, calmly (its home point eases away to just past the radius and it
   // holds station there, so a resting cursor never draws it back in); the next sidestep waits out a cooldown, and the home returns once the cursor is gone.
   const jinkAway = (t: number) => {
-    if (seq.s.stacked) { ship.near = 0; ship.shyTgt = 0; return; } // no dodges on a booster
+    if (seq.s.stacked || ship.orbit.on) { ship.near = 0; ship.shyTgt = 0; return; } // no dodges on a booster, nor out of an orbit
     if (!mind.mouse || ship.phase !== 'chase' || ship.man || world.tune.shy <= 0) { ship.near = 0; if (!mind.mouse || world.tune.shy <= 0) ship.shyTgt = 0; return; }
     const dx = ship.x - mind.mouse.x, dy = ship.y - mind.mouse.y, d = Math.hypot(dx, dy);
     // Hysteresis: once it has sidestepped and is holding its new post, the cursor must come well inside the radius again to move it.

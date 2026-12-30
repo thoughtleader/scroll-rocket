@@ -100,12 +100,16 @@ describe('the booster’s phases and clock', () => {
     expect(createBoosterPath(from(70)).duration).toBeLessThan(3.5);
   });
 
-  it('is blown off the ship: it stops climbing at once and falls flat on its belly', () => {
+  it('is blown off the ship: it stops climbing at once and rides the air down on its belly', () => {
     const T = path.duration, y0 = path.at(0).y;
     const highest = Math.min(...Array.from({ length: 200 }, (_, i) => path.at(i / 200).y));
     expect(y0 - highest).toBeLessThan(25);
     expect(path.at(0.6 / T).y).toBeGreaterThan(y0);
-    expect(path.at(1.2 / T).a).toBeCloseTo(-90, 0);
+    // on its belly, rocking on the air and sliding with it rather than dropping flat down a line
+    const fall = Array.from({ length: 40 }, (_, i) => path.at(i / 100 + 0.1)).filter((s) => s.phase === 'fall'), a = fall.map((s) => s.a), x = fall.map((s) => s.x);
+    expect(Math.min(...a)).toBeGreaterThan(-100); expect(Math.max(...a)).toBeLessThan(-55);
+    expect(Math.max(...a) - Math.min(...a)).toBeGreaterThan(12);
+    expect(Math.max(...x) - Math.min(...x)).toBeGreaterThan(6);
   });
 
   it('turns upright late, brakes with a burn, and visibly slows', () => {

@@ -61,13 +61,32 @@ const VS = /* glsl */ `
     gl_Position = projectionMatrix * viewMatrix * w;
   }
 `;
-/** KIND 0 plain, 1 hull (porthole, band, satin), 2 fin (graphite, gloss), 4 deployable metal. */
+/**
+ * KIND 0 plain, 1 hull (porthole, satin), 2 fin (graphite, gloss), 4 deployable metal. A Starship is two-tone: heat-shield tiles, black, over the
+ * side with the porthole, and bare stainless steel behind (`uSkin` 1: steel all round, as its booster is). `uFace` says which of a fin's faces is
+ * tiled: 1 or -1 the one its own z points out of, 2 both, 3 neither.
+ */
+/** Half the width of the tiled side, degrees round the hull from its middle (RocketArt draws the same). */
+const TILES_DEG = 80;
+/** Bare steel: mid grey with a soft sheen down the side toward the light, darker as it turns away, and a thin pale line of sky at the far edge. */
+const STEEL = /* glsl */ `
+  const float TILES = ${TILES_DEG.toFixed(1)};
+  vec3 steel(vec3 n, vec3 V, vec3 L, vec3 ink, vec3 muted, vec3 paper) {
+    vec3 dark = mix(ink, muted, 0.72), base = mix(muted, paper, 0.42), hi = mix(paper, vec3(1.0), 0.7);
+    float d = dot(n, L), e = dot(reflect(-V, n), L), rim = 1.0 - clamp(dot(n, V), 0.0, 1.0);
+    vec3 c = mix(dark, base, smoothstep(-0.75, 0.55, d));
+    c = mix(c, hi, 0.62 * smoothstep(0.3, 0.97, e));
+    c = mix(c, dark, 0.55 * smoothstep(0.62, 0.95, rim));
+    return mix(c, hi, 0.3 * smoothstep(0.45, 0.62, rim) * (1.0 - smoothstep(0.62, 0.8, rim)) * step(d, 0.0));
+  }
+`;
 const fsFor = (common: string, pivotY: number) => /* glsl */ `
   precision highp float;
   varying vec3 vP; varying vec3 vN; varying vec3 vW;
   uniform vec3 uBase, uInk, uPaper, uMuted, uBandC, uAcc;
-  uniform float uShade, uDecal, uFade, uAlpha, uGlow, uAp, uGlintA, uInner;
+  uniform float uShade, uDecal, uFade, uAlpha, uGlow, uAp, uGlintA, uInner, uSkin, uRoll, uFace;
   ${common}
+  ${STEEL}
 
   // the porthole in the window's own plane (units of the 24 x 40 drawing, radius 2.8): bezel, six iris blades with spiral seams, curved glass with a moving glint
   vec3 porthole(vec2 p, float aa) {
@@ -105,20 +124,22 @@ const fsFor = (common: string, pivotY: number) => /* glsl */ `
     vec3 n = normalize(vN); bool ff = gl_FrontFacing; if (!ff) n = -n;
     vec3 V = normalize(cameraPosition - vW);
     vec3 Lh = normalize(uL);
-    float winM = 0.0; vec3 winC = uPaper;
+    float winM = 0.0; vec3 winC = uPaper; float metal = 0.0;
     #if KIND == 1
     if (uDecal > 0.5) {
       float ys = ${pivotY.toFixed(1)} - vP.y;                        // back to the drawing's y
       float aa = 0.5 * fwidth(ys) + 1e-3;
       winM = vP.z > 0.0 ? 1.0 - smoothstep(2.8 - aa, 2.8 + aa, length(vec2(vP.x, ys - 12.0))) : 0.0;
       winC = porthole(vec2(vP.x, ys - 12.0), aa);
-      float al = atan(vP.x, vP.z);
-      float da = PI - abs(al);
-      float ea = fwidth(al) * 0.8 + 1e-3;
-      float bm = (1.0 - smoothstep(25.0 * D2R - ea, 25.0 * D2R + ea, da)) * smoothstep(3.0 - aa, 3.0 + aa, ys) * (1.0 - smoothstep(25.9 - aa, 25.9 + aa, ys));
-      col = mix(col, mix(uInk, uBandC, 0.5), bm);
     }
-    if (!ff && uInner > 0.5) col = mix(uInk, uMuted, 0.62);          // the lining of the open hatch cap
+    // how far round from the middle of the tiles: the angle runs on smoothly past the back, so its edge is as sharp there as in front
+    vec2 rd = vec2(vP.x * cos(uRoll) - vP.z * sin(uRoll), vP.x * sin(uRoll) + vP.z * cos(uRoll)) / max(length(vP.xz), 1e-3);
+    float tc = rd.y - cos(TILES * D2R), te = fwidth(tc) * 0.7 + 1e-3;
+    metal = max(uSkin, 1.0 - smoothstep(-te, te, tc));
+    if (!ff && uInner > 0.5) { col = mix(uInk, uMuted, 0.62); metal = 0.0; } // the lining of the open hatch cap
+    #endif
+    #if KIND == 2
+    metal = uFace > 2.5 ? 1.0 : uFace > 1.5 ? 0.0 : step(vP.z * uFace, 0.0);
     #endif
     float lit = quant(dot(n, uL) * 0.5 + 0.56, 3.0);
     // in flight: the ink side facing the light lifts toward grey, the shaded side stays ink
@@ -140,6 +161,11 @@ const fsFor = (common: string, pivotY: number) => /* glsl */ `
     float glint = smoothstep(0.62, 0.98, e);
     col = mix(col, uMuted, 0.2 * sheen * uShade);
     col = mix(col, uPaper, 0.7 * glint * glint * uShade);
+    #endif
+    #if KIND == 1 || KIND == 2
+    col = mix(col, mix(steel(n, V, uL, uInk, uMuted, uPaper), winC, winM), metal);
+    #endif
+    #if KIND == 2 || KIND == 4
     col = mix(col, uAcc, clamp(uGlow, 0.0, 1.0) * 0.85);
     #endif
     col = mix(col, uPaper, uFade);
@@ -249,17 +275,17 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   const mats: ShaderMaterial[] = [];
   const graphite = (p: Palette) => v3(p.ink).lerp(v3(p.muted), 0.38);
   const metal = (p: Palette) => v3(p.ink).lerp(v3(p.muted), 0.55);
-  const mk = (kind: number, f: (p: Palette) => Vector3, opt: { own?: boolean; decal?: number; inner?: number } = {}) => {
+  const mk = (kind: number, f: (p: Palette) => Vector3, opt: { own?: boolean; decal?: number; inner?: number; face?: number } = {}) => {
     const m = new ShaderMaterial({
       vertexShader: VS, fragmentShader: fs, side: DoubleSide, defines: { KIND: kind },
-      uniforms: { ...env.U, ...(opt.own ? ownRU : env.RU), ...shared, uBase: { value: f(pal) }, uDecal: { value: opt.decal ?? 0 }, uAlpha: { value: 1 }, uGlow: { value: 0 }, uInner: { value: opt.inner ?? 0 } },
+      uniforms: { ...env.U, ...(opt.own ? ownRU : env.RU), ...shared, uBase: { value: f(pal) }, uDecal: { value: opt.decal ?? 0 }, uAlpha: { value: 1 }, uGlow: { value: 0 }, uSkin: { value: 0 }, uRoll: { value: 0 }, uFace: { value: opt.face ?? 2 }, uInner: { value: opt.inner ?? 0 } },
     });
     baseColors.push({ m, f }); mats.push(m);
     return m;
   };
   const hullMat = mk(1, (p) => v3(p.ink), { decal: 1, inner: 1 });
   const capMat = mk(1, (p) => v3(p.ink), { inner: 1 });
-  const finMats = [0, 1, 2, 3].map(() => mk(2, graphite));
+  const finMats = [2, 1, 3, -1].map((face) => mk(2, graphite, { face }));
   const nozzleMat = mk(0, (p) => v3(p.muted));
   const metalMat = mk(4, metal);
   const freeMat = mk(4, metal, { own: true });
@@ -670,6 +696,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     if (blinkT >= 0) { const b = blinkT; blinkDepth = b < 0.31 ? smooth(b / 0.31) : b < 0.42 ? 1 : 1 - smooth((b - 0.42) / 0.58); }
     shared.uAp.value = apOverride >= 0 ? apOverride : apBase * (1 - 0.93 * blinkDepth);
     shared.uGlintA.value = c.spinRoll;
+    capMat.uniforms.uRoll.value = c.spinRoll; // the cap does not turn with the hull, so its tiles are painted round
 
     applyHatch();
     if (kind === 1) applyAntenna(c); else if (kind === 2) applyProbe(); else if (kind === 3) applyArm(c);

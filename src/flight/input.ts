@@ -177,7 +177,7 @@ export function createInput(r: Rig) {
   const onLeave = () => { mind.mouse = null; ship.near = 0; mind.hoverHold = false; if (mind.hoverPill) { mind.hoverPill = false; cnt.cdBlock = false; start(); } };
   // Clicking the rocket in flight: a manoeuvre, rotating through the set.
   const onRocketClick = () => {
-    if (ship.man || seq.s.stacked && ship.phase !== 'pad' || (ship.phase !== 'chase' && !(ship.phase === 'land' && ship.stage === 'flop'))) return;
+    if (ship.man || ship.arc.s < 1 || seq.s.stacked && ship.phase !== 'pad' || (ship.phase !== 'chase' && !(ship.phase === 'land' && ship.stage === 'flop'))) return;
     const t = now();
     const kinds: Man['kind'][] = ship.phase === 'chase' ? ['tumble', 'side', 'flip'] : ['tumble', 'side'];
     const kind = kinds[ship.manCount++ % kinds.length];

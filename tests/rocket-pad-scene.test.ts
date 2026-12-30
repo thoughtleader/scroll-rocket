@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type PadEvent, type PadState, initialPad, padStep } from '../src/core/pad';
 import {
-  GROUND, MAST_FULL, type Pose, SHIP_CATCH, SHIP_SEAT, STACK, TOWER_KEYS, VEHICLE_KEYS, WORK, restPose, towerTween, workPose,
+  FEED, GROUND, MAST_FULL, type Pose, SHIP_CATCH, SHIP_SEAT, STACK, TOWER_KEYS, VEHICLE_KEYS, WORK, restPose, towerTween, workPose,
 } from '../src/core/scene';
 
 /** The pad's choreography (core/scene.ts): each piece of work starts and ends where the sequencer's state rests, and nothing is left unheld. */
@@ -17,8 +17,8 @@ const close = (a: object, b: object) => {
 };
 
 describe('the pad at rest', () => {
-  it('ready: the ship on a booster standing on the button, no truck or mount, the tower standing with its arms in', () => {
-    expect(restPose(on())).toMatchObject({ ship: SHIP_SEAT, booster: GROUND, boosterShown: 1, truckShown: 0, mount: 0, deck: 0, mast: MAST_FULL, swing: 0, boosterHeld: 0 });
+  it('ready: the ship on a booster standing on the button, no truck or mount, the tower standing with its feed arm at the booster', () => {
+    expect(restPose(on())).toMatchObject({ ship: SHIP_SEAT, booster: GROUND, boosterShown: 1, truckShown: 0, mount: 0, deck: 0, mast: MAST_FULL, swing: FEED, boosterHeld: 0 });
     expect(SHIP_SEAT).toBeCloseTo(GROUND - STACK);
   });
 
@@ -54,6 +54,15 @@ describe('the pad at work', () => {
     close(visible(restPose(run(s, { type: 'handover' }, { type: 'workDone' }))), visible(workPose('restack', WORK.restack.ms, OFF)));
   });
 
+  it('a booster rolls in under the caught ship: neither moves up or down, during the work or after it', () => {
+    const s = parked();
+    expect(restPose(s).ship).toBeCloseTo(SHIP_SEAT, 6);
+    for (const work of ['delivery', 'restack'] as const) for (const t of steps(WORK[work].ms)) {
+      const p = workPose(work, t, OFF);
+      expect([p.ship, p.booster, p.mount], `${work} ${t}`).toEqual([SHIP_SEAT, GROUND, 0]);
+    }
+  });
+
   it('the arms let a load go only once it rests on something', () => {
     for (const t of steps(WORK.restack.ms)) {
       const p = workPose('restack', t, OFF);
@@ -78,11 +87,24 @@ describe('the pad at work', () => {
     }
   });
 
+  it('at launch the arms stay at the booster, the feed lets go as it moves, and they rise only once the stack is clear', () => {
+    const pad = restPose(on()), s = run(on(), { type: 'ignition' }), left = restPose(s);
+    expect(left).toMatchObject({ arms: pad.arms, swing: 0 });
+    const go = towerTween(pad, left);
+    expect(go.at(500)).toMatchObject({ arms: pad.arms, swing: FEED });
+    expect(go.at(go.ms).swing).toBe(0);
+    const near = run(s, { type: 'chase', t: 1000, clear: false, delay: 0 });
+    expect(restPose(near).arms).toBe(pad.arms);
+    expect(restPose(run(near, { type: 'chase', t: 1500, clear: true, delay: 0 })).arms).toBeLessThan(pad.arms);
+  });
+
   it('the arms swing out and fold against a mast that stands still', () => {
-    const none = restPose(on()), up = restPose(run(on(), { type: 'preStart', t: 0, beat: 450, scrollY: 0 }));
+    expect(towerTween(restPose(on()), restPose(run(on(), { type: 'preStart', t: 0, beat: 450, scrollY: 0 }))).ms).toBe(0);
+    const gone = run(caught(), { type: 'handover' }, { type: 'workDone' }), none = restPose(gone), up = restPose(run(gone, { type: 'landBegin' }));
     const rise = towerTween(none, up);
     expect(rise.at(0)).toMatchObject({ mast: MAST_FULL, swing: 0 });
-    expect(rise.at(rise.ms)).toMatchObject({ mast: MAST_FULL, swing: 1, boosterHeld: 1 });
+    expect(rise.at(rise.ms)).toMatchObject({ mast: MAST_FULL, swing: up.swing });
+    expect(up.swing).toBeGreaterThan(0.2);
     const fold = towerTween(up, none);
     expect(fold.at(180).mast).toBe(MAST_FULL);
     expect(fold.at(fold.ms)).toMatchObject({ mast: MAST_FULL, swing: 0, boosterHeld: 0 });

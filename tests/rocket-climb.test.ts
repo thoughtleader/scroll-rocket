@@ -11,14 +11,19 @@ function launch() {
   const geo = createGeometry({ ship, world, sky, booster: () => true, stacked: () => true });
   const seq = { s: { stacked: true, booster: true }, send: () => true } as unknown as Parameters<typeof createPhysics>[0]['seq'];
   const phys = createPhysics({ ship, world, mind: createMind(), sky, geo, time, now: () => time.clock, seq, burst: () => {} });
-  Object.assign(ship, { phase: 'chase', x: 1408, y: geo.parkY(), launchT: 0 });
+  Object.assign(ship, { phase: 'chase', x: 1408, y: geo.parkY(), launchT: 0, arc: { ...ship.arc, s: 0 } });
   const from = ship.y, dt = 1 / 240;
   /** Height above the seat after `s` seconds. */
   const fly = (s: number) => { while (time.clock / 1000 < s - 1e-9) { time.clock += dt * 1000; phys.stepChase(dt); } return from - ship.y; };
-  return { ship, world, geo, fly };
+  return { ship, world, geo, fly, seq, time, phys };
 }
 
 describe('the climb on the booster', () => {
+  it('goes straight up until it is past the tower', () => {
+    const { ship, fly } = launch();
+    for (let s = 0.1; fly(s) < 42; s += 0.1) expect(ship.x).toBe(1408);
+  });
+
   it('creeps off the pad, gathers speed all the way and is at the parting height on time', () => {
     const { ship, world, fly } = launch(), T = world.tune.stageAt / 1000, up = world.tune.stageUp;
     const heights = [0.25, 0.5, 0.75, 1].map((p) => fly(p * T));
@@ -27,18 +32,61 @@ describe('the climb on the booster', () => {
     const legs = heights.map((h, i) => h - (heights[i - 1] ?? 0));
     for (let i = 1; i < legs.length; i++) expect(legs[i]).toBeGreaterThan(legs[i - 1] * 1.5);
     expect(Math.abs(heights[3] - up)).toBeLessThan(up * 0.03);
-    expect(ship.x).toBe(1408);
+    // over toward the middle of the window by now, a little
+    expect(1408 - ship.x).toBeGreaterThan(3); expect(1408 - ship.x).toBeLessThan(20);
+    expect(Math.abs(ship.ang)).toBeLessThan(6);
   });
 });
 
 describe('the pad seen from high up', () => {
-  it('shrinks about its foot on the button, which stays put', () => {
+  it('goes off into the distance: smaller, down and to the right', () => {
     const { world, geo } = launch();
     const foot = geo.farY(29.56), top = geo.farY(-45);
     expect(foot).toBeCloseTo(geo.artY(29.56), 6);
     expect(top).toBeCloseTo(geo.artY(-45), 6);
     world.far = 0.5;
-    expect(geo.farY(29.56)).toBeCloseTo(foot, 6);
-    expect(foot - geo.farY(-45)).toBeCloseTo((foot - top) / 2, 6);
+    expect(geo.farY(29.56)).toBeGreaterThan(foot + 5); expect(geo.farX()).toBeGreaterThan(1408 + 8);
+    expect(geo.farY(29.56) - geo.farY(-45)).toBeCloseTo((foot - top) / 2, 6);
+  });
+});
+
+describe('from the parting to the planet', () => {
+  it.each([['high up', 150], ['half way down', 480], ['right by the pad', 690]])('with the planet %s it gets there smoothly, and over the top of a full arc', (_, place) => {
+    const { ship, geo, fly, seq, time, phys } = launch(), T = 4;
+    ship.ctl.ty0 = place; ship.ctl.ty = place; ship.ctl.tx = 1395;
+    fly(T); seq.s.stacked = false;
+    let left = 0, v = Math.hypot(ship.vx, ship.vy), top = ship.y, out = ship.x, fast = 0, jump = 0, sec = 0;
+    while (ship.arc.s < 1 && sec < 9) {
+      time.clock += 1000 / 240; sec += 1 / 240; phys.stepChase(1 / 240);
+      const w = Math.hypot(ship.vx, ship.vy);
+      if (ship.arc.s < 1) { jump = Math.max(jump, Math.abs(w - v)); fast = Math.max(fast, w); top = Math.min(top, ship.y); out = Math.min(out, ship.x); left = Math.min(left, ship.ang); }
+      v = w;
+    }
+    expect(Math.abs(ship.y - place)).toBeLessThan(6); expect(Math.abs(ship.x - 1395)).toBeLessThan(4);
+    expect(jump).toBeLessThan(6); expect(fast).toBeLessThan(245);
+    expect(out).toBeLessThan(1345); expect(out).toBeGreaterThan(1230);
+    // never over onto its back, away from the planet
+    expect(left).toBeGreaterThan(-60);
+    expect(geo.catchY() - top).toBeGreaterThan(300);
+  });
+});
+
+describe('the page scrolled while it is up there', () => {
+  it.each([['on the way up, to far down', 1.5, 150, 640], ['on the way up, to the top', 2.5, 600, 120], ['once there, down', 9, 150, 640], ['once there, up', 9, 640, 150]])('%s: it goes there at about the pace it went up at, no faster', (_, at, from, to) => {
+    const { ship, seq, fly, time, phys } = launch();
+    ship.ctl.ty0 = ship.ctl.ty = ship.ctl.tyRaw = ship.ctl.thumb = from; ship.ctl.tx = 1395;
+    fly(4); seq.s.stacked = false;
+    const parting = Math.hypot(ship.vx, ship.vy);
+    let fast = 0, jump = 0, v = parting;
+    for (let sec = 0; sec < at + 14; sec += 1 / 240) {
+      if (sec > at) ship.ctl.ty0 = ship.ctl.ty = ship.ctl.tyRaw = ship.ctl.thumb = to;
+      time.clock += 1000 / 240; phys.stepChase(1 / 240);
+      const w = Math.hypot(ship.vx, ship.vy);
+      if (sec > at) { fast = Math.max(fast, w); jump = Math.max(jump, Math.abs(w - v)); }
+      v = w;
+    }
+    expect(fast).toBeLessThan(parting * 1.35);
+    expect(jump).toBeLessThan(12);
+    expect(Math.abs(ship.y - to)).toBeLessThan(40);
   });
 });

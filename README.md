@@ -1,7 +1,7 @@
 # scroll-rocket
 
 A small rocket that stands on a button in the corner of a page. A truck brings it in on a booster. Scroll, and it lifts off, the booster
-parts and flies back to be caught by the launch tower, and the ship chases a ringed planet that stands in for the scrollbar. Then it
+parts and flies back to be caught by the launch tower, and the ship goes into orbit round a ringed planet that stands in for the scrollbar. Then it
 comes home, belly first, flips and lands on the button.
 
 React components, with three.js for the 3D drawing and plain SVG under it. It is a decoration with a button under it: your button keeps
@@ -95,18 +95,22 @@ The rocket's behaviour is read from custom properties on `:root`. None has to be
 |---|---|---|
 | `--rocket-size` | 24 | width of the flying rocket, px |
 | `--rocket-pad-scale` | 0.86 | size on the pad |
-| `--rocket-idle` | 30000 | ms of stillness before it comes home |
+| `--rocket-idle` | 30000 | ms of stillness before it comes home (2.5 times that while it is in orbit) |
 | `--rocket-hover-dwell` | 2500 | ms the pointer rests on the button before the countdown |
 | `--rocket-stiff`, `--rocket-damp` | 12, 4.5 | the spring that chases the planet |
 | `--rocket-smoke` | 1 | smoke, 0 for none |
 | `--rocket-crew`, `--rocket-alien` | 50, 25 | chance in percent of a pad visitor and of a saucer |
-| `--rocket-stage-at` | 3600ms | how long after liftoff the ship parts from the booster: longer is a slower, heavier climb |
-| `--rocket-stage-up` | 230 | how high above the pad they part, px |
+| `--rocket-stage-at` | 4000ms | how long after liftoff the ship parts from the booster: longer is a slower, heavier climb |
+| `--rocket-stage-up` | 225 | how high above the pad they part, px |
 | `--rocket-pad-far` | 0.55 | how small the pad looks from high up (1: it never recedes) |
+| `--rocket-swell` | 0.7 | how much bigger the rocket gets halfway up, where its arc swings toward you |
+| `--rocket-lean` | 5 | how far the whole stack leans over once past the tower, degrees |
+| `--rocket-bow` | 75 | how far out the ship alone curves on its way to the planet, px |
+| `--rocket-atmos` | 1 | launch smoke, clouds and the shimmer the engines send through them, 0 for none |
 | `--rocket-reuse` | 5 | catches before a clean booster |
 | `--rocket-nearmiss` | 20 | catches in 100 that nearly miss |
 | `--rocket-cam` | 0 | 1 opens a camera view beside the falling booster on hover |
-| `--target-size`, `--target-scale` | 64, 3 | the planet's size |
+| `--target-size`, `--target-scale` | 92, 3 | the planet's size |
 | `--target-3d`, `--rocket-3d` | 1, 1 | 0 keeps the flat drawings |
 
 The full list is in `src/core/tune.ts` (`--rocket-*`), `src/ScrollTarget.tsx` and `src/starfield3d.ts` (`--target-*`, `--moon-*`,

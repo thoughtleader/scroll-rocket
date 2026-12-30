@@ -2,6 +2,7 @@
 import { scrollTarget } from '../ScrollTarget';
 import { clamp, lerp, smooth, wrap } from '../core/math';
 import { BELLY, STEP } from '../core/physics';
+import { ORBIT_STAYS, orbitLeaves } from '../core/orbit';
 import { type Fx, NO_FX } from '../core/state';
 import { SMOKE } from './particles';
 import type { Rig } from './rig';
@@ -9,7 +10,7 @@ import type { Rig } from './rig';
 export function createFlight(r: Rig) {
   const { ship, world, mind, vap, cnt, docEl, seq, logEv, now, time, dbg } = r;
   const { layerEl, rocketEl, plasmaEl } = r.els;
-  const { gx, bodyHalf, sPad, xBand, pillBlocks, earthOf, headVec, nozzle, groundY, parkY, catchY, landY } = r.geo;
+  const { gx, bodyHalf, sPad, xBand, pillBlocks, earthOf, headVec, nozzle, groundY, parkY, catchY, landY, artY } = r.geo;
   const { emit, rcsPuff, rcsAxial, rcsSide, burst, RCS } = r.fx;
   const { measure, measurePad, thumb } = r.page;
   const { setShiver } = r.vapor;
@@ -82,17 +83,18 @@ export function createFlight(r: Rig) {
     // With a booster to part with (or one still falling under it) it holds high enough, whatever the thumb asks.
     const top = r.booster.ceiling();
     if (top !== null) { ship.ctl.ty = Math.min(ship.ctl.ty, top); ship.ctl.tyRaw = Math.min(ship.ctl.tyRaw, top); }
+    if (!ship.landWanted) ship.orbit.hurry = false;
     if (!ship.landWanted && scrollTarget.stow.req) { scrollTarget.stow.req = false; ship.stowWaitT = -1; }   // the landing was called off: the bay may open again
     if (!ship.landWanted && seq.s.landQueued) seq.send({ type: 'landCancel' });
     if (ship.landWanted && !ship.man && beginLand(t)) return;
     // The tower rises beside the empty pad a beat after the rocket has climbed clear of the pill (and arms that swung clear at ignition close again).
-    if (world.dims.pill.ok) seq.send({ type: 'chase', t, clear: ship.y + bodyHalf() * ship.sCur < world.dims.pill.t - 4, delay: world.tune.towerDelay });
+    if (world.dims.pill.ok) seq.send({ type: 'chase', t, clear: seq.s.booster ? nozzle(0).y < artY(-46) : ship.y + bodyHalf() * ship.sCur < world.dims.pill.t - 4, delay: world.tune.towerDelay });
     // The countdown's numbers hold the word's place until the rocket has cleared the pill, then the pill's word fades back.
     if (cnt.cdUi && (ship.y + bodyHalf() * ship.sCur < world.dims.pill.t - 4 || t - cnt.cd0 > 3 * world.tune.countT + 4000)) endCountUi();
     if (!ship.landWanted && !ship.man) {
       const eng = Math.max(mind.lastScroll, mind.engageT, mind.engT);
       // a) walked away: nothing at all for the long idle (and not before the minimum stay);  b) back at the top: the mission is over.
-      if (world.tune.idle > 0 && t - eng > world.tune.idle && t - mind.stayFrom > world.tune.stay) { ship.landWhy = 'idle'; ship.landQuick = false; ship.landWanted = true; }
+      if (world.tune.idle > 0 && t - eng > world.tune.idle * (ship.orbit.on && document.hasFocus() ? ORBIT_STAYS : 1) && t - mind.stayFrom > world.tune.stay) { ship.landWhy = 'idle'; ship.landQuick = false; ship.landWanted = true; }
       // Scrolling never lands it (to the top, to the bottom, fast or slow): only an idle spell, the panel opening or the cursor engaging the pill.
       if (ship.landWanted && beginLand(t)) return;
     }
@@ -107,7 +109,7 @@ export function createFlight(r: Rig) {
 
     // The engine coughs now and then in air when it strains: thrust drops to a few percent, it sinks, then recovers.
     const strain = clamp(Math.abs(ship.ctl.ty - ship.y) / 220, 0, 1) * eNow;
-    if (world.tune.cough > 0 && !seq.s.stacked && !ship.man && !ship.ctl.station && eNow > 0.35 && lt > 0.9 && t > ship.coughNext && t > ship.coughEnd && Math.random() < dt * 1.8 * world.tune.cough) {
+    if (world.tune.cough > 0 && !seq.s.stacked && ship.arc.s >= 1 && !ship.orbit.on && !ship.man && !ship.ctl.station && eNow > 0.35 && lt > 0.9 && t > ship.coughNext && t > ship.coughEnd && Math.random() < dt * 1.8 * world.tune.cough) {
       ship.coughEnd = t + 220 + Math.random() * 180; ship.coughNext = ship.coughEnd + 700;
       const q = nozzle(6);
       for (let i = 0; i < 4; i++) emit(t, q.x, q.y, -30 - Math.random() * 50, (Math.random() - 0.5) * 40, 900, 0.8, 2.4, 0.6);
@@ -134,6 +136,13 @@ export function createFlight(r: Rig) {
       }
     }
     ship.angVPrev = ship.angV;
+    // It turns on its thrusters: end for end to brake, and a little at the start and the end of an orbit change.
+    if (ship.orbit.on && t - ship.rcsT.r > 160 && ((ship.orbit.burn > 1.3 && ship.orbit.burn < 1.7) || (ship.orbit.burn > 0 && ship.orbit.burn < 0.4) || (ship.orbit.flip > 0 && ship.orbit.flip < 1))) {
+      ship.rcsT.r = t;
+      // (turning end for end: one way to start the turn, the other to stop it)
+      const f = ship.orbit.flip, sp = (f > 0 && f < 1 ? (f < 0.5) === (ship.orbit.tail === 1) : ship.orbit.burn > 1) ? 1 : -1, hv = headVec();
+      rcsPuff(t, 1, -sp, -sp * hv.rx, -sp * hv.ry, 0); rcsPuff(t, -1, sp, sp * hv.rx, sp * hv.ry, 0);
+    }
     // RCS puffs where the thrusters fire; main-engine smoke only where there is air for it to hang in.
     if (Math.abs(ay) > 250 && t - ship.rcsT.r > 55) { ship.rcsT.r = t; rcsAxial(t, ay, E); }
     else if (Math.abs(ax) > 250 && t - ship.rcsT.r > 55) { ship.rcsT.r = t; rcsSide(t, ax, E); }
@@ -186,9 +195,12 @@ export function createFlight(r: Rig) {
       scrollTarget.stow.req = true;
       return false;
     }
+    // In orbit it first comes round to the near side of the planet (quicker than usual), and leaves from there.
+    ship.orbit.hurry = ship.orbit.on;
+    if (ship.orbit.on && !orbitLeaves(ship.orbit, ship.x, scrollTarget.pos.r, world.dims.cw)) return false;
     ship.stowWaitT = -1;
     if (!seq.askLand()) return false; // the arms are busy (never, without a booster)
-    ship.phase = 'land'; ship.goAround = false; ship.landWanted = false; ship.touched = false; ship.thrNow = 0; ship.acc = 0; ship.man = null; ship.fxNow = NO_FX; ship.xf.ph = 0; ship.xf.want = 0;
+    ship.phase = 'land'; ship.arc.s = 1; ship.orbit.on = false; ship.homeSize = ship.shown; ship.goAround = false; ship.landWanted = false; ship.touched = false; ship.thrNow = 0; ship.acc = 0; ship.man = null; ship.fxNow = NO_FX; ship.xf.ph = 0; ship.xf.want = 0;
     logEv(t, `land begins (${ship.landWhy}${ship.landQuick ? ', quick' : ''}) scrollY=${Math.round(scrollY)} max=${Math.round(mind.maxScroll)} userAge=${Math.round(t - mind.userT)} navAge=${Math.round(t - mind.navT)}`);
     ship.x0 = ship.x; ship.y0 = ship.y; ship.anchorY = thumb(); ship.landT = t;
     rollHome(t);
@@ -209,10 +221,10 @@ export function createFlight(r: Rig) {
   const finishLand = (why = 'home') => {
     if (ship.phase !== 'pad') logEv(now(), `pad (${why})`);
     ship.homing = false; ship.landQuick = false; ship.goAround = false;
-    ship.phase = 'pad'; ship.stage = 'flop'; scrollTarget.flying = false; scrollTarget.stow.req = false;
+    ship.phase = 'pad'; ship.stage = 'flop'; ship.arc.s = 1; ship.orbit.on = false; scrollTarget.flying = false; scrollTarget.stow.req = false;
     // Home from a landing it hangs where the arms caught it (the pad's work then sets it down); snapped home it is seated.
     ship.x = world.dims.pad.x; ship.y = why === 'home' ? catchY() : parkY(); ship.vx = ship.vy = 0; ship.ang = ship.angV = 0; ship.man = null; ship.fxNow = NO_FX; ship.plasmaCur = 0; ship.thrNow = 0; ship.Tact = ship.Rx = ship.Ry = 0; ship.sCur = sPad();
-    art.rollArm = false; art.rollT0 = -1; art.phi = 0; drawRoll(true);
+    art.rollArm = false; art.rollT0 = -1; art.phi = art.rollV = 0; drawRoll(true);
     // Caught and the engine cut: a beat later the tower folds away. Snapped home (tab hidden, panel opened): it goes at once.
     seq.send(why === 'home' ? { type: 'home', stowMs: world.tune.stowDelay } : { type: 'snap' });
     rocketEl.style.visibility = 'hidden';
@@ -231,11 +243,11 @@ export function createFlight(r: Rig) {
     seq.send({ type: 'ignition' });
     ship.sCur = sPad(); art.sT = t; ship.liftT = -1;
     ship.x = world.dims.pad.x; ship.y = parkY(); ship.vx = 0; ship.vy = 0; ship.ang = ship.angV = 0; ship.man = null; ship.fxNow = NO_FX; ship.acc = 0; ship.plasmaCur = 0; ship.Tact = ship.Rx = ship.Ry = 0; ship.shyOff = ship.shyTgt = 0; ship.shyCool = -1e9;
-    scrollTarget.stow.req = false; ship.stowWaitT = -1; ship.tThumbPrev = thumb(); ship.phase = 'chase'; ship.goAround = false; ship.rising = true; ship.inLane = false; ship.launchT = t; ship.landWanted = false; ship.coughNext = t + 400; mind.engageT = t; mind.stayFrom = t; mind.maxScroll = scrollY; ship.homing = false;
+    scrollTarget.stow.req = false; ship.stowWaitT = -1; ship.tThumbPrev = thumb(); ship.phase = 'chase'; ship.goAround = false; ship.rising = true; ship.inLane = false; ship.launchT = t; ship.orbit.on = false; ship.arc.s = seq.s.booster ? 0 : 1; ship.arc.t0 = -1; ship.landWanted = false; ship.coughNext = t + 400; mind.engageT = t; mind.stayFrom = t; mind.maxScroll = scrollY; ship.homing = false;
     logEv(t, 'liftoff');
     setShiver(false); vap.fuelLvl = 0; // vapor already out lives on round the liftoff
     // A real launch from the pad: the roll program is armed (it waits for the rocket to leave the pad, then the delay). Relights never roll.
-    art.rollArm = true; art.rollT0 = -1; art.phi = 0; drawRoll(true);
+    art.rollArm = true; art.rollT0 = -1; art.phi = art.rollV = 0; drawRoll(true);
     docEl.setAttribute('data-rocket-flying', '');
     rocketEl.style.visibility = 'visible';
     ship.thrNow = 0;

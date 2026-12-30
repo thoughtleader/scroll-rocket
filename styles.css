@@ -94,6 +94,7 @@ html[data-rocket-flying] .rocket-pill__icon { visibility: hidden; }
 .rocket svg { display: block; width: 100%; height: auto; overflow: visible; }
 /* The booster on its way home, on its own. */
 .rocket--booster[data-show="0"] { display: none; }
+.rocket__air { position: absolute; display: none; pointer-events: none; }
 .rocket__clip { position: absolute; left: 0; top: 0; overflow: hidden; pointer-events: none; }
 /* The fan lies at or below the resting nozzle line, spreading sideways under the rocket, clipped to the pill's own rounded shape. */
 .rocket__splash { position: absolute; left: -50px; top: 0; width: 100px; height: 10px; transform-origin: 50% 0; opacity: 0; will-change: transform, opacity; pointer-events: none; background: radial-gradient(ellipse 50% 100% at 50% 0%, color-mix(in oklab, orange 15%, white) 0, color-mix(in oklab, orange 80%, white) 22%, orange 45%, color-mix(in oklab, var(--accent) 60%, transparent) 72%, transparent 100%); }
@@ -103,7 +104,11 @@ html[data-rocket-flying] .rocket-pill__icon { visibility: hidden; }
    it by a paper hairline whose width grows as they turn toward you (0 in profile, so at rest it is the icon). */
 .rocket__rfins path { fill: var(--ink); stroke: var(--paper); stroke-width: 0; stroke-linejoin: round; paint-order: stroke; }
 .rocket__rfins--back path { stroke: none; }
-.rocket__band { fill: color-mix(in oklab, var(--muted) 70%, var(--paper)); fill-opacity: 0.5; }
+/* Bare stainless steel (the ship's back, the whole booster), and its grid fins. */
+.rocket__steel-dark { stop-color: color-mix(in oklab, var(--muted) 82%, var(--ink)); }
+.rocket__steel-base { stop-color: color-mix(in oklab, var(--muted) 58%, var(--paper)); }
+.rocket__steel-hi { stop-color: color-mix(in oklab, var(--muted) 14%, white); }
+.pad__steel { fill: color-mix(in oklab, var(--muted) 84%, var(--ink)); }
 /* Fuelling (the flight sets html[data-rocket-fuel] while the vapor boils off): a faint tanking shiver on the pad rocket. */
 @media (prefers-reduced-motion: no-preference) {
   html[data-rocket-fuel] .rocket-pill__icon { animation: rocket-tank 0.37s linear infinite; }
