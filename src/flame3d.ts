@@ -1,0 +1,307 @@
+/**
+ * The rocket's flame in 3D. planet3d owns the scene and hands this module the rocket frame; the flame lives in the rocket's own scene,
+ * so it is depth-tested against the ring, the moons and the hull like any other body. The old flame was a flat 2D shape billboarded behind the nozzle.
+ *
+ * Shape: two nested bodies of revolution on the nozzle's axis (a teardrop envelope and a hot core inside it), one shared unit mesh, drawn with soft alpha (the canvas is
+ * transparent over light paper, so additive glow would vanish). Volume comes from the view-dependent falloff |n.v|: dense down the middle, feathered at the rim, so it reads
+ * as a solid body of gas from any angle while the rocket rolls, banks or flips.
+ *
+ * Life: the vertex shader displaces the surface with scrolling 3D value noise: the tip wavers sideways, the skin ripples, the length breathes; all weighted by distance from
+ * the nozzle (s^2) so the base stays anchored. The fragment shader tears the tip with the same noise. Time is the rocket frame's `t`, so a pinned frame can step it.
+ *
+ * Geometry contract with Rocket (its pad-fan clip uses it): base at the nozzle's lower face (model y = pivotY - 28), exactly 12 model units long at len 1,
+ * base radius 3.5 at wid 1 (the nozzle's radius). Parent: the rocket group (not its rolling part), on the axis at z = 0.
+ *
+ * Exhaust and RCS: a pool of soft instanced puffs, kept in WINDOW px plus depth (not in the rocket's scene coordinates, which travel with the rocket because its camera is
+ * re-centred on it every frame), mapped into the rocket's scene each frame relative to the rocket's window position. Exhaust is shed from the tip, drifts back and fades;
+ * RCS puffs are handed over by Rocket (same timing, place and velocity as the 2D ones) while the 3D flier is drawn.
+ *
+ * Palette: ink, paper and accent only. Reduced motion: noise frozen, no wobble or ripple, no particles: a soft static flame.
+ */
+import {
+  DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, BufferGeometry, Object3D, Quaternion,
+  ShaderMaterial, Vector3,
+} from 'three';
+import type { Palette } from './planet3d';
+
+/** What Rocket knows about the plume this frame (jitter-free: the shader does the flicker). */
+export type Flame3 = {
+  /** Length and width as the old flame's scales (1 = 12 model units long, nozzle wide), after the pad-fan clip. */
+  len: number; wid: number;
+  /** The throttle, 0 to ~1.25 (the braking burn is the top of it), and 0..1 how deep into a post-burn decay (a bump: 0 at both ends). */
+  th: number; dying: number;
+  /** 0 in vacuum to 1 in air (the old flame widened and faded in vacuum), and a hard braking burn. */
+  e: number; brake: boolean;
+  /** Tuner: flicker speed (x), core length as a share of the envelope's, exhaust amount (x). */
+  flick: number; core: number; parts: number;
+};
+/** A puff to hand the flame's pool, in window px, px/s, s, and the 2D puff's scale (7 px element x scale = diameter) and opacity. */
+export type Puff3 = { x: number; y: number; vx: number; vy: number; life: number; s0: number; s1: number; a: number };
+
+export const FLAME_LEN = 12, FLAME_R = 3.5;
+const N_PUFF = 72, SEG = 28, RINGS = 36;
+
+const GLSL_NOISE = /* glsl */ `
+  float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  float vnoise(vec3 x) {
+    vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  }
+`;
+
+const FLAME_VS = /* glsl */ `
+  attribute float aS; attribute float aT;
+  uniform float uR, uL, uTime, uMove, uCore;
+  varying float vS; varying vec3 vN; varying vec3 vV; varying vec3 vP;
+  ${GLSL_NOISE}
+  // the envelope's profile: full radius at the nozzle, a slight belly, then a long taper to the tip
+  float prof(float s) { return pow(max(1.0 - s, 0.0), 0.82) * (1.0 + 0.2 * sin(3.14159 * min(s * 2.4, 1.0))); }
+  void main() {
+    float s = aS, th = aT, c = cos(th), sn = sin(th);
+    float f = prof(s);
+    float d = 0.002;
+    float fp = (prof(min(s + d, 1.0)) - prof(max(s - d, 0.0))) / (min(s + d, 1.0) - max(s - d, 0.0));
+    // slower and gentler inside, like a core that sits calmer than its skin
+    float tt = uTime * (1.0 - 0.25 * uCore);
+    float rip = 1.0 + uMove * 0.17 * (vnoise(vec3(c * 1.7, sn * 1.7, s * 3.6 - tt * 3.2 + uCore * 9.0)) - 0.5) * 2.0 * smoothstep(0.0, 0.22, s);
+    float len = uL * (1.0 + uMove * 0.07 * (vnoise(vec3(tt * 2.1, 3.0 + uCore, 1.0)) - 0.5) * 2.0);
+    float amp = uMove * min(0.13 * len, 1.5 * uR) * (1.0 + 0.5 * uCore) * s * s;
+    vec2 wob = vec2(vnoise(vec3(tt * 1.4, s * 1.6, 2.0)) - 0.5, vnoise(vec3(5.0, s * 1.6, tt * 1.2 + 7.0)) - 0.5) * 2.0;
+    vec3 p = vec3(uR * f * rip * c + amp * wob.x, -len * s, uR * f * rip * sn + amp * wob.y);
+    vec3 n = normalize(vec3(len * c, uR * fp, len * sn));
+    vS = s; vP = p;
+    vN = normalize(normalMatrix * n);
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    vV = -mv.xyz;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const FLAME_FS = /* glsl */ `
+  precision highp float;
+  uniform vec3 uA, uB, uPaper;
+  uniform float uTime, uMove, uCore, uOpacity, uHeat, uFall, uDie, uL;
+  varying float vS; varying vec3 vN; varying vec3 vV; varying vec3 vP;
+  ${GLSL_NOISE}
+  void main() {
+    float s = vS;
+    float fac = abs(dot(normalize(vN), normalize(vV)));
+    float vol = pow(fac, uFall);
+    float tt = uTime * (1.0 - 0.25 * uCore);
+    // tongues: noise scrolling down the flame, tearing the tip and thinning the skin
+    float n1 = vnoise(vec3(vP.x * 0.55 + uCore * 4.0, vP.z * 0.55, vP.y * 0.16 + tt * 4.2));
+    float tear = 1.0 - smoothstep(0.5, 1.0, s + (n1 - 0.5) * 0.42 * uMove);
+    float flick = 1.0 + uDie * (vnoise(vec3(tt * 17.0, uCore, 3.0)) - 0.5) * 0.9;
+    float a = vol * tear * smoothstep(0.0, 0.05, s) * mix(1.0, 0.5 + 0.9 * n1, 0.55 * uMove) * flick;
+    vec3 col;
+    if (uCore > 0.5) {
+      // hot centre: pale accent to paper-white, whiter the harder it burns, brightest where we look straight through it
+      col = mix(uA, uPaper, clamp(pow(fac, 2.0) * (0.55 + 0.45 * uHeat) + 0.35 * uHeat, 0.0, 1.0));
+      // soft shock bands in the core under a hard burn
+      float band = 0.5 + 0.5 * cos(s * uL * 0.9 - tt * 6.0);
+      a *= (0.72 + 0.28 * uHeat) * (1.0 + 0.3 * uHeat * band * band * band);
+    } else {
+      // envelope: the accent, thinning toward a paler tip
+      col = mix(uA, uB, smoothstep(0.3, 1.0, s));
+      a *= 0.9 + 0.3 * uHeat;
+    }
+    a = clamp(a * uOpacity, 0.0, 1.0);
+    if (a < 0.004) discard;
+    gl_FragColor = vec4(col, a);
+  }
+`;
+
+const PUFF_VS = /* glsl */ `
+  attribute float aA; attribute float aC;
+  varying vec3 vN; varying vec3 vV; varying float vA; varying float vC;
+  void main() {
+    mat4 m = modelMatrix * instanceMatrix;
+    vN = normalize(mat3(viewMatrix) * mat3(m) * normal);
+    vec4 mv = viewMatrix * m * vec4(position, 1.0);
+    vV = -mv.xyz; vA = aA; vC = aC;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+const PUFF_FS = /* glsl */ `
+  precision highp float;
+  uniform vec3 uHot, uSoot, uRcs, uPaper;
+  varying vec3 vN; varying vec3 vV; varying float vA; varying float vC;
+  void main() {
+    vec3 n = normalize(vN);
+    float fac = abs(dot(n, normalize(vV)));
+    // a little volume: lit from the upper left, soft toward the rim
+    float lit = 0.8 + 0.2 * dot(n, normalize(vec3(-0.5, 0.6, 0.65)));
+    vec3 col = vC > 1.5 ? uRcs : mix(uHot, uSoot, smoothstep(0.0, 0.7, vC));
+    float a = vA * pow(fac, 1.25);
+    if (a < 0.004) discard;
+    gl_FragColor = vec4(col * lit, a);
+  }
+`;
+
+function flameGeometry() {
+  const pos: number[] = [], aS: number[] = [], aT: number[] = [], idx: number[] = [];
+  for (let i = 0; i <= RINGS; i++) {
+    const s = i / RINGS;
+    for (let j = 0; j <= SEG; j++) { pos.push(0, 0, 0); aS.push(s); aT.push((j / SEG) * Math.PI * 2); }
+  }
+  for (let i = 0; i < RINGS; i++) for (let j = 0; j < SEG; j++) {
+    const a = i * (SEG + 1) + j, b = a + 1, c = a + SEG + 1, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.setAttribute('aS', new Float32BufferAttribute(aS, 1));
+  g.setAttribute('aT', new Float32BufferAttribute(aT, 1));
+  g.setIndex(idx);
+  return g;
+}
+
+type P = { live: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; life: number; r0: number; r1: number; a: number; rcs: boolean; drag: number };
+
+const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+
+export interface Flame3D {
+  /** Added to the rocket group (outside its rolling part). */
+  group: Group;
+  /** Added to the rocket's scene (not the rocket): the puffs, whose positions are window-anchored. */
+  puffs: Object3D;
+  setPalette(p: Palette): void;
+  /** Place and shade the flame for this frame. `base` = nozzle face y (model units). */
+  update(f: Flame3, opts: { t: number; opacity: number; reduced: boolean; base: number }): void;
+  /** Step the puffs once per new rocket frame, then write them (window px -> the rocket's scene). */
+  tick(o: { t: number; f: Flame3; opacity: number; reduced: boolean; fz: number; rx: number; ry: number; ppu: number; rocket: Object3D; base: number; puffsIn?: Puff3[]; hide: boolean }): void;
+  /** Compile the programs (call with the rocket visible). */
+  warm(): void;
+  dispose(): void;
+}
+
+export function createFlame3D(pal: Palette): Flame3D {
+  const geo = flameGeometry();
+  const v3 = (c: [number, number, number]) => new Vector3(c[0], c[1], c[2]);
+  const mk = (core: boolean, a: [number, number, number], b: [number, number, number]) => new ShaderMaterial({
+    vertexShader: FLAME_VS, fragmentShader: FLAME_FS, transparent: true, depthWrite: false, side: DoubleSide,
+    uniforms: {
+      uR: { value: FLAME_R }, uL: { value: FLAME_LEN }, uTime: { value: 0 }, uMove: { value: 1 }, uCore: { value: core ? 1 : 0 },
+      uA: { value: v3(a) }, uB: { value: v3(b) }, uPaper: { value: v3(pal.paper) }, uOpacity: { value: 0 }, uHeat: { value: 0 }, uFall: { value: core ? 0.9 : 1.25 }, uDie: { value: 0 },
+    },
+  });
+  const outerMat = mk(false, pal.accent, mix3(pal.accent, pal.paper, 0.55));
+  const coreMat = mk(true, pal.core, pal.paper);
+  const outer = new Mesh(geo, outerMat), core = new Mesh(geo, coreMat);
+  outer.renderOrder = 3; core.renderOrder = 4;
+  outer.frustumCulled = core.frustumCulled = false;
+  const group = new Group();
+  group.add(outer, core);
+
+  // the puffs
+  const pg = new IcosahedronGeometry(1, 1);
+  const aA = new InstancedBufferAttribute(new Float32Array(N_PUFF), 1), aC = new InstancedBufferAttribute(new Float32Array(N_PUFF), 1);
+  pg.setAttribute('aA', aA); pg.setAttribute('aC', aC);
+  const soot = mix3(pal.ink, pal.paper, 0.78);
+  const puffMat = new ShaderMaterial({
+    vertexShader: PUFF_VS, fragmentShader: PUFF_FS, transparent: true, depthWrite: false,
+    uniforms: { uHot: { value: v3(mix3(pal.accent, pal.paper, 0.25)) }, uSoot: { value: v3(soot) }, uRcs: { value: v3(mix3(pal.paper, pal.ink, 0.2)) }, uPaper: { value: v3(pal.paper) } },
+  });
+  const mesh = new InstancedMesh(pg, puffMat, N_PUFF);
+  mesh.frustumCulled = false; mesh.renderOrder = 2; mesh.count = 0; mesh.visible = false;
+  const pool: P[] = Array.from({ length: N_PUFF }, () => ({ live: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, life: 1, r0: 1, r1: 1, a: 0, rcs: false, drag: 1 }));
+  let lastT = -1, acc = 0;
+  const m4 = new Matrix4(), q0 = new Quaternion(), vp = new Vector3(), vs = new Vector3(), tip = new Vector3(), axis = new Vector3();
+  const free = () => pool.find((p) => !p.live);
+
+  function mix3(a: [number, number, number], b: [number, number, number], k: number): [number, number, number] {
+    return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+  }
+
+  const api: Flame3D = {
+    group,
+    puffs: mesh,
+    setPalette(p) {
+      outerMat.uniforms.uA.value.set(...p.accent); outerMat.uniforms.uB.value.set(...mix3(p.accent, p.paper, 0.55)); outerMat.uniforms.uPaper.value.set(...p.paper);
+      coreMat.uniforms.uA.value.set(...p.core); coreMat.uniforms.uB.value.set(...p.paper); coreMat.uniforms.uPaper.value.set(...p.paper);
+      puffMat.uniforms.uHot.value.set(...mix3(p.accent, p.paper, 0.25)); puffMat.uniforms.uSoot.value.set(...mix3(p.ink, p.paper, 0.78));
+      puffMat.uniforms.uRcs.value.set(...mix3(p.paper, p.ink, 0.2)); puffMat.uniforms.uPaper.value.set(...p.paper);
+    },
+    update(f, o) {
+      const heat = Math.max(f.brake ? 1 : 0, clamp((f.th - 0.45) / 0.8, 0, 1));
+      // the radius: the nozzle's at wid 1; a hard burn swells it a touch; a stub of a flame (idle ember) is not wider than it is long
+      const L = FLAME_LEN * Math.max(0.001, f.len);
+      let R = FLAME_R * f.wid * (1 + 0.16 * heat);
+      R = Math.min(R, 0.45 * L + 1.6);
+      const cr = clamp(f.core / 0.62, 0.4, 1.6);
+      const move = o.reduced ? 0 : 1;
+      const time = o.reduced ? 0 : o.t * (f.flick > 0 ? f.flick : 1);
+      group.position.y = o.base;
+      for (const [m, rr, ll, op] of [
+        [outerMat, R, L, o.opacity * (0.55 + 0.35 * clamp(f.th, 0, 1.25)) * (0.55 + 0.45 * f.e + 0.2)],
+        [coreMat, R * 0.5 * Math.pow(cr, 0.6), L * clamp(f.core, 0.15, 0.97), o.opacity * (0.55 + 0.45 * clamp(f.th, 0, 1.25))],
+      ] as [ShaderMaterial, number, number, number][]) {
+        const u = m.uniforms;
+        u.uR.value = rr; u.uL.value = ll; u.uTime.value = time; u.uMove.value = move; u.uHeat.value = heat; u.uDie.value = f.dying; u.uOpacity.value = clamp(op, 0, 1.2);
+      }
+      group.visible = o.opacity > 0.01;
+    },
+    tick(o) {
+      const { f, fz, rx, ry, ppu } = o;
+      const dt = lastT < 0 ? 0 : clamp(o.t - lastT, 0, 0.1);
+      const fresh = o.t !== lastT;
+      lastT = o.t;
+      if (o.hide || o.reduced) { for (const p of pool) p.live = false; mesh.count = 0; mesh.visible = false; acc = 0; return; }
+      if (fresh) {
+        // age and move
+        for (const p of pool) {
+          if (!p.live) continue;
+          const k = (o.t - p.t) / p.life;
+          if (k >= 1 || k < -0.5) { p.live = false; continue; }
+          const dr = Math.exp(-p.drag * dt);
+          p.vx *= dr; p.vy *= dr; p.vz *= dr;
+          p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+        }
+        for (const q of o.puffsIn ?? []) {
+          const p = free(); if (!p) break;
+          Object.assign(p, { live: true, x: q.x, y: q.y, z: o.rocket.position.z, vx: q.vx, vy: q.vy, vz: 0, t: o.t, life: Math.max(0.05, q.life), r0: 3.5 * q.s0, r1: 3.5 * q.s1, a: q.a, rcs: true, drag: 3 });
+        }
+        // shed from the tip: a few per second at a cruise burn, more at the brake, none when it is only an ember
+        const rate = o.f.parts * (f.th > 0.2 ? (3 + 16 * clamp(f.th, 0, 1.25)) * (0.4 + 0.6 * f.e) : 0) * (1 - f.dying * 0.6);
+        acc += rate * dt;
+        const L = FLAME_LEN * Math.max(0.001, f.len);
+        while (acc >= 1) {
+          acc -= 1;
+          const p = free(); if (!p) break;
+          tip.set(rnd(-0.6, 0.6), o.base - L * rnd(0.82, 1.0), rnd(-0.6, 0.6));
+          o.rocket.localToWorld(tip);
+          axis.set(0, -1, 0).transformDirection(o.rocket.matrixWorld);
+          const sp = rnd(22, 60) * ppu;
+          Object.assign(p, {
+            live: true, x: rx + tip.x * fz, y: ry - tip.y * fz, z: tip.z,
+            vx: axis.x * sp + rnd(-14, 14) * ppu, vy: -axis.y * sp + rnd(-14, 14) * ppu, vz: axis.z * sp + rnd(-10, 10) * ppu,
+            t: o.t, life: rnd(0.5, 0.95), r0: rnd(0.5, 0.95) * ppu, r1: rnd(1.5, 2.3) * ppu, a: rnd(0.5, 0.8) * clamp(0.5 + f.th, 0.5, 1.3) * o.opacity, rcs: false, drag: 1.6,
+          });
+        }
+      }
+      // write: window px -> the rocket's scene (camera axis through the rocket: world = (window - rocket) / fz)
+      let n = 0;
+      for (const p of pool) {
+        if (!p.live) continue;
+        const k = (o.t - p.t) / p.life;
+        if (k < 0) continue;
+        const r = (p.r0 + (p.r1 - p.r0) * (1 - (1 - k) * (1 - k))) / fz;
+        vp.set((p.x - rx) / fz, -(p.y - ry) / fz, p.z);
+        vs.set(r, r, r);
+        m4.compose(vp, q0, vs);
+        mesh.setMatrixAt(n, m4);
+        const fade = Math.pow(1 - k, p.rcs ? 2 : 1.5) * Math.min(1, k / 0.08 + 0.15);
+        aA.array[n] = p.a * fade;
+        aC.array[n] = p.rcs ? 2 : k;
+        n++;
+      }
+      mesh.count = n; mesh.visible = n > 0;
+      if (n > 0) { mesh.instanceMatrix.needsUpdate = true; aA.needsUpdate = true; aC.needsUpdate = true; }
+    },
+    warm() { mesh.visible = true; mesh.count = 1; group.visible = true; },
+    dispose() { geo.dispose(); pg.dispose(); outerMat.dispose(); coreMat.dispose(); puffMat.dispose(); mesh.dispose(); },
+  };
+  return api;
+}

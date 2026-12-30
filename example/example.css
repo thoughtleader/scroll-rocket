@@ -1,0 +1,39 @@
+/* The demo page only. The rocket's own rules are in ../styles.css. */
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.6 system-ui, sans-serif;
+}
+
+/* The last column is the gutter the rocket may fly in (anchors.grid). */
+.page {
+  --gutter: clamp(1.5rem, 4vw, 3.5rem);
+  display: grid;
+  grid-template-columns: var(--gutter) minmax(0, 1fr) var(--gutter);
+  padding-block: 3rem 8rem;
+}
+.page > * {
+  grid-column: 2;
+  width: min(100%, 38rem);
+  margin-inline: auto;
+}
+.page section {
+  padding-block: 3rem;
+  border-block-start: 1px solid var(--rule);
+}
+
+.panel {
+  position: fixed;
+  z-index: 900;
+  inset-inline-end: 7rem;
+  inset-block-end: 1rem;
+  box-sizing: border-box;
+  width: min(18rem, calc(100vw - 8rem));
+  padding: 0.5rem 1rem 1rem;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  box-shadow: 0 8px 20px -10px rgb(0 0 0 / 0.45);
+  font-size: 0.9375rem;
+}

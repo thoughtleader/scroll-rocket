@@ -1,0 +1,54 @@
+import { clamp } from './math';
+
+/** The tunable values, each read from a --rocket-* custom property on :root (a host may set them); these are the shipped ones. Accelerations are px/s^2. */
+export const DEFAULTS = {
+  size: 24, minW: 768, stiff: 12, damp: 4.5, flame: 1, cough: 1, smoke: 1,
+  grav: 1400, drag: 0.4, rcs: 1500, main: 6500, fallT: 3.5, flipH: 240, bounce: 4,
+  idle: 30000, stay: 15000, home: 150, bottom: 150, shy: 90, dart: 1, vmax: 380, ramp: 1.1, spool: 3,
+  moonClear: 22, towerDelay: 600, towerDur: 520, stowDelay: 600, padScale: 0.86, growT: 1100,
+  roll: 1, rollT: 800, rollDelay: 1400, vapor: 1, vaporRate: 3, vaporFade: 1000, dwell: 2500, countT: 800, grace: 1000, towerPre: 450,
+  band: 22, burnGap: 2.5, orbit: 1, hop: 80, brkRatio: 1.6,
+  elegance: 0.7, flipT: 850, thrRamp: 200, flameDecay: 550, orbSpd: 0.9,
+  flameFlick: 1, flameCore: 0.62, flameParts: 1,
+  // the booster: when it parts after liftoff (ms; above about 1180 the ship's first turn waits for it), the throttle-down before (ms), and its flight home (% of the scripted time)
+  stageAt: 1150, stageLead: 300, homePace: 100,
+  // the booster's extras: catches until a clean one (0: never marked), how many flights in 100 nearly miss, and the extra turn on a click (1/0)
+  reuse: 5, nearMiss: 20, boosterFlip: 1,
+  // the porthole beside the falling booster (flight/boosterCam): 1 opens on the pointer, 0 off (off for now: the fall leaves little time to watch it)
+  cam: 0,
+  // the extras: the pad crew's chance of a visit per parked spell and the saucer's per flight (%, 0 = off)
+  crew: 50, alien: 25,
+};
+export type Tune = typeof DEFAULTS;
+
+/** Where the tune is read into: the values themselves and the 3D flier's switches. */
+export type Tuned = { tune: Tune; r3dCfg: number; r3dBankCfg: number; r3dDepthCfg: number; r3dScaleCfg: number; r3dPark: number; r3dFloor: number; r3dFadeCfg: number };
+
+/** Read every value through `n` (the host reads the custom property; the fallback is the shipped one). */
+export function readTune(n: (name: string, d: number) => number, world: Tuned) {
+  const D = DEFAULTS;
+  world.tune = {
+    size: n('--rocket-size', D.size), minW: n('--rocket-minw', D.minW), stiff: n('--rocket-stiff', D.stiff), damp: n('--rocket-damp', D.damp),
+    flame: n('--rocket-flame', D.flame), cough: n('--rocket-cough', D.cough), smoke: n('--rocket-smoke', D.smoke),
+    grav: n('--rocket-grav', D.grav), drag: n('--rocket-drag', D.drag), rcs: n('--rocket-rcs', D.rcs), main: n('--rocket-main', D.main),
+    fallT: n('--rocket-fallt', D.fallT), flipH: n('--rocket-fliph', D.flipH), bounce: n('--rocket-bounce', D.bounce),
+    idle: n('--rocket-idle', D.idle), stay: n('--rocket-stay', D.stay), home: n('--rocket-home', D.home), bottom: n('--rocket-bottom', D.bottom), shy: n('--rocket-shy', D.shy), dart: n('--rocket-dart', D.dart),
+    vmax: n('--rocket-vmax', D.vmax), ramp: n('--rocket-ramp', D.ramp), spool: n('--rocket-spool', D.spool),
+    moonClear: Math.max(0, n('--rocket-moon-clear', D.moonClear)),
+    towerDelay: n('--rocket-tower-delay', D.towerDelay), towerDur: n('--rocket-tower-dur', D.towerDur), stowDelay: n('--rocket-stow-delay', D.stowDelay),
+    padScale: clamp(n('--rocket-pad-scale', D.padScale), 0.3, 1), growT: n('--rocket-grow', D.growT),
+    roll: n('--rocket-roll', D.roll), rollT: n('--rocket-roll-t', D.rollT), rollDelay: n('--rocket-roll-delay', D.rollDelay),
+    vapor: n('--rocket-vapor', D.vapor), vaporRate: n('--rocket-vapor-rate', D.vaporRate), vaporFade: n('--rocket-vapor-fade', D.vaporFade),
+    dwell: n('--rocket-hover-dwell', D.dwell), countT: Math.max(100, n('--rocket-count-t', D.countT)), grace: n('--rocket-leave-grace', D.grace), towerPre: Math.max(0, n('--rocket-tower-pre', D.towerPre)),
+    band: Math.max(4, n('--rocket-band', D.band)), burnGap: Math.max(0.2, n('--rocket-burn-gap', D.burnGap)), orbit: Math.max(0, n('--rocket-orbit', D.orbit)), hop: Math.max(0, n('--rocket-hop', D.hop)), brkRatio: clamp(n('--rocket-brk-ratio', D.brkRatio), 1, 4),
+    elegance: clamp(n('--rocket-elegance', D.elegance), 0, 1), flipT: clamp(n('--rocket-flip-t', D.flipT), 150, 2000), thrRamp: clamp(n('--rocket-thr-ramp', D.thrRamp), 10, 600),
+    flameDecay: clamp(n('--rocket-flame-decay', D.flameDecay), 0, 1500), orbSpd: clamp(n('--rocket-orbit-speed', D.orbSpd), 0.1, 3),
+    stageAt: clamp(n('--rocket-stage-at', D.stageAt), 400, 4000), stageLead: clamp(n('--rocket-stage-lead', D.stageLead), 0, 600), homePace: clamp(n('--rocket-home-pace', D.homePace), 50, 200),
+    reuse: clamp(n('--rocket-reuse', D.reuse), 0, 8), nearMiss: clamp(n('--rocket-nearmiss', D.nearMiss), 0, 100), boosterFlip: n('--rocket-booster-flip', D.boosterFlip),
+    cam: n('--rocket-cam', D.cam),
+    crew: clamp(n('--rocket-crew', D.crew), 0, 100), alien: clamp(n('--rocket-alien', D.alien), 0, 100),
+    flameFlick: clamp(n('--rocket-flame-flick', D.flameFlick), 0, 4), flameCore: clamp(n('--rocket-flame-core', D.flameCore), 0.15, 0.95), flameParts: clamp(n('--rocket-flame-parts', D.flameParts), 0, 3),
+  };
+  world.r3dCfg = n('--rocket-3d', 1); world.r3dBankCfg = n('--rocket-3d-bank', 1); world.r3dDepthCfg = n('--rocket-3d-depth', 1);
+  world.r3dScaleCfg = n('--rocket-3d-scale', 1); world.r3dPark = clamp(n('--rocket-3d-park', 0.55), 0, 1); world.r3dFloor = clamp(n('--rocket-3d-floor', 12), 4, 30); world.r3dFadeCfg = n('--rocket-3d-fade', 0);
+}

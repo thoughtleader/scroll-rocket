@@ -1,0 +1,38 @@
+{
+  "name": "@thoughtleader/scroll-rocket",
+  "version": "0.0.0",
+  "description": "A rocket that stands on a button, lifts off when the page scrolls, chases a ringed planet and comes home to land.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./art": "./src/RocketArt.tsx",
+    "./target": "./src/ScrollTarget.tsx",
+    "./pad": "./src/stage/padStage.ts",
+    "./flight": "./src/Rocket.tsx",
+    "./styles.css": "./styles.css"
+  },
+  "scripts": {
+    "dev": "vite --config example/vite.config.ts",
+    "build": "vite build --config example/vite.config.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "happy-dom": "^21.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0",
+    "typescript": "5.9.3",
+    "vite": "^8.0.0",
+    "vitest": "^5.1.0"
+  }
+}

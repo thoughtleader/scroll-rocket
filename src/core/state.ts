@@ -1,0 +1,85 @@
+/** The rocket's state, one object for each part of it. Pure data: the frame loop owns the objects, the functions that work on them live beside it. */
+import { DEFAULTS, type Tune, type Tuned } from './tune';
+
+export type Man = { kind: 'tumble' | 'side' | 'flip'; t0: number; dur: number; dir: number; n: number; acc: number };
+export type Fx = { spin: number; ox: number; oy: number; thrust: number; flame: number | null; brake: boolean };
+export const NO_FX: Fx = { spin: 0, ox: 0, oy: 0, thrust: 1, flame: null, brake: false };
+/** One axis of the burn-and-coast law: 0 coast, 1 main burn, 2 braking burn. */
+export type Ax = { m: 0 | 1 | 2; dir: number; vc: number; a: number; endT: number };
+type Moon = { x: number; y: number; r: number; z?: number };
+
+/** What the flight needs from the planet target (ScrollTarget's shared object fits). */
+export type Sky = {
+  on: boolean; left: number; moonN: number;
+  moonAt: (i: number, tau: number, out: Moon) => void;
+  stow: { req: boolean; busy: boolean };
+};
+
+/** The window, the page, the pad (the launcher's glyph) and the pill round it, the gutter beside the grid. */
+export type Dims = {
+  vh: number; cw: number; sh: number; arrow: number; room: number;
+  pad: { x: number; y: number; g: number; ok: boolean };
+  pill: { l: number; t: number; r: number; ok: boolean };
+  towerL: number;
+};
+
+export type World = Tuned & { dims: Dims; eligible: boolean; lastMeasure: number };
+export const createWorld = (vh: number, cw: number, sh: number): World => ({
+  tune: { ...DEFAULTS } as Tune, r3dCfg: 1, r3dBankCfg: 1, r3dDepthCfg: 1, r3dScaleCfg: 1, r3dPark: 0.55, r3dFloor: 12, r3dFadeCfg: 0,
+  dims: { vh, cw, sh, arrow: 0, room: 0, pad: { x: 0, y: 0, g: 20, ok: false }, pill: { l: 0, t: 0, r: 0, ok: false }, towerL: 0 },
+  eligible: false, lastMeasure: -1e9,
+});
+
+/** The ship: where it is, what it is doing and what its engines were asked for. The flight physics works on this and nothing else of its own. */
+export const createShip = () => ({
+  phase: 'pad' as 'pad' | 'chase' | 'land', stage: 'flop' as 'flop' | 'flip' | 'bounce',
+  x: 0, y: 0, vx: 0, vy: 0, ang: 0, angV: 0, sCur: 1, liftT: -1, launchT: -1e9, acc: 0, rising: false, goAround: false, inLane: false, thrNow: 0, plasmaCur: 0,
+  // coming home
+  landWanted: false, landWhy: 'idle', landQuick: false, homing: false, holdY: -1, x0: 0, y0: 0, yFlip: 0, vTerm: 600, landT: 0, anchorY: 0, bounceT: 0, touched: false, stowWaitT: -1,
+  man: null as Man | null, manCount: 0, fxNow: NO_FX, jinkT: -1e9, near: 0,
+  // The shy sidestep: the home point shifts (eased) away from a resting cursor and stays there; one sidestep per cooldown.
+  shyOff: 0, shyTgt: 0, shyCool: -1e9, Tact: 0, Rx: 0, Ry: 0, rcsT: { r: -1e9 },
+  // The propellant budget: it burns, then coasts. One axis is a little state machine: 0 coast, 1 main burn, 2 braking burn.
+  bAx: { m: 0, dir: 0, vc: 0, a: 0, endT: -1e9 } as Ax, bAy: { m: 0, dir: 0, vc: 0, a: 0, endT: -1e9 } as Ax,
+  // Every burn is logged [clock ms, axis, kind]; dv is the propellant used (px/s of velocity change, main engine included).
+  fuel: { dv: 0, n: 0, log: [] as [number, string, string][] },
+  angVPrev: 0, orbK: 0, orbKT: 0, tyF: 0, tyFL: -1, stepN: 0,
+  // The orbit: a slow ellipse about the post (kinematic: no thrust, no puff, no fuel). Its offset is part of where the rocket is, and the post it steers to includes it.
+  // A transfer ends ON it, moving along it (the braking burn ends at the orbit's own velocity), so it never arrives at rest.
+  orb: { th: 0, wp: 0, ox: 0, oy: 0, vx: 0, vy: 0 }, // th: the orbit's angle, wp: the breathing's phase (both advance per fixed step, never per frame)
+  // A transfer (stepXf): 0 orbit, 1 turn, 2 burn, 3 coast, 4 flip, 5 brake, 6 settle.
+  xf: { ph: 0, tt: 0, t0: 0, endT: -1e9, ux: 0, uy: -1, vc: 0, aA: 0, aB: 0, want: 0, v0: 0, th: 0, thTop: 0, a0: 0, dA: 0, rd: 0.3, eox: 0, eoy: 0, thS: 0, so: 0, d0: 0, tl: 0, sub: 0 },
+  // What the last frame's steps asked of the engines (summed over the steps), for the thruster puffs.
+  out: { T: 0, rx: 0, ry: 0, h: 0 },
+  // The frame's plan: where it is steering.
+  ctl: { ty: 0, ty0: 0, tyRaw: 0, tx: 0, thumb: 0, station: false, legacy: true, coughF: 1, avx: 0, avy: 0, avd: 0 },
+  // The small shift of its post round a moon (planAvoid).
+  avoid: { x: 0, y: 0, hold: 0, next: 0 }, mAt: { x: 0, y: 0, r: 0 } as Moon,
+  stowHoldT: -1, // when a departure from a park began waiting for the bay to stow (stepChase)
+  scrolledOutT: -1, // when a scroll arrived while the bay was still out: the departure it asks for waits for the stow however long the thumb takes to leave the dead band
+  tThumbPrev: 0, coughEnd: 0, coughNext: 0, smokeAcc: 0,
+  // How it is drawn, which the flight reads too. r3d: the 3D flier has it. Depth scale: zf is how far into the scene it is (0 on the pad's plane, 1 at the planet's depth),
+  // zN the gap between those planes (px of world), zK the size the camera gives it against its flat size (1 on the pad, about the near ratio at the planet).
+  // Everything drawn in 2D on it or off it (plasma, puffs, the lane, the moons' clearance) scales by zK.
+  r3d: false, zf: 0, zN: 0, zR: 0, zK: 1,
+});
+export type Ship = ReturnType<typeof createShip>;
+
+/** The visitor, as the rocket knows them. The mission: it stays out while they are engaged (any scroll, pointer, wheel, key, selection) and lands on one of four triggers. */
+export const createMind = () => ({
+  navT: -1e9, userT: -1e9, jumpOkT: -1e9, prevScrollY: 0, pointerHeld: false, engT: -1e9, stayFrom: -1e9, maxScroll: 0, prevPillD: Infinity,
+  lastScroll: -1e9, engageT: -1e9,
+  // Which source last re-armed the idle timer, readable on window.__planet3d.lastEng (that object is exposed in prod too), so a slow landing says why.
+  lastEng: { src: 'none', t: -1e9 } as { src: string; t: number },
+  lastMv: null as { x: number; y: number } | null, // the last pointer position that counted as engagement
+  mouse: null as { x: number; y: number } | null, padInside: false, hoverPill: false, hoverHold: false,
+});
+export type Mind = ReturnType<typeof createMind>;
+
+/** Fueling: the boil-off's level and timers. */
+export const createVapor = () => ({ fuelLvl: 0, vm: 0, burstNext: 0, trickleNext: 0, shiver: false, iconBox: { l: 0, t: 0, w: 0, h: 0 } });
+export type Vapor = ReturnType<typeof createVapor>;
+
+/** The self-launch (flight/countdown.ts): dwell -> count -> liftoff. The grace is the wait after the pointer leaves mid-count. */
+export const createCount = () => ({ cd: 'idle' as 'idle' | 'dwell' | 'count', cdDwell0: 0, cd0: 0, cdGraceEnd: -1, cdBlock: false, cdUi: false, heat: 0 });
+export type Count = ReturnType<typeof createCount>;

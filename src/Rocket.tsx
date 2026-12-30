@@ -1,0 +1,249 @@
+'use client';
+
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { RocketFlame, RocketHalo, RocketPlasma, RocketRollBody } from './RocketArt';
+import { scrollTarget } from './ScrollTarget';
+import type { RocketAnchors } from './anchors';
+import { createGeometry } from './core/geometry';
+import { clamp } from './core/math';
+import { createPhysics } from './core/physics';
+import { createCount, createMind, createShip, createVapor, createWorld } from './core/state';
+import { createAlien } from './flight/alien';
+import { BoosterAlone, BoosterRide, BoosterRim, createBooster } from './flight/booster';
+import { createCountdown } from './flight/countdown';
+import { createCrew } from './flight/crew';
+import { createDraw } from './flight/draw';
+import { createFlight } from './flight/flight';
+import { createInput } from './flight/input';
+import { createPage } from './flight/page';
+import { PUFFS, createParticles } from './flight/particles';
+import type { Dbg, Rig } from './flight/rig';
+import { createVaporFx } from './flight/vapor';
+import { type PadHost, createPadHost } from './stage/padHost';
+
+export type { RocketAnchors };
+
+const REDUCED = '(prefers-reduced-motion: reduce)';
+
+/**
+ * A launcher button's rocket. At rest it is the pill's icon (the pill is its landing pad). Scroll and it lifts off from the pad, climbs
+ * the window's right edge, just left of the scrollbar, and chases the scrollbar's thumb on a loose spring, never quite catching it.
+ * Two regimes, blended by where it is between the thumb and the pad: around the thumb is SPACE (no gravity, no drag: momentum carries,
+ * RCS puffs are tiny and vanish, the plume is wide and faint, no smoke); near the pad is EARTH (gravity, drag, lingering smoke, a tight
+ * bright plume, coughs). The main engine only pushes along the body (it stays nose-up); small RCS thrusters at the nose and tail
+ * translate it without turning. When the page has stood still a good while it hangs near the thumb, drifting, then comes home like
+ * Starship: belly-flop, plasma along the underside, a late violent flip and landing burn, a small bounce, and it is the icon again.
+ * It is shy of the pointer (RCS jinks), flinches on the pad, and does a manoeuvre when clicked in flight. One rAF loop, only while it moves.
+ * It flies at any window width from the breakpoint up (even over content); below it, or under reduced motion, it is the icon alone.
+ */
+export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }: {
+  /** Whatever the pill opens is open: the rocket is home. */
+  open: boolean;
+  /** The pill has grown round the glyph. */
+  pill: boolean;
+  /** The resting icon is on its pad. */
+  arrived: boolean;
+  /** The current route: a change of page re-targets the flight, it does not land it. */
+  pathname: string;
+  anchors: RocketAnchors;
+  onMount?: () => void;
+  /** The pad's sequencer, where the host put a booster on the pad (stage/padStage). Without one the rocket stands on the button alone. */
+  pad?: PadHost;
+}) {
+  const layer = useRef<HTMLDivElement>(null);
+  const rocket = useRef<HTMLDivElement>(null);
+  const flame = useRef<SVGGElement>(null);
+  const plasma = useRef<SVGGElement>(null);
+  const hull = useRef<SVGGElement>(null);
+  const splash = useRef<HTMLDivElement>(null);
+  const clip = useRef<HTMLDivElement>(null);
+  const puffEls = useRef<Array<HTMLSpanElement | null>>([]);
+  const openRef = useRef(open);
+  // The rocket is up from the start; the pill (fuelling, the countdown, the catch tower, the flame fan along its top) only once it has grown, and the rocket
+  // flies only once it has rolled onto its pad. Both are mirrored here for the loop, and padSync re-measures when either changes.
+  const pillRef = useRef(pill);
+  const arrivedRef = useRef(arrived);
+  const padSync = useRef<(() => void) | null>(null);
+  const halt = useRef<(() => void) | null>(null);
+  const routed = useRef<(() => void) | null>(null);
+  const at = useRef(anchors);
+  const padRef = useRef(pad);
+  const [hasBooster] = useState(() => !!pad?.s.booster);
+  const rim = useRef<SVGGElement>(null), ride = useRef<SVGGElement>(null), rideFlame = useRef<SVGGElement>(null), alone = useRef<HTMLDivElement>(null), aloneFlame = useRef<SVGGElement>(null);
+  const boostRefs = { halo: rim, stack: ride, flame: rideFlame, fall: alone, fallFlame: aloneFlame };
+  const lastPath = useRef(pathname);
+  // A client-side page change is more activity, never a reason to land: the rocket (this same instance) carries on and re-targets the new page's thumb.
+  useEffect(() => {
+    if (lastPath.current === pathname) return;
+    lastPath.current = pathname;
+    routed.current?.();
+  }, [pathname]);
+
+  useEffect(() => {
+    openRef.current = open;
+    if (open) halt.current?.();
+  }, [open]);
+  useEffect(() => {
+    pillRef.current = pill; arrivedRef.current = arrived;
+    padSync.current?.();
+  }, [pill, arrived]);
+
+  // The parent's `onMount` is a new function each render; read fresh, it is not a dependency, so the rocket below is built
+  // once and never rebuilt (listeners, rAF, flight state) when the parent re-renders.
+  const mounted = useEffectEvent(() => { onMount?.(); });
+  useEffect(() => {
+    const layerEl = layer.current, rocketEl = rocket.current, flameEl = flame.current, plasmaEl = plasma.current, splashEl = splash.current, clipEl = clip.current, hullEl = hull.current;
+    if (!layerEl || !rocketEl || !flameEl || !plasmaEl || !splashEl || !clipEl || !hullEl) return;
+    const docEl = document.documentElement;
+    const blocked = () => matchMedia(REDUCED).matches || matchMedia('(hover: none)').matches;
+    const dbg = window as unknown as Dbg;
+
+    // A clock that dev checks can slow down (window.__rocketTimeScale), so a 300ms flip can be photographed.
+    const time = { clock: 0 };
+    let realPrev = performance.now();
+    const now = () => {
+      const r = performance.now();
+      const k = dbg.__rocketTimeScale;
+      time.clock += (r - realPrev) * (typeof k === 'number' && k > 0 ? k : 1);
+      realPrev = r;
+      return time.clock;
+    };
+    const mlog: { clock: number; wall: number; ev: string }[] = [];
+    const logEv = (t: number, ev: string) => { mlog.push({ clock: Math.round(t), wall: Math.round(performance.now()), ev }); if (mlog.length > 200) mlog.shift(); };
+
+    const ship = createShip(), world = createWorld(innerHeight, docEl.clientWidth, docEl.scrollHeight), mind = createMind(), vap = createVapor(), cnt = createCount();
+    const loop = { last: 0, raf: 0 };
+    // The pad sequencer (core/pad.ts) is the only writer of the catch tower. With a booster it is the host's, already under way
+    // (stage/padStage draws it); without one it is made here and runs the tower alone (RocketArt CatchTower, the stylesheet).
+    const seq = padRef.current ?? createPadHost({ root: docEl, booster: false });
+    seq.attach({ log: (ev) => logEv(time.clock, ev), timeScale: () => { const k = dbg.__rocketTimeScale; return typeof k === 'number' && k > 0 ? k : 1; } });
+
+    const boost = rim.current && ride.current && rideFlame.current && alone.current && aloneFlame.current
+      ? { halo: rim.current, stack: ride.current, flame: rideFlame.current, fall: alone.current, fallFlame: aloneFlame.current } : null;
+    // The parts, each built on the ones before it (they reach the later ones through the rig).
+    const rig = {
+      els: { layerEl, rocketEl, flameEl, plasmaEl, splashEl, clipEl, hullEl, boost, puffEls: puffEls.current },
+      docEl, at, openRef, pillRef, arrivedRef, blocked, dbg, time, now, logEv, ship, world, mind, vap, cnt, loop, seq, start: () => start(),
+    } as Rig;
+    const geo = (rig.geo = createGeometry({ ship, world, sky: scrollTarget, booster: () => seq.s.booster, stacked: () => seq.s.stacked }));
+    const fx = (rig.fx = createParticles(rig));
+    const vapor = (rig.vapor = createVaporFx(rig));
+    const draw = (rig.draw = createDraw(rig));
+    const page = (rig.page = createPage(rig));
+    const phys = (rig.phys = createPhysics({ ship, world, mind, sky: scrollTarget, geo, time, now, seq, burst: fx.burst }));
+    const count = (rig.count = createCountdown(rig));
+    const flight = (rig.flight = createFlight(rig));
+    const booster = (rig.booster = createBooster(rig));
+    const crew = createCrew(rig), alien = createAlien(rig);
+    const input = createInput(rig);
+    routed.current = () => input.navigated('route');
+
+    const { puffs, anyPuff, renderPuffs } = fx;
+    const { pillDist, earthOf, parkY, sPad } = geo;
+    const { XF } = phys;
+    const { fueling, setShiver, framePad, vaporLive } = vapor;
+    const { drop3d, art } = draw;
+    const { measure, thumb, MEASURE_MS } = page;
+    const { cdCancel, cdTick, preTick } = count;
+    const { frameChase, frameLand, finishLand } = flight;
+
+    const frame = () => {
+      loop.raf = 0;
+      const t = now();
+      const dt = clamp((t - loop.last) / 1000, 0, 0.05);
+      loop.last = t;
+      if (t - world.lastMeasure > MEASURE_MS * (dbg.__rocketTimeScale ?? 1)) measure(t);
+      preTick(t);
+      cdTick(t);
+      booster.frame(t, dt);
+      crew.frame();
+      alien.frame(t);
+      if (ship.phase === 'chase') frameChase(t, dt);
+      else if (ship.phase === 'land') frameLand(t, dt);
+      else framePad(t, dt);
+      booster.flush(t);
+      scrollTarget.flying = ship.phase === 'chase'; // the planet (ScrollTarget) is out only while the rocket chases it
+      renderPuffs(t, dt);
+      if (ship.phase === 'pad' && !anyPuff() && !fueling(t) && cnt.cd === 'idle' && !seq.s.pre && !seq.s.launchQueued && !booster.busy()) { layerEl.dataset.show = '0'; setShiver(false); drop3d(); alien.reset(); return; }
+      // Staying out for good (idle 0) and drifting to a stop: nothing left to animate.
+      if (ship.phase === 'chase' && world.tune.idle <= 0 && ship.ctl.station && Math.abs(ship.vy) < 3 && Math.abs(ship.vx) < 3 && world.tune.orbit <= 0 && !anyPuff() && !ship.man && !seq.s.stacked && !booster.busy() && !alien.busy()) return;
+      loop.raf = requestAnimationFrame(frame);
+    };
+    const start = () => {
+      if (loop.raf) return;
+      loop.last = now();
+      loop.raf = requestAnimationFrame(frame);
+    };
+
+    halt.current = () => {
+      if (ship.phase !== 'pad') finishLand('chat open');
+      else seq.send({ type: 'snap' });
+      cdCancel('chat open'); cnt.cdBlock = true;
+      setShiver(false); // the vapor fades out (fueling needs the panel closed)
+      ship.landWanted = false;
+      crew.reset();
+      start();
+    };
+
+    // What changes the pad from outside the flight: a launch queued on its work (the loop must be up to take it), and everything being
+    // brought home at once (the window crossing a breakpoint) while the rocket is away.
+    const unwatch = seq.watch((s, was) => {
+      if (s.snaps !== was.snaps) { booster.reset(); if (ship.phase !== 'pad') finishLand('pad reset'); }
+      if (s.launchQueued && !was.launchQueued) start();
+    });
+
+    padSync.current = () => { measure(now()); crew.sync(); if (ship.phase !== 'pad') start(); };
+    page.readTune();
+    rocketEl.style.visibility = 'hidden';
+    const unlisten = input.listen();
+    measure(now());
+    mounted();
+    crew.sync(); // the pad may be parked already
+    if (seq.s.launchQueued) start(); // the page was scrolled before the flight was up
+    // Debug hook for captures and checks: `next dev` only (NODE_ENV is production in every `next build`, previews included).
+    if (process.env.NODE_ENV !== 'production') dbg.__rocket = () => ({
+      phase: ship.phase, stage: ship.stage, eligible: world.eligible, pre: seq.s.pre ? { ms: Math.round(now() - seq.s.pre.t0), left: Math.round(seq.s.pre.go - now()), v: Math.round(seq.s.pre.v) } : null, mouse: mind.mouse && { ...mind.mouse, pillD: Math.round(pillDist(mind.mouse.x, mind.mouse.y)) }, x: ship.x, y: ship.y, vx: ship.vx, vy: ship.vy, ang: ship.ang, thumb: thumb(), s: ship.sCur, man: ship.man ? { kind: ship.man.kind, u: (now() - ship.man.t0) / ship.man.dur } : null,
+      e: earthOf(ship.y, ship.phase === 'land' ? ship.anchorY : thumb()), station: ship.ctl.station, vTerm: ship.vTerm, plasma: ship.plasmaCur, yFlip: ship.yFlip, landT: ship.landT,
+      idleIn: world.tune.idle - (time.clock - Math.max(mind.lastScroll, mind.engageT, mind.engT)), stayLeft: world.tune.stay - (time.clock - mind.stayFrom), clock: time.clock, log: mlog.slice(), homing: ship.homing,
+      dims: { ...world.dims, pad: { ...world.dims.pad } }, tune: world.tune, running: !!loop.raf, puffs: puffs.filter((p) => p.live).length, near: ship.near, hit: rocketEl.dataset.hit,
+      burns: { xf: ship.xf.ph, xfName: XF[ship.xf.ph], ang: ship.ang, angV: ship.angV, n: ship.fuel.n, dv: Math.round(ship.fuel.dv), log: ship.fuel.log.slice(-60), bx: ship.bAx.m, by: ship.bAy.m, orbK: ship.orbK, avoid: { ...ship.avoid } }, coughing: time.clock < ship.coughEnd, thr: ship.thrNow, tower: seq.s.tower, padY: parkY(), sPad: sPad(),
+      roll: { phi: art.phi, arm: art.rollArm, active: art.rollT0 >= 0 }, cd: { state: cnt.cd, ui: cnt.cdUi, dwellMs: cnt.cd === 'dwell' ? time.clock - cnt.cdDwell0 : null, countMs: cnt.cd === 'count' || cnt.cdUi ? time.clock - cnt.cd0 : null, graceLeft: cnt.cdGraceEnd >= 0 ? cnt.cdGraceEnd - time.clock : null, block: cnt.cdBlock, hold: mind.hoverHold, heat: cnt.heat }, fuel: { hover: mind.hoverPill, lvl: vap.fuelLvl, vm: vap.vm, vapor: vaporLive(), on: fueling(time.clock) },
+    });
+    return () => {
+      unlisten();
+      routed.current = null;
+      unwatch();
+      cancelAnimationFrame(loop.raf);
+      scrollTarget.flying = false;
+      booster.reset();
+      crew.dispose();
+      alien.dispose();
+      if (!padRef.current) seq.dispose();
+      docEl.removeAttribute('data-rocket-flying');
+      docEl.removeAttribute('data-rocket-fuel');
+      docEl.removeAttribute('data-rocket-count');
+      drop3d();
+      halt.current = null;
+      padSync.current = null;
+      delete dbg.__rocket;
+    };
+  }, []);
+
+  return (
+    <div ref={layer} className="rocket-layer" aria-hidden="true" data-show="0">
+      <div ref={rocket} className="rocket" data-hit="0" data-r3d="0">
+        <svg viewBox="0 0 24 40" focusable="false">
+          <RocketHalo />
+          {hasBooster && <BoosterRim ref={rim} />}
+          <g ref={plasma} opacity="0" data-live="0"><RocketPlasma /></g>
+          <g ref={flame} className="rocket__flameg" transform="translate(12 28) scale(1 0.001) translate(-12 -28)"><RocketFlame /></g>
+          <g ref={hull} className="rocket__hullg"><RocketRollBody /></g>
+          {hasBooster && <BoosterRide refs={boostRefs} />}
+        </svg>
+      </div>
+      {hasBooster && <BoosterAlone refs={boostRefs} />}
+      <div ref={clip} className="rocket__clip"><div ref={splash} className="rocket__splash" /></div>
+      {Array.from({ length: PUFFS }, (_, i) => <span key={i} ref={(e) => { puffEls.current[i] = e; }} className="rocket__puff" />)}
+    </div>
+  );
+}

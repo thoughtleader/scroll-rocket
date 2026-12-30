@@ -1,0 +1,135 @@
+# scroll-rocket
+
+A small rocket that stands on a button in the corner of a page. A truck brings it in on a booster. Scroll, and it lifts off, the booster
+parts and flies back to be caught by the launch tower, and the ship chases a ringed planet that stands in for the scrollbar. Then it
+comes home, belly first, flips and lands on the button.
+
+React components, with three.js for the 3D drawing and plain SVG under it. It is a decoration with a button under it: your button keeps
+doing whatever it does.
+
+The flight home is modelled loosely on SpaceX's Starship. This project is not affiliated with or endorsed by SpaceX.
+
+## Quick start
+
+You need a recent Node.js (developed on Node 24).
+
+```sh
+npm install
+npm run dev      # the demo, on the address Vite prints
+```
+
+Use a window at least 768px wide with a mouse, then:
+
+- scroll down to launch, or rest the pointer on the button for a few seconds and it counts 3, 2, 1;
+- move the pointer toward the button to bring the rocket in to land (left alone, it lands after about half a minute);
+- press the button to open the demo's panel: the rocket is brought home at once;
+- click the rocket in flight, click one of the planet's moons, or drag the planet to scroll.
+
+Add `?bare` to the address to see the rocket on the button alone, without booster and truck.
+
+Other scripts: `npm test`, `npm run typecheck`, `npm run build` (the demo, into `dist/`).
+
+## Using it in your app
+
+The package is not published to npm. Copy `src/` and `styles.css` into your project, or work from a clone. The entries are TypeScript
+and TSX source, so your bundler has to compile them; the code reads `process.env.NODE_ENV`, which Vite replaces for you. It needs
+React 19.3.1 or a later 19.x, and three 0.187 (the flight and the planet import it).
+
+The names below are the package's own `exports`. If you copy the files instead, import them by path (`src/RocketArt`,
+`src/ScrollTarget`, `src/stage/padStage`, `src/Rocket`, under wherever you put them) or add an alias for each name.
+
+| entry | what | load it |
+|---|---|---|
+| `@thoughtleader/scroll-rocket/art` | the drawings: the icon, the catch tower, the pad | with the page |
+| `@thoughtleader/scroll-rocket/target` | `<ScrollTarget>`, the planet | with the page |
+| `@thoughtleader/scroll-rocket/pad` | `createPadStage`, the booster, truck and tower | with the page |
+| `@thoughtleader/scroll-rocket/flight` | `<Rocket>`, the flight | with `import()`, after the page |
+| `@thoughtleader/scroll-rocket/styles.css` | the styles | with the page |
+
+`example/Demo.tsx` is a complete host and the best thing to copy. The steps:
+
+1. Render your button with the classes and boxes the stylesheet expects (`.rocket-pill` and the elements in it), with `data-booster`
+   on the button: the pad takes its size from it.
+2. In a layout effect call `createPadStage(button, { glyph, ship })`, then call `stage.deliver({ delay, ms })` in an animation frame.
+   It returns false where nothing is driven in (narrow or touch screen, reduced motion).
+3. Set `data-pill` on the button from `off` to `grow` once the icon has arrived, and to `on` when the growth has ended.
+4. Render `<ScrollTarget>` once.
+5. `import()` the flight and render `<Rocket>` with `pad={stage.host}`. `Rocket` reads `pad` and `anchors` once, so render it after the
+   stage exists.
+
+For the rocket without a booster, leave out `createPadStage`, `pad` and `data-booster`, and put `<CatchTower />` beside the icon.
+
+Use one rocket per page. The components keep shared state in modules and use fixed SVG ids.
+
+### `<Rocket>`
+
+| prop | |
+|---|---|
+| `anchors` | CSS selectors, see below. Read once: keep it a module constant |
+| `open` | what your button opens is open: the rocket goes home and stays |
+| `pill` | the button has grown (`data-pill="on"`) |
+| `arrived` | the resting icon is on its pad |
+| `pathname` | the current route; a change re-targets the flight and does not land it |
+| `pad` | `stage.host`, when there is a booster |
+| `onMount` | called once the flight is up |
+
+`anchors`: `pill` (the button), `glyph` (the box the resting icon is drawn in), `count` (the countdown's three numbers, in order 3, 2,
+1), `tower` (the catch tower inside the glyph), `icon` (the resting icon, or the whole stack with a booster), `grid` (your page's grid;
+the width of its last column is the gutter the rocket may fly in), and `label` (not a selector: the word on your button, written on the
+booster camera's picture of it).
+
+### `<ScrollTarget>`
+
+`pathname`, `anchors={{ pill }}` (the button the planet stays clear of), and optionally `resnapEvent` (a window event after which the
+planet reads its custom properties again) and `ignore` (a selector for your own overlays, which the star field clears no space round).
+
+## Styling and tuning
+
+`styles.css` defines `--ink`, `--paper`, `--muted`, `--rule` and `--accent` with no specificity, so your own `:root` values win. It
+positions the button in the lower right corner. It hides the native scrollbar where the rocket flies; set `data-rocket-failed` on
+`<html>` if the flight fails to load, and the scrollbar returns (the demo does this).
+
+The rocket's behaviour is read from custom properties on `:root`. None has to be set. Some of them:
+
+| property | default | |
+|---|---|---|
+| `--rocket-size` | 24 | width of the flying rocket, px |
+| `--rocket-pad-scale` | 0.86 | size on the pad |
+| `--rocket-idle` | 30000 | ms of stillness before it comes home |
+| `--rocket-hover-dwell` | 2500 | ms the pointer rests on the button before the countdown |
+| `--rocket-stiff`, `--rocket-damp` | 12, 4.5 | the spring that chases the planet |
+| `--rocket-smoke` | 1 | smoke, 0 for none |
+| `--rocket-crew`, `--rocket-alien` | 50, 25 | chance in percent of a pad visitor and of a saucer |
+| `--rocket-reuse` | 5 | catches before a clean booster |
+| `--rocket-nearmiss` | 20 | catches in 100 that nearly miss |
+| `--rocket-cam` | 0 | 1 opens a camera view beside the falling booster on hover |
+| `--target-size`, `--target-scale` | 64, 3 | the planet's size |
+| `--target-3d`, `--rocket-3d` | 1, 1 | 0 keeps the flat drawings |
+
+The full list is in `src/core/tune.ts` (`--rocket-*`), `src/ScrollTarget.tsx` and `src/starfield3d.ts` (`--target-*`, `--moon-*`,
+`--stars-*`).
+
+## When it stays put
+
+| condition | what you get |
+|---|---|
+| `prefers-reduced-motion: reduce` | no flight, planet or stars; the native scrollbar stays; on a wide window with a mouse the stack stands still on the button |
+| touch screen (`hover: none`) | the icon in a plain button; no flight, pad or planet; the native scrollbar stays |
+| window under 768px | the same as touch |
+| no WebGL | it still flies, with the flat SVG rocket and planet and no stars |
+| your panel open (`open`) | the rocket is home and does not launch |
+
+The 768px limit of the flight alone can be changed with `--rocket-minw`; the stylesheet, the pad and the planet use 768px media queries.
+
+## Browser support
+
+Tested in Chrome only. Firefox and Safari have not been tried.
+
+## For debugging
+
+`window.__rocketTimeScale` slows the clock. In development builds `window.__rocket()`, `window.__booster()` and `window.__moon` report
+what is going on.
+
+## Licence
+
+MIT, see `LICENSE`.

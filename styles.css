@@ -1,0 +1,288 @@
+/* scroll-rocket's styles: the pill the rocket stands on, the rocket, the pad and catch tower, the countdown and the planet.
+   The class names under .rocket-pill are the ones the example passes to the package as selectors; rename them if you like and pass your
+   own. The names under .rocket, .pad, .tower, .target and .scroll-target are the package's own and must stay. */
+
+/* The four colours. :where() has no weight, so any :root rule of yours replaces them. */
+:where(:root) {
+  --ink: #1b1b1a;
+  --paper: #fbfaf7;
+  --muted: #6b6a66;
+  --rule: #e4e1da;
+  --accent: #d6336c;
+}
+
+/* The pill. Its own box is the final pill from the first frame (so the rocket's seat never moves); its paper, hairline and shadow are
+   drawn on ::before, a layer behind the rocket and the word that grows out from behind the rocket. The host sets data-pill: off = the
+   rocket alone, grow, on. */
+.rocket-pill {
+  position: fixed; z-index: 900;
+  inset-inline-end: 1rem; inset-block-end: calc(1rem + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  min-height: 2.625rem; margin: 0; padding: 0 1.1rem 0 var(--pad-s); gap: 0.55rem;
+  background: transparent; border: 1px solid transparent; border-radius: 12px;
+  color: var(--ink); font: 600 1rem / 1.2 system-ui, sans-serif; cursor: pointer;
+  --pad-s: 0.8rem;
+  --pad-c: calc(var(--pad-s) + (var(--rocket-pad-scale, 0.86) - 1) * 0.4706rem + 0.625rem);
+  --tw: var(--rocket-tower-dur, 520ms);
+  --tower-room: calc(4px - (var(--rocket-pad-scale, 0.86) - 1) * 0.4706rem);
+  transition: translate calc(var(--tw) * 0.3) cubic-bezier(0.2, 0.8, 0.2, 1) calc(var(--tw) * 0.75);
+}
+.rocket-pill::before {
+  content: ""; position: absolute; z-index: -1; inset: -1px; pointer-events: none;
+  border: 1px solid var(--rule); border-radius: 12px; background: var(--paper);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.1), 0 8px 20px -10px rgb(0 0 0 / 0.45);
+}
+/* Off: no pill yet. The layer is a point at the rocket's centre, the word waits, the box takes no pointer but the rocket's own square. */
+.rocket-pill[data-pill="off"] { pointer-events: none; }
+.rocket-pill[data-pill="off"] .rocket-pill__glyph { pointer-events: auto; }
+.rocket-pill[data-pill="off"] .rocket-pill__glyph::after { content: ""; position: absolute; inset: -8px; }
+.rocket-pill[data-pill="off"]::before { inset: 50% calc(100% - var(--pad-c)) 50% var(--pad-c); opacity: 0; }
+.rocket-pill[data-pill="off"] .rocket-pill__words { opacity: 0; }
+.rocket-pill[data-pill="off"] .rocket-pill__tower { display: none; }
+/* Grow: the layer opens from the rocket's centre out to the button's box, then the word fades in once the edge has passed it. */
+.rocket-pill:not([data-pill="off"])::before { transition: top var(--rocket-pill-t, 700ms) var(--rocket-pill-ease, cubic-bezier(0.2, 0.8, 0.2, 1)) var(--rocket-pill-delay, 180ms), right var(--rocket-pill-t, 700ms) var(--rocket-pill-ease, cubic-bezier(0.2, 0.8, 0.2, 1)) var(--rocket-pill-delay, 180ms), bottom var(--rocket-pill-t, 700ms) var(--rocket-pill-ease, cubic-bezier(0.2, 0.8, 0.2, 1)) var(--rocket-pill-delay, 180ms), left var(--rocket-pill-t, 700ms) var(--rocket-pill-ease, cubic-bezier(0.2, 0.8, 0.2, 1)) var(--rocket-pill-delay, 180ms), opacity 120ms linear var(--rocket-pill-delay, 180ms); }
+.rocket-pill:not([data-pill="off"]) .rocket-pill__words { transition: opacity var(--rocket-label-t, 260ms) ease-out calc(var(--rocket-pill-delay, 180ms) + var(--rocket-pill-t, 700ms) * var(--rocket-label-at, 0.5)); }
+
+/* One glyph place: the rocket (the pill is its landing pad), and on a narrow or touch screen the x it turns into while the panel is open. */
+.rocket-pill__glyph { position: relative; display: inline-grid; flex: none; width: 1.25rem; height: 1.25rem; }
+.rocket-pill__glyph > svg { grid-area: 1 / 1; width: 100%; height: 100%; transition: opacity 100ms ease-in, rotate 100ms ease-in; }
+.rocket-pill__x { opacity: 0; rotate: -90deg; }
+
+/* The self-launch countdown (the flight sets html[data-rocket-count]): the word fades out keeping its box and 3, 2, 1 take its place.
+   The numerals are aria-hidden and the word stays in the tree, so the button keeps its name. The flight writes each number's scale and
+   opacity per frame. */
+.rocket-pill__words { display: inline-grid; }
+.rocket-pill__label, .rocket-pill__count, .rocket-pill__close { grid-area: 1 / 1; display: grid; place-items: center; }
+.rocket-pill__close { display: none; pointer-events: none; }
+.rocket-pill__label { transition: opacity 200ms ease-out; }
+html[data-rocket-count] .rocket-pill__label { opacity: 0; transition-duration: 120ms; }
+.rocket-pill__count { pointer-events: none; opacity: 0; transition: opacity 200ms ease-in; font-variant-numeric: tabular-nums; }
+.rocket-pill__count > span { grid-area: 1 / 1; opacity: 0; transform: scale(0.6); will-change: transform, opacity; }
+html[data-rocket-count] .rocket-pill__count { opacity: 1; transition-duration: 0s; }
+@media (prefers-reduced-motion: reduce) { .rocket-pill__count { display: none; } }
+
+/* The rocket: the icon at rest; while it flies the flier stands in for it, so the pad shows nothing (visibility, not opacity, so the
+   swap is the same frame both ways). The flier's layer sits just above the pill and takes no pointer, bar the rocket's own hit area. */
+.rocket__body, .rocket__fin { fill: var(--ink); }
+.rocket__window { fill: var(--paper); }
+.rocket__nozzle { fill: var(--muted); }
+.rocket__flame { fill: var(--accent); }
+.rocket__core { fill: color-mix(in oklab, var(--accent) 30%, var(--paper)); }
+/* Re-entry plasma: a thin sheath on the belly edge and a few fine streaks; --pl is the heat, 0 to 1. */
+.rocket__heat-end { stop-color: color-mix(in oklab, var(--accent) 45%, orange); }
+.rocket__heat-core { stop-color: color-mix(in oklab, orange 12%, white); }
+.rocket__trail-a { stop-color: color-mix(in oklab, orange 80%, white); stop-opacity: 1; }
+.rocket__trail-b { stop-color: orange; stop-opacity: 0; }
+.rocket__sheath { filter: drop-shadow(-1px 0 3px color-mix(in oklab, orange 90%, transparent)); }
+.rocket__sheath-halo { fill: none; stroke: color-mix(in oklab, orange 80%, var(--accent)); stroke-width: calc(2px + var(--pl, 0) * 2px); stroke-linecap: round; opacity: 0.7; }
+.rocket__sheath-hot { fill: none; stroke: url(#rocket-heat); stroke-width: calc(1.2px + var(--pl, 0) * 1.1px); stroke-linecap: round; }
+.rocket__streak { fill: url(#rocket-trail); transform-box: fill-box; transform-origin: 0 50%; transform: scaleX(calc(0.35 + var(--pl, 0) * 0.75)); animation: rocket-flick 0.13s ease-in-out infinite alternate; }
+.rocket__streak:nth-child(2) { animation-duration: 0.17s; animation-delay: -0.05s; }
+.rocket__streak:nth-child(3) { animation-duration: 0.11s; animation-delay: -0.08s; }
+.rocket__streak:nth-child(4) { animation-duration: 0.15s; animation-delay: -0.02s; }
+@keyframes rocket-flick { from { scale: 1 1; opacity: 1; } to { scale: 0.62 1; opacity: 0.45; } }
+/* The streaks show only while the plasma does (data-live). SVG paths animating scale and opacity are not composited: each frame repaints
+   the page's root layer, even under an opacity-0 group, so the flick is paused (not removed) while the heat is off. */
+.rocket__streak { animation-play-state: paused; }
+[data-live="1"] .rocket__streak { animation-play-state: running; }
+html[data-rocket-flying] .rocket-pill__icon { visibility: hidden; }
+.rocket-layer { position: fixed; inset: 0; z-index: 901; pointer-events: none; contain: layout paint style; visibility: hidden; }
+.rocket-layer[data-show="1"] { visibility: visible; }
+.rocket { position: absolute; left: 0; top: 0; width: 18px; transform-origin: 50% 36.5%; will-change: transform; pointer-events: none; }
+.rocket[data-hit="1"] { pointer-events: auto; cursor: pointer; }
+.rocket[data-hit="1"]::before { content: ""; position: absolute; inset: -6px -8px; }
+.rocket svg { display: block; width: 100%; height: auto; overflow: visible; }
+/* The booster on its way home, on its own. */
+.rocket--booster[data-show="0"] { display: none; }
+.rocket__clip { position: absolute; left: 0; top: 0; overflow: hidden; pointer-events: none; }
+/* The fan lies at or below the resting nozzle line, spreading sideways under the rocket, clipped to the pill's own rounded shape. */
+.rocket__splash { position: absolute; left: -50px; top: 0; width: 100px; height: 10px; transform-origin: 50% 0; opacity: 0; will-change: transform, opacity; pointer-events: none; background: radial-gradient(ellipse 50% 100% at 50% 0%, color-mix(in oklab, orange 15%, white) 0, color-mix(in oklab, orange 80%, white) 22%, orange 45%, color-mix(in oklab, var(--accent) 60%, transparent) 72%, transparent 100%); }
+/* Lit off a booster, with its bells still on the button: the same fan in the accent (the engines' own flame, not the landing burn's orange). */
+.rocket__splash[data-bells] { background: radial-gradient(ellipse 50% 100% at 50% 0%, color-mix(in oklab, var(--accent) 30%, white) 0, color-mix(in oklab, var(--accent) 65%, white) 22%, var(--accent) 45%, color-mix(in oklab, var(--accent) 60%, transparent) 72%, transparent 100%); }
+/* The roll hull: fins facing away draw behind the hull in a lighter tone (set inline); fins facing the viewer draw over it, parted from
+   it by a paper hairline whose width grows as they turn toward you (0 in profile, so at rest it is the icon). */
+.rocket__rfins path { fill: var(--ink); stroke: var(--paper); stroke-width: 0; stroke-linejoin: round; paint-order: stroke; }
+.rocket__rfins--back path { stroke: none; }
+.rocket__band { fill: color-mix(in oklab, var(--muted) 70%, var(--paper)); fill-opacity: 0.5; }
+/* Fuelling (the flight sets html[data-rocket-fuel] while the vapor boils off): a faint tanking shiver on the pad rocket. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-rocket-fuel] .rocket-pill__icon { animation: rocket-tank 0.37s linear infinite; }
+}
+@keyframes rocket-tank { 0%, 100% { transform: none; } 17% { transform: translate(0.3px, 0); } 31% { transform: translate(-0.2px, 0.1px); } 52% { transform: translate(0.25px, -0.1px); } 70% { transform: translate(-0.3px, 0); } 86% { transform: translate(0.1px, 0.1px); } }
+.rocket__puff { position: absolute; left: 0; top: 0; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; opacity: 0; will-change: transform, opacity; }
+@media (prefers-reduced-motion: reduce), (hover: none) { .rocket-layer { display: none; } }
+/* The pad rocket sits smaller than its flight size (--rocket-pad-scale), scaled about its nozzle line (y 28 of the 29.2 box), so it reads
+   shorter than the catch tower's mast; the flight lands the flier at the same scale and place. The translate lifts the hull's mass centre
+   onto the word's centre; padDy() in src/core/geometry.ts uses the same numbers. */
+.rocket-pill__icon { scale: var(--rocket-pad-scale, 0.86); transform-origin: 50% 95.89%; translate: 0 calc((var(--rocket-pad-scale, 0.86) * 7.754 - 7.58) * 0.0625rem); position: relative; z-index: 1; }
+.rocket__halo { fill: var(--paper); stroke: var(--paper); stroke-width: 3.6; stroke-linejoin: round; }
+/* While the 3D rocket is drawn (data-r3d on .rocket) its hull, halo and flame come from the shared canvas; the SVG keeps the plasma and
+   the hit area. */
+.rocket[data-r3d="1"] .rocket__halo, .rocket[data-r3d="1"] .rocket__hullg, .rocket[data-r3d="1"] .rocket__flameg { display: none; }
+/* A flying rocket wears a 1px paper halo, so it separates from whatever it passes over, the planet's ring included; while the tower's
+   arms close on it the halo is the wider one that parts the hull from them. */
+.rocket .rocket__halo { stroke-width: 2; }
+html[data-tower="caught"] .rocket .rocket__halo { stroke-width: 3.6; }
+
+/* The catch tower (the rocket without a booster; html[data-tower]): off while the rocket is home; it rises beside the empty pad once the
+   rocket has cleared the pill (mast, then the arms swing out closed across the slot, then the beacon), opens its arms for the landing,
+   closes them on the rocket, and after a beat folds away. */
+.rocket-pill__glyph { --tw: var(--rocket-tower-dur, 520ms); --pad-m: calc((var(--rocket-pad-scale, 0.86) - 1) * 0.4706rem); margin-inline: var(--pad-m); transition: margin-inline-end calc(var(--tw) * 0.3) cubic-bezier(0.2, 0.8, 0.2, 1) calc(var(--tw) * 0.75); }
+.rocket-pill__glyph > svg.rocket-pill__tower { position: absolute; grid-area: auto; left: 0; top: -2px; width: 25px; height: 22px; z-index: 0; overflow: hidden; transition: none; pointer-events: none; }
+.tower__mast, .tower__mast rect, .tower__mast path { fill: var(--ink); }
+.tower__mast .tower__brace { fill: none; stroke: var(--ink); stroke-width: 0.9; }
+.tower__mast .tower__beacon { fill: var(--accent); }
+.tower__mast { translate: 0 23px; transition: translate calc(var(--tw) * 0.45) cubic-bezier(0.5, 0, 0.75, 0) calc(var(--tw) * 0.3); }
+.tower__arms { transform-box: view-box; transform-origin: 18px 7px; scale: 0 1; transition: scale calc(var(--tw) * 0.35) cubic-bezier(0.5, 0, 0.75, 0); }
+.tower__far { opacity: 0; transition: opacity 120ms linear; }
+.tower__beacon { opacity: 0; transition: opacity calc(var(--tw) * 0.1) linear calc(var(--tw) * 0.8); }
+html[data-tower]:not([data-tower="off"]) .rocket-pill__glyph { margin-inline-end: 4px; transition-delay: 0s; }
+/* In the plain pill the room the tower takes comes from the pill's right edge, so the rocket and the tower stay put on screen. */
+html[data-tower]:not([data-tower="off"]) .rocket-pill { translate: var(--tower-room) 0; transition-delay: 0s; }
+html[data-tower]:not([data-tower="off"]) .tower__mast { translate: 0 0; transition: translate calc(var(--tw) * 0.45) cubic-bezier(0.2, 0.8, 0.2, 1) 0s; }
+html[data-tower]:not([data-tower="off"]) .tower__arms { scale: 1 1; transition: scale calc(var(--tw) * 0.4) cubic-bezier(0.2, 0.8, 0.2, 1) calc(var(--tw) * 0.45); }
+html[data-tower]:not([data-tower="off"]) .tower__beacon { opacity: 1; transition-delay: calc(var(--tw) * 0.9); animation: tower-beacon 1.6s steps(1) calc(var(--tw) * 0.9) infinite; }
+/* Open for the catch: the arms swing toward you, so they read short; the far arm shows above. */
+html[data-tower][data-tower="open"] .tower__arms { scale: 0.3 1; transition: scale 320ms cubic-bezier(0.3, 0, 0.2, 1) 0s; }
+html[data-tower="open"] .tower__far { opacity: 1; }
+/* Caught: the arms close on the hull and the carriage gives a little under it. */
+html[data-tower][data-tower="caught"] .tower__arms { scale: 1 1; transition: scale 220ms cubic-bezier(0.3, 0, 0.2, 1) 0s; }
+html[data-tower="caught"] .tower__carriage { animation: tower-catch 420ms cubic-bezier(0.3, 0, 0.2, 1) 120ms both; }
+@keyframes tower-catch { 40% { translate: 0 1.5px; } 100% { translate: 0 0; } }
+@keyframes tower-beacon { 0% { opacity: 1; } 80% { opacity: 0.35; } }
+html[data-tower-snap] :is(.rocket-pill, .rocket-pill__glyph, .tower__mast, .tower__arms, .tower__far, .tower__beacon, .tower__carriage) { transition: none !important; animation: none !important; }
+@media (prefers-reduced-motion: reduce), (hover: none) { .rocket-pill__tower { display: none; } html .rocket-pill__glyph { margin-inline: 0 !important; } .rocket-pill__icon { scale: none; translate: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .rocket-pill__glyph > svg { transition: opacity 100ms linear; rotate: none; }
+  /* No slide, no grow: the rocket fades in (the host), then the pill and its word fade in over the same box. */
+  .rocket-pill[data-pill]::before { inset: -1px; }
+  .rocket-pill[data-pill="off"]::before { opacity: 0; transition: none; }
+  .rocket-pill:not([data-pill="off"])::before { transition: opacity var(--rocket-fade-t, 200ms) linear; }
+  .rocket-pill:not([data-pill="off"]) .rocket-pill__words { transition: opacity var(--rocket-fade-t, 200ms) linear; }
+}
+
+/* The booster pad: the road and truck, the mount, the booster under the rocket and the tall catch tower, all standing on the button's top
+   edge. One box in the art's units (--pad-u is one of them at the pad's size), x 12 on the rocket's axis, its foot on the button's top;
+   each part is an svg over the whole box, so a move is one transform. */
+.rocket-pill[data-booster] .rocket-pill__glyph { --pad-u: calc(1.25rem / 29.2 * var(--rocket-pad-scale, 0.86)); }
+.pad { position: absolute; left: calc(50% - 32 * var(--pad-u)); top: calc(100% + 0.2px - 82.56 * var(--pad-u)); width: calc(170 * var(--pad-u)); height: calc(82.56 * var(--pad-u)); pointer-events: none; }
+/* What stands behind the button's top edge is cut there: the mount under its road, the mast on its way down. */
+.pad--clip { clip-path: inset(-100% -100% 0 -100%); }
+.pad__part { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.pad__beam, .pad__front { transform-origin: 26.81% 0; }
+.pad--front { z-index: 1; }
+.rocket-pill__stack { grid-area: 1 / 1; position: relative; z-index: 1; display: grid; width: 100%; height: 100%; }
+/* The pad's stage moves this box, never the icon: with its own scale and translate, the icon's move would run on the main thread, and a
+   busy page load would leave the ship behind its booster. */
+.rocket-pill__ship { grid-area: 1 / 1; position: relative; z-index: 1; display: grid; width: 100%; height: 100%; }
+.rocket-pill__ship > .rocket-pill__icon { grid-area: 1 / 1; width: 100%; height: 100%; transition: opacity 100ms ease-in, rotate 100ms ease-in; }
+.rocket-pill__stack > .pad { z-index: auto; }
+.rocket-pill__stack > .pad:last-child { z-index: 1; }
+.pad__ink { fill: var(--ink); }
+.pad__paper { fill: var(--paper); }
+.pad__muted { fill: var(--muted); }
+.pad__accent { fill: var(--accent); }
+.pad__edge { stroke: var(--paper); stroke-width: 1.36; stroke-linejoin: round; paint-order: stroke; }
+.pad__road { stroke: var(--paper); stroke-width: 1; paint-order: stroke; }
+.pad__outline { fill: var(--paper); stroke: var(--paper); stroke-width: 2.72; stroke-linejoin: round; }
+.pad__outline--wide { stroke-width: 3.4; }
+.pad__outline--fly { stroke-width: 2; }
+.pad__truss-halo { fill: none; stroke: var(--paper); stroke-width: 2.2; }
+.pad__truss { fill: none; stroke: var(--ink); stroke-width: 0.7; }
+.pad__brace { fill: none; stroke: var(--ink); stroke-width: 0.9; }
+html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 1.6s steps(1) infinite; }
+/* The arms hold the ship alone: its paper outline would cover the arm that carries it. */
+.rocket-pill[data-pad-held] .rocket-pill__icon .rocket__halo { display: none; }
+.rocket-pill[data-pill="off"][data-booster] .rocket-pill__glyph::after { z-index: 2; }
+/* Fuelled, the stack shivers as one. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-rocket-fuel] .rocket-pill[data-booster] .rocket-pill__stack { animation: rocket-tank 0.37s linear infinite; }
+  html[data-rocket-fuel] .rocket-pill[data-booster] .rocket-pill__icon { animation: none; }
+}
+/* Reduced motion, where the rocket would fly: the whole stack stands, still. */
+@media (min-width: 768px) and (hover: hover) and (prefers-reduced-motion: reduce) {
+  .rocket-pill[data-booster] .rocket-pill__icon { scale: var(--rocket-pad-scale, 0.86); }
+  html .rocket-pill[data-booster] .rocket-pill__glyph { margin-inline-start: -0.625rem !important; }
+}
+
+/* The rocket's target: where the rocket flies, the native scrollbar is hidden from first paint (the same query as TARGET_MQ in
+   src/ScrollTarget.tsx) and a ringed planet stands in for its thumb, most of it past the window's right edge; everywhere else the
+   scrollbar stays and the planet is never drawn. The column clips the drawing at the edge and lets the pointer through; only the planet's
+   part in view takes it (.target__hit). */
+.scroll-target { display: none; }
+@media (min-width: 768px) and (prefers-reduced-motion: no-preference) and (hover: hover) {
+  html { scrollbar-width: none; }
+  /* The way back: set data-rocket-failed on <html> when the rocket does not come up (its chunk fails, or it never mounts), so the
+     scrollbar returns. */
+  html[data-rocket-failed] { scrollbar-width: auto; }
+  .scroll-target {
+    display: block; position: fixed; z-index: 899; inset-block: 0; inset-inline-end: 0; width: 0; overflow: hidden;
+    pointer-events: none; visibility: hidden; user-select: none;
+  }
+  .scroll-target[data-show="1"] { visibility: visible; }
+  .scroll-target__body { position: absolute; top: 0; left: 0; will-change: transform; }
+  .target__hit { fill: transparent; pointer-events: all; cursor: grab; touch-action: none; }
+  /* Only the planet on show takes the pointer: data-grab is 1 while it is in or sliding in, never hidden or sliding out. */
+  .scroll-target:not([data-grab="1"]) .target__hit { pointer-events: none; cursor: default; }
+  html[data-target-drag], html[data-target-drag] * { cursor: grabbing !important; user-select: none; }
+}
+.scroll-target svg { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+/* The three.js space is ONE transparent canvas in a fixed strip down the window's right edge, above the pill (900) and under the rocket
+   layer (901, later in the page, so it wins the tie): the planet, its ring and moons and the rocket's hull, halo and flame share a depth
+   buffer. It takes no pointer. While it draws (data-gl 1) the SVG planet's art and moons are not shown, but the SVG body stays: its grab
+   circle (.target__hit) is still the hit area. */
+.scroll-target__glhost { display: none; }
+@media (min-width: 768px) and (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .scroll-target__glhost { display: block; position: fixed; z-index: 901; top: 0; bottom: 0; right: 0; width: 0; pointer-events: none; }
+  .scroll-target__glhost[data-gl="0"] { display: none; }
+}
+.scroll-target__gl { position: absolute; left: 0; top: 0; display: block; pointer-events: none; }
+.scroll-target[data-gl="1"] .target__art > :not(.target__hit) { display: none; }
+.scroll-target[data-gl="1"] .scroll-target__moon { display: none; }
+.target__lit { fill: color-mix(in oklab, var(--muted) 24%, var(--paper)); }
+.target__shade { fill: var(--muted); opacity: 0.55; }
+.target__streak { fill: var(--ink); opacity: 0.2; }
+.target__bands { fill: var(--ink); opacity: 0.16; }
+.target__accent { fill: var(--accent); }
+/* The colour band behind the spot: a lighter shade of the accent. */
+.target__zone { fill: color-mix(in oklab, color-mix(in oklab, var(--accent) var(--target-band-mix, 55%), var(--paper)), white var(--target-band-light, 12%)); fill-opacity: 0.9; }
+.target__zone-a rect { fill: color-mix(in oklab, var(--accent) 22%, white); }
+.target__zone-b ellipse { fill: color-mix(in oklab, var(--accent) calc(var(--target-band-mix, 55%) + 4%), var(--paper)); opacity: 0.8; }
+.target__zone-line { fill: none; stroke: color-mix(in oklab, var(--accent) calc(var(--target-band-mix, 55%) - 8%), var(--paper)); stroke-width: 1.8; stroke-linecap: round; opacity: 0.8; }
+/* The moons: siblings of the planet in the same stacking context, behind it on the far side of their orbit and in front on the near side. */
+.scroll-target__moon { position: absolute; left: 0; top: 0; width: 20px; height: 20px; margin: -10px 0 0 -10px; z-index: 1; will-change: transform, opacity; pointer-events: none; visibility: hidden; }
+.scroll-target__moon[data-far="1"] { z-index: -1; }
+.scroll-target__moon svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.moon__body { fill: color-mix(in oklab, var(--muted) 86%, var(--paper)); }
+.moon__lit { fill: color-mix(in oklab, var(--muted) 38%, var(--paper)); }
+.moon__crater { fill: color-mix(in oklab, var(--muted) 86%, var(--paper)); opacity: 0.5; }
+/* The ring: soft bands of one mid-grey at their own densities, blurred, so it reads as dust and ice and sits back. */
+.target__ring, .target__glint { fill: none; }
+.target__ring { stroke: color-mix(in oklab, var(--muted) 72%, var(--paper)); }
+/* The glint along the near ring; ScrollTarget moves it (stroke-dashoffset) with the planet's spin. */
+.target__glint { stroke: var(--paper); stroke-width: 3; stroke-linecap: round; opacity: 0.55; stroke-dasharray: 12 340; stroke-dashoffset: 40; }
+
+/* With a mouse and 768px or more the pill stands narrow in the window's corner, and the rocket and its pad stand directly on its top
+   edge. --rocket-stand-room is the height they take above it, which the planet keeps clear of. */
+@media (min-width: 768px) and (hover: hover) {
+  .rocket-pill {
+    --rocket-stand-room: 57px;
+    inset-inline-end: 0.5rem; inline-size: 4rem; block-size: 2.625rem; padding: 0; gap: 0;
+  }
+  /* The grow starts as a line at the pill's top edge, under the rocket's feet, and opens down and out. */
+  .rocket-pill[data-pill="off"]::before { inset: 0 50% 100% 50%; }
+  .rocket-pill .rocket-pill__glyph { position: absolute; inset-inline-start: 50%; inset-block-end: calc(100% + 0.2px); margin: 0 0 0 -0.625rem; transition: none; }
+  html[data-tower]:not([data-tower="off"]) .rocket-pill { translate: none; }
+  /* The bare rocket (no booster under it) takes less room over the button. */
+  .rocket-pill:not([data-booster]) { --rocket-stand-room: 30px; }
+  /* Open: the rocket stays on its pad above; the word gives way to an x, and stays in the tree as the button's name. */
+  .rocket-pill[data-open] .rocket-pill__label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .rocket-pill[data-open] .rocket-pill__close { display: grid; }
+}
+
+/* The plain pill (under 768px, or on touch) has the rocket alone, and the icon turns into an x while the panel is open. */
+@media not all and (min-width: 768px) and (hover: hover) {
+  .rocket-pill .pad { display: none; }
+  .rocket-pill[data-open] .rocket-pill__icon { opacity: 0; rotate: 90deg; }
+  .rocket-pill[data-open] .rocket-pill__x { opacity: 1; rotate: 0deg; }
+}

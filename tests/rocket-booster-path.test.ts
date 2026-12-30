@@ -1,0 +1,155 @@
+import { describe, expect, it } from 'vitest';
+import {
+  PIVOT_GAP, boosterFromShip, catchPose, createBoosterClock, createBoosterPath, extents, staging, type PathInput,
+} from '../src/core/boosterPath';
+
+// A 1440 x 900 window: the pad on the button, the right-hand strip, the ship at its flight size (1 px per unit).
+const PAD_U = (20 / 29.2) * 0.86;
+const PAD = { x: 1408, button: 860 };
+const artY = (y: number) => PAD.button + (y - 29.56) * PAD_U;
+const { arms, mast } = catchPose(PAD.x, artY, PAD_U);
+const bounds = { left: 1150, right: 1440, top: 0, bottom: PAD.button };
+
+/** A separation `up` px above the catch, `side` px right of the pad, the ship climbing. */
+const from = (up: number, side = 0, over: Partial<Parameters<typeof boosterFromShip>[0]> = {}): PathInput => ({
+  ...boosterFromShip({ x: PAD.x + side, y: arms.y - up - PIVOT_GAP, vx: -55, vy: -200, a: -14, va: -12, u: 1, ...over }),
+  roll: 360, shade: 1, z: 400, arms: { ...arms, z: 440 }, mast, bounds,
+});
+
+const SEPARATIONS: [string, PathInput][] = [
+  ['high, left of the pad', from(520, -40)],
+  ['high, right of the mast', from(520, 16, { vx: 40, a: 8 })],
+  ['middle', from(240, -10)],
+  ['low', from(70, 0, { vx: -10, vy: -120, a: -4, va: 0 })],
+  ['very low, one booster length above the arms', from(22, 0, { vx: 0, vy: -90, a: 0, va: 0, u: 0.7 })],
+  ['near the top of the window, fast', from(780, -30, { vy: -420 })],
+  ['lane right of the pad, near the edge', from(400, 18, { vx: 90, a: 10 })],
+  ['already descending', from(300, -20, { vy: 60 })],
+];
+
+const corners = (s: { x: number; y: number; a: number; u: number }) => {
+  const e = extents(s.a, s.u);
+  return { left: s.x - e.l, right: s.x + e.r, top: s.y - e.t, bottom: s.y + e.b };
+};
+
+describe.each(SEPARATIONS)('the booster home from %s', (_, input) => {
+  const path = createBoosterPath(input);
+  const T = path.duration;
+
+  it('starts at the separation pose and speed', () => {
+    const s = path.at(0), d = 0.0005, n = path.at(d / T);
+    expect(s.x).toBeCloseTo(input.x, 6);
+    expect(s.y).toBeCloseTo(input.y, 6);
+    expect(s.a).toBeCloseTo(input.a, 6);
+    expect(s.u).toBeCloseTo(input.u, 6);
+    expect(s.shade).toBeCloseTo(1, 6);
+    expect(Math.abs((n.x - s.x) / d - input.vx)).toBeLessThan(4);
+    expect(Math.abs((n.y - s.y) / d - input.vy)).toBeLessThan(6);
+    expect(Math.abs((n.a - s.a) / d - (input.va ?? 0))).toBeLessThan(2);
+  });
+
+  it('ends upright in the arms, at rest, engines off', () => {
+    const s = path.at(1), before = path.at(1 - 0.01 / T);
+    expect(s.x).toBeCloseTo(arms.x, 6);
+    expect(s.y).toBeCloseTo(arms.y, 6);
+    expect(s.a).toBeCloseTo(0, 6);
+    expect(s.u).toBeCloseTo(PAD_U, 6);
+    expect(s.shade).toBeCloseTo(0, 6);
+    expect(s.throttle).toBeCloseTo(0, 6);
+    expect(s.roll % 180).toBeCloseTo(0, 6);
+    expect(Math.hypot(s.x - before.x, s.y - before.y) / 0.01).toBeLessThan(3);
+    expect(Math.abs(s.a - before.a) / 0.01).toBeLessThan(2);
+  });
+
+  it('never jumps: position, speed and heading are continuous', () => {
+    const dt = 1 / 240, n = Math.ceil(T / dt);
+    let prev = path.at(0), vx = input.vx, vy = input.vy;
+    for (let k = 1; k <= n; k++) {
+      const s = path.at((k * dt) / T);
+      const nx = (s.x - prev.x) / dt, ny = (s.y - prev.y) / dt;
+      // the hardest thing in a flight is the drift cutting a fast climb short near an edge; anything beyond is a kink
+      const cap = Math.max(60, Math.hypot(input.vx, input.vy) * 0.6);
+      if (k > 1) expect(Math.hypot(nx - vx, ny - vy), `speed step at ${(k * dt).toFixed(3)} s`).toBeLessThan(cap);
+      expect(Math.abs(s.a - prev.a)).toBeLessThan(3);
+      expect(Math.abs(s.throttle - prev.throttle)).toBeLessThan(0.1);
+      expect(Math.abs(s.tilt - prev.tilt)).toBeLessThan(6);
+      expect(Math.abs(s.u - prev.u)).toBeLessThan(0.02);
+      vx = nx; vy = ny; prev = s;
+    }
+  });
+
+  it('stays inside the strip and never crosses the mast', () => {
+    // from 0.3 s: at separation it is wherever the ship put it
+    for (let t = 0.3; t <= T; t += 1 / 240) {
+      const c = corners(path.at(t / T));
+      expect(c.left).toBeGreaterThan(bounds.left - 0.6);
+      expect(c.right).toBeLessThan(bounds.right + 0.6);
+      expect(c.top).toBeGreaterThan(bounds.top - 0.6);
+      expect(c.bottom).toBeLessThan(bounds.bottom + 0.6);
+      if (c.bottom > mast.top) expect(c.right, `mast at ${t.toFixed(2)} s`).toBeLessThan(mast.x + 0.01);
+    }
+  });
+});
+
+describe('the booster’s phases and clock', () => {
+  const path = createBoosterPath(from(520, -40));
+
+  it('takes about 3.7 s from high up and less from low down', () => {
+    expect(path.duration).toBeGreaterThan(3.5);
+    expect(path.duration).toBeLessThan(3.8);
+    expect(createBoosterPath(from(70)).duration).toBeLessThan(2.6);
+  });
+
+  it('flips toward the pad, brakes with a burn, and visibly slows', () => {
+    const phases: string[] = [];
+    let peak = 0, peakAt = 0, atBurn = 0, prev = path.at(0);
+    for (let k = 1, n = Math.ceil(path.duration / 0.005); k <= n; k++) {
+      const t = Math.min(path.duration, k * 0.005), s = path.at(t / path.duration);
+      if (phases[phases.length - 1] !== s.phase) phases.push(s.phase);
+      const v = (s.y - prev.y) / 0.005;
+      if (v > peak) { peak = v; peakAt = t; }
+      if (!atBurn && s.phase === 'burn') atBurn = v;
+      prev = s;
+    }
+    expect(phases).toEqual(['part', 'flip', 'boostback', 'fall', 'burn', 'slide', 'caught']);
+    expect(path.at(0.4).a).toBeGreaterThan(70);
+    // the burn lights as the fall reaches its fastest, and from there it only slows
+    expect(path.at((peakAt - 0.15) / path.duration).throttle).toBeLessThan(0.2);
+    expect(path.at((peakAt + 0.15) / path.duration).throttle).toBeGreaterThan(0.75);
+    expect(atBurn).toBeGreaterThan(peak * 0.7);
+  });
+
+  it('gives every cue exactly once, however the frames fall', () => {
+    for (const rate of [1, 2.5]) {
+      const clock = createBoosterClock(), got: string[] = [];
+      for (let k = 0; clock.p < 1 && k < 2000; k++) {
+        const { p0, p1 } = clock.step(k % 3 ? 1 / 60 : 1 / 9, rate, path.duration);
+        got.push(...path.cuesBetween(p0, p1).map((c) => c.kind));
+      }
+      expect(got).toEqual(path.cues.map((c) => c.kind));
+    }
+  });
+
+  it('hurries without a jump: the clock starts at the plain rate and eases up', () => {
+    const clock = createBoosterClock();
+    let prev = 0, step = 0;
+    for (let k = 0; k < 60; k++) {
+      const { p1 } = clock.step(1 / 60, k < 20 ? 1 : 2.5, path.duration);
+      const next = (p1 - prev) * path.duration * 60;
+      if (k) expect(Math.abs(next - step)).toBeLessThan(0.2);
+      step = next; prev = p1;
+    }
+    expect(clock.rate).toBeGreaterThan(2.4);
+    const hurried = createBoosterClock();
+    expect(hurried.step(1 / 60, 2.5, path.duration).p1 * path.duration * 60).toBeLessThan(1.2);
+  });
+
+  it('stages: throttle down, then the ship lights with a flash, then they part', () => {
+    expect(staging(-1)).toMatchObject({ throttle: 1, spread: 1, ship: 0, flash: 0 });
+    expect(staging(-0.08).throttle).toBeCloseTo(0.18, 6);
+    expect(staging(-0.02).flash).toBeCloseTo(1, 6);
+    expect(staging(0.2)).toMatchObject({ spread: 0, ship: 1, flash: 0 });
+    // the path picks the booster's throttle up where staging leaves it
+    expect(path.at(0).throttle).toBeCloseTo(staging(0).throttle, 6);
+  });
+});
