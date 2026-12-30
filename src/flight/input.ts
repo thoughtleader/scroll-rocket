@@ -158,7 +158,9 @@ export function createInput(r: Rig) {
     // c) The cursor heads for the pill and comes within reach: it hurries home so the button is whole when they get there.
     const pd = pillDist(mind.mouse.x, mind.mouse.y);
     if (mind.hoverHold && pd >= world.tune.home) mind.hoverHold = false;
-    if (ship.phase === 'chase' && world.tune.home > 0 && !mind.hoverHold && pd < world.tune.home && pd < mind.prevPillD - 0.5 && !scrollTarget.dragging) {
+    // (not when the pointer is on the planet or among its moons: it is there for them, to drag or to press, and has not come for the button)
+    const orbiting = scrollTarget.shown && scrollTarget.pos.r > 1 && Math.hypot(mind.mouse.x - scrollTarget.pos.cx, mind.mouse.y - scrollTarget.pos.cy) < 2.3 * scrollTarget.pos.r + 12;
+    if (ship.phase === 'chase' && world.tune.home > 0 && !mind.hoverHold && !orbiting && pd < world.tune.home && pd < mind.prevPillD - 0.5 && !scrollTarget.dragging) {
       ship.landWhy = 'cursor to Chat'; ship.landQuick = true; ship.homing = true; ship.landWanted = true; ship.man = null; ship.fxNow = NO_FX;
       start();
     }

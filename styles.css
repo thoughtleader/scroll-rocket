@@ -294,3 +294,21 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
   .rocket-pill[data-open] .rocket-pill__icon { opacity: 0; rotate: 90deg; }
   .rocket-pill[data-open] .rocket-pill__x { opacity: 1; rotate: 0deg; }
 }
+
+/* The barge's sea by the pad's button (flight/sea): under the planet (899), the pill and the panel (900), and it takes no pointer. */
+.rocket-sea { position: fixed; z-index: 898; bottom: 0; overflow: hidden; pointer-events: none; contain: layout paint style; }
+.rocket-sea__tide, .rocket-sea__layer, .rocket-sea__clip { position: absolute; inset: 0; }
+.rocket-sea__tide { will-change: transform; }
+/* open water at both ends */
+.rocket-sea__layer { -webkit-mask-image: linear-gradient(90deg, transparent, rgb(0 0 0 / 0.1) 10px, rgb(0 0 0 / 0.28) 20px, rgb(0 0 0 / 0.55) 32px, rgb(0 0 0 / 0.8) 44px, rgb(0 0 0 / 0.95) 56px, #000 68px, #000 calc(100% - 34px), rgb(0 0 0 / 0.8) calc(100% - 22px), rgb(0 0 0 / 0.35) calc(100% - 10px), transparent); mask-image: linear-gradient(90deg, transparent, rgb(0 0 0 / 0.1) 10px, rgb(0 0 0 / 0.28) 20px, rgb(0 0 0 / 0.55) 32px, rgb(0 0 0 / 0.8) 44px, rgb(0 0 0 / 0.95) 56px, #000 68px, #000 calc(100% - 34px), rgb(0 0 0 / 0.8) calc(100% - 22px), rgb(0 0 0 / 0.35) calc(100% - 10px), transparent); }
+/* the barge comes in out of the same open water */
+.rocket-sea__clip { -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px); mask-image: linear-gradient(90deg, transparent, #000 40px); }
+.rocket-sea__line { position: absolute; left: 0; display: block; overflow: visible; will-change: transform; }
+.rocket-sea__stroke { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.rocket-sea__stroke--ink { stroke: var(--ink); }
+.rocket-sea__stroke--muted { stroke: var(--muted); }
+.rocket-sea__barge { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform, opacity; }
+.rocket-sea__art { position: absolute; display: block; overflow: visible; }
+.rocket-sea__plate { fill: var(--paper); stroke: var(--ink); stroke-width: 1; stroke-linejoin: round; }
+.rocket-sea__ring { fill: none; stroke: var(--ink); stroke-width: 0.9; }
+.rocket-sea__ring--fine { stroke: var(--muted); stroke-width: 0.7; }

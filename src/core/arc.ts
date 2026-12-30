@@ -50,6 +50,18 @@ export function planetWay(k: number, y: number, low: number) {
   return { x: 24 * (1 - k) ** 4, y: -(y + 30) * to };
 }
 
+/** The share of its leaving (evenly in time) for which it holds its place while what goes round it is gathered in, and how much of the leaving that gathering takes. */
+export const LEAVE_HOLD = 0.25, LEAVE_GATHER = 0.42;
+/**
+ * Leaving, `k` from 1 (where it stays) to 0 (gone), evenly in time. Not its way in run backward, which shrinks it to a dot where it stands: it holds
+ * a moment and swells a touch while its moons and satellites are gathered in, then goes off up and to the right the way it came, ever faster, smaller as
+ * it goes, and is out over the top of the window while it is still a third of its size. px from its place `y`; `r` is its radius there.
+ */
+export function planetLeave(k: number, y: number, r: number) {
+  const u = 1 - clamp(k, 0, 1), wind = Math.sin(Math.PI * clamp(u / LEAVE_HOLD, 0, 1)), p = clamp((u - LEAVE_HOLD) / (1 - LEAVE_HOLD), 0, 1), go = p ** 2.2;
+  return { x: 26 * go - 1.5 * wind, y: -(y + 34 + 0.4 * r) * go + 3 * wind, size: (1 + 0.03 * wind) * lerp(1, 0.3, smooth(p)) };
+}
+
 /** How high over the catch the top of an arc is when the planet's place is lower than that, px. */
 const top = (vh: number, catchY: number) => Math.min(0.5 * vh, catchY - 90);
 /** How far down toward the pad the planet's place `y` is: 0 at the top of the arc or above, 1 close by the pad. */

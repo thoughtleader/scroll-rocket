@@ -2,12 +2,15 @@
 import { scrollTarget } from '../ScrollTarget';
 import { clamp, lerp, smooth, wrap } from '../core/math';
 import { BELLY, STEP } from '../core/physics';
-import { ORBIT_STAYS, orbitLeaves } from '../core/orbit';
+import { HOME_ROOM, HOME_WAIT, ORBIT_STAYS, orbitLeaves } from '../core/orbit';
 import { type Fx, NO_FX } from '../core/state';
 import { extrasOn } from '../core/extras';
 import { SCORCH_MAX, scorchStep } from '../core/wear';
 import { SMOKE } from './particles';
 import type { Rig } from './rig';
+
+/** The streak a flight home leaves across the sky: the plasma's own glow, washed out. */
+const TRAIL = 'color-mix(in oklab, #f2a24e 55%, var(--paper))';
 
 export function createFlight(r: Rig) {
   const { ship, world, mind, vap, cnt, docEl, seq, logEv, now, time, dbg } = r;
@@ -28,7 +31,7 @@ export function createFlight(r: Rig) {
     const fx: Fx = { ...NO_FX };
     if (ship.man.kind === 'tumble') {
       // Engine cut, it tumbles end over end on its own momentum; the RCS brakes the spin, then the engine relights.
-      fx.spin = ship.man.dir * 540 * (1 - Math.pow(1 - u, 2.2));
+      fx.spin = ship.man.dir * 720 * (1 - Math.pow(1 - u, 2.2)); // whole turns: it ends the way it began, with no half turn to take back
       fx.thrust = u < 0.7 ? 0 : (u - 0.7) / 0.3;
       if (u < 0.7) fx.flame = 0.04;
       if (u > 0.15 && u < 0.85 && t - ship.man.acc > 85) {
@@ -139,10 +142,10 @@ export function createFlight(r: Rig) {
     }
     ship.angVPrev = ship.angV;
     // It turns on its thrusters: end for end to brake, and a little at the start and the end of an orbit change.
-    if (ship.orbit.on && t - ship.rcsT.r > 160 && ((ship.orbit.burn > 1.3 && ship.orbit.burn < 1.7) || (ship.orbit.burn > 0 && ship.orbit.burn < 0.4) || (ship.orbit.flip > 0 && ship.orbit.flip < 1))) {
+    if (ship.orbit.on && t - ship.rcsT.r > 160 && ((ship.orbit.burn > 1.3 && ship.orbit.burn < 1.7) || (ship.orbit.burn > 0 && ship.orbit.burn < 0.4) || (ship.orbit.flip > 0 && ship.orbit.flip < 1) || (ship.poiseK > 0 && ship.poiseK < 1))) {
       ship.rcsT.r = t;
-      // (turning end for end: one way to start the turn, the other to stop it)
-      const f = ship.orbit.flip, sp = (f > 0 && f < 1 ? (f < 0.5) === (ship.orbit.tail === 1) : ship.orbit.burn > 1) ? 1 : -1, hv = headVec();
+      // (turning end for end, or upright and back: one way to start the turn, the other to stop it)
+      const f = ship.orbit.flip, q = ship.poiseK, sp = (q > 0 && q < 1 ? (q < 0.5) === (ship.poise === 1) : f > 0 && f < 1 ? (f < 0.5) === (ship.orbit.tail === 1) : ship.orbit.burn > 1) ? 1 : -1, hv = headVec();
       rcsPuff(t, 1, -sp, -sp * hv.rx, -sp * hv.ry, 0); rcsPuff(t, -1, sp, sp * hv.rx, sp * hv.ry, 0);
     }
     // RCS puffs where the thrusters fire; main-engine smoke only where there is air for it to hang in.
@@ -172,6 +175,8 @@ export function createFlight(r: Rig) {
     ship.plasmaCur += (target - ship.plasmaCur) * Math.min(1, dt * (ship.stage === 'flop' ? 4 : 18));
     // The heat marks its tiles as it burns: each flight home leaves a little more, for the visit.
     if (extrasOn()) ship.scorch = scorchStep(ship.scorch, ship.scorchTo, ship.plasmaCur, dt);
+    // What burns off it hangs in the sky where it passed: a thin streak behind it, soon gone.
+    if (extrasOn() && ship.plasmaCur > 0.3 && t - ship.trailT > 45) { ship.trailT = t; emit(t, ship.x, ship.y, 0, -5, 1500, 0.4, 1.3, 0.4 * ship.plasmaCur, TRAIL); }
     // The nose-and-tail thrusters that swing it round (thin air only).
     const turn = wrap(BELLY - ship.ang);
     if (ship.stage === 'flop' && e < 0.7 && Math.abs(turn) > 12 && t - ship.rcsT.r > 55) {
@@ -200,8 +205,10 @@ export function createFlight(r: Rig) {
       return false;
     }
     // In orbit it first comes round to the near side of the planet (quicker than usual), and leaves from there.
+    if (ship.orbit.on && !ship.orbit.hurry) ship.homeAskT = t;
     ship.orbit.hurry = ship.orbit.on;
-    if (ship.orbit.on && !orbitLeaves(ship.orbit, ship.x, scrollTarget.pos.r, world.dims.cw)) return false;
+    // ...and from high enough to come down properly: a low pass (the planet near the pad, a polar orbit) is let go by for a higher one.
+    if (ship.orbit.on && (!orbitLeaves(ship.orbit, ship.x, scrollTarget.pos.r, world.dims.cw) || (ship.y > catchY() - HOME_ROOM && t - ship.homeAskT < HOME_WAIT * 1000))) return false;
     ship.stowWaitT = -1;
     if (!seq.askLand()) return false; // the arms are busy (never, without a booster)
     ship.scorchTo = Math.min(SCORCH_MAX, ship.scorch + 1);
@@ -225,7 +232,7 @@ export function createFlight(r: Rig) {
   };
   const finishLand = (why = 'home') => {
     if (ship.phase !== 'pad') logEv(now(), `pad (${why})`);
-    ship.homing = false; ship.landQuick = false; ship.goAround = false;
+    ship.homing = false; ship.landQuick = false; ship.goAround = false; ship.lostT = -1;
     ship.phase = 'pad'; ship.stage = 'flop'; ship.arc.s = 1; ship.orbit.on = false; scrollTarget.flying = false; scrollTarget.stow.req = false;
     // Home from a landing it hangs where the arms caught it (the pad's work then sets it down); snapped home it is seated.
     ship.x = world.dims.pad.x; ship.y = why === 'home' ? catchY() : parkY(); ship.vx = ship.vy = 0; ship.ang = ship.angV = 0; ship.man = null; ship.fxNow = NO_FX; ship.plasmaCur = 0; ship.thrNow = 0; ship.Tact = ship.Rx = ship.Ry = 0; ship.sCur = sPad();

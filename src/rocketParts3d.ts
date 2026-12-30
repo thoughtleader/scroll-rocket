@@ -122,7 +122,7 @@ const fsFor = (common: string, pivotY: number) => /* glsl */ `
   precision highp float;
   varying vec3 vP; varying vec3 vN; varying vec3 vW;
   uniform vec3 uBase, uInk, uPaper, uMuted, uBandC, uAcc;
-  uniform float uShade, uDecal, uFade, uAlpha, uGlow, uAp, uGlintA, uInner, uSkin, uRoll, uFace, uWear, uLift;
+  uniform float uShade, uDecal, uFade, uAlpha, uGlow, uAp, uGlintA, uInner, uSkin, uRoll, uFace, uWear, uLift, uDim;
   ${common}
   ${STEEL}
 
@@ -229,6 +229,8 @@ const fsFor = (common: string, pivotY: number) => /* glsl */ `
     #if KIND == 2 || KIND == 4
     col = mix(col, uAcc, clamp(uGlow, 0.0, 1.0) * 0.85);
     #endif
+    // behind the planet it is in the planet's shadow: all but its lit window goes dark
+    col = mix(col, mix(uInk, col, 0.3), uDim * (1.0 - 0.9 * winM));
     col = mix(col, uPaper, uFade);
     gl_FragColor = vec4(col, uAlpha);
   }
@@ -300,6 +302,8 @@ export interface PartsCtx {
   rocket: Group;
   /** The rocket wants to leave (it is about to land): stow everything now, quickly, and start nothing new. */
   stowReq?: boolean;
+  /** The bay as cargo's (the satellites): 1 it is spoken for, so no gear starts; 2 open the hatch and hold it. */
+  cargo?: number;
 }
 
 export interface RocketParts {
@@ -312,6 +316,9 @@ export interface RocketParts {
   update(c: PartsCtx): void;
   /** True while the hatch is open or anything attached is out (the rocket must not leave until this is false). A detached probe is its own body and does not count. */
   deployed(): boolean;
+  /** The hatch is wide open for cargo: then `mouth` and `nose` (above it, the way out) are the world places of its opening. */
+  bayOpen(): boolean;
+  mouth: Vector3; nose: Vector3;
   setPalette(p: Palette): void;
   dispose(): void;
   /** Debug and capture: force a deployable, hold the parked state, or pose the whole thing at given progress. */
@@ -330,7 +337,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   const v3 = (c: [number, number, number]) => new Vector3(c[0], c[1], c[2]);
   const pal = { ...env.pal };
   const fs = fsFor(env.common, pivotY);
-  const shared = { uAcc: { value: v3(pal.accent) }, uAp: { value: 1 }, uGlintA: { value: 0 }, uWear: { value: 0 } };
+  const shared = { uAcc: { value: v3(pal.accent) }, uAp: { value: 1 }, uGlintA: { value: 0 }, uWear: { value: 0 }, uDim: { value: 0 } };
   const ownRU = { ...env.RU, uShade: { value: 1 }, uFade: { value: 0 } };
   const baseColors: { m: ShaderMaterial; f: (p: Palette) => Vector3 }[] = [];
   const mats: ShaderMaterial[] = [];
@@ -456,8 +463,11 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   // ---- state ----
   let kind: 0 | 1 | 2 | 3 = 0;
   let stage = 0;                       // 0 idle, 1 opening, 2 deploying, 3 working, 4 retracting, 5 closing
-  let hatchK = 0, depK = 0, aimK = 0, workT = 0, pylonK = 0, wingK = 0;
+  let hatchK = 0, depK = 0, aimK = 0, workT = 0, pylonK = 0, wingK = 0, freeBase = 1;
   let parkT = 0, lostT = 0, parkedNow = false, doneThisPark = false, idleT = 0, fast = false;
+  /** The hatch is open, or closing, for cargo (never while the gear has it). */
+  let bay = false;
+  const mouth = new Vector3(), nose = new Vector3();
   let rot = Math.floor(Math.random() * 3);
   let apBase = IRIS_REST, blinkT = -1, nextBlink = rand(3, 6), last = -1;
   let armMode: 'reach' | 'tap' = 'reach', armAz = 0, armFin = 0, armPhase = 0;
@@ -525,7 +535,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     cradle.grp.getWorldPosition(tmpA);
     pP.set(c.X + tmpA.x, c.Y + tmpA.y, tmpA.z);
     cradle.grp.getWorldQuaternion(pQ);
-    free.scale.setScalar(c.scale * PROBE_SCALE);
+    freeBase = c.scale; free.scale.setScalar(freeBase * DEP_SCALE); // (it leaves at the size it had on the ship, and grows as its wings open)
     const f = c.fz;
     pV.set(c.rf ? c.rf.vx / f : 0, c.rf ? -c.rf.vy / f : 0, 0);
     tmpB.copy(Y).applyQuaternion(c.quat);
@@ -612,6 +622,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     cradle.wings[0].rotation.z = Math.PI / 2; cradle.wings[1].rotation.z = -Math.PI / 2;
     cradle.wings[0].scale.x = cradle.wings[1].scale.x = 0.35;
     const open = smooth(wingK);
+    if (probe !== 'cradle') free.scale.setScalar(freeBase * lerp(DEP_SCALE, PROBE_SCALE, open));
     fp.wings[0].rotation.z = lerp(Math.PI / 2, 0, open); fp.wings[1].rotation.z = -lerp(Math.PI / 2, 0, open);
     fp.wings[0].scale.x = fp.wings[1].scale.x = lerp(0.35, 1, open);
     const blink = 0.5 + 0.5 * Math.sin(workT * 5.5);
@@ -672,7 +683,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     let dt = last < 0 ? 0 : clamp(now - last, 0, 0.1);
     // The draw loop sleeps while nothing is shown: after a long gap nothing from the last visit survives (no half-stowed hatch, no probe left over from the last flight).
     if (!frozen && last >= 0 && now - last > 0.6) {
-      stage = 0; hatchK = 0; depK = 0; aimK = 0; kind = 0; fast = false; setKindVisible();
+      stage = 0; hatchK = 0; depK = 0; aimK = 0; kind = 0; fast = false; bay = false; setKindVisible();
       if (probe !== 'cradle') { probe = 'cradle'; free.visible = false; freeMat.transparent = false; freeMat.uniforms.uAlpha.value = 1; freeLamp.uniforms.uOpacity.value = 1; cradle.grp.visible = true; }
     }
     last = now;
@@ -693,7 +704,16 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
       if (reduced) {
         if (stage !== 0) { stage = 4; fast = true; }
       }
-      if (stage === 0 && !reduced && !c.stowReq && parkT > DWELL && (!doneThisPark || idleT > REPEAT) && debug.force !== -1 && readDeploy() < 4) {
+      // cargo: the hatch alone, only while the gear is stowed, and gone at once with a ship that is not there
+      if (stage === 0) {
+        const want = c.cargo === 2 && !reduced && !c.stowReq && !!rf;
+        if (want && !bay) { bay = true; aimAt(c, -1, aimDir); setCapSide(aimDir.x > 0 ? -1 : 1); }
+        if (bay) {
+          hatchK = want ? Math.min(1, hatchK + dt / T_HATCH_OPEN) : rf ? Math.max(0, hatchK - dt / (c.stowReq ? STOW_HATCH : T_HATCH_CLOSE)) : 0;
+          if (!want && hatchK <= 0) { bay = false; parkT = 0; }
+        }
+      }
+      if (stage === 0 && !bay && !c.cargo && !reduced && !c.stowReq && parkT > DWELL && (!doneThisPark || idleT > REPEAT) && debug.force !== -1 && readDeploy() < 4 && (rf?.show ?? true)) {
         kind = pick(); stage = 1; setKindVisible(); fast = false; idleT = 0; workT = 0; aimK = 0; probe = 'cradle'; pylonK = 0; wingK = 0;
         cradle.grp.visible = true; aimSm.set(0, 1, 0);
         aimAt(c, -1, aimDir); setCapSide(aimDir.x > 0 ? -1 : 1);   // the door swings away from the planet
@@ -743,7 +763,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
       // probe left behind after the rest folded away
       if (probe === 'left' && stage === 0) { kind = 0; }
       // porthole: wide while the hatch works; otherwise it rests and blinks now and then
-      const wide = stage !== 0;
+      const wide = stage !== 0 || bay;
       const apT = reduced ? IRIS_REST : wide ? 1 : IRIS_REST;
       apBase += (apT - apBase) * (1 - Math.exp(-dt / T_IRIS));
       nextBlink -= dt;
@@ -758,9 +778,16 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     shared.uAp.value = apOverride >= 0 ? apOverride : apBase * (1 - 0.93 * blinkDepth);
     shared.uGlintA.value = c.spinRoll;
     shared.uWear.value = c.rf?.wear ?? 0;
+    shared.uDim.value = c.rf?.dim ?? 0;
     capMat.uniforms.uRoll.value = c.spinRoll; // the cap does not turn with the hull, so its tiles are painted round
 
     applyHatch();
+    if (bay && hatchK >= 1) {
+      c.rocket.updateWorldMatrix(true, false);
+      root.updateWorldMatrix(true, false);
+      root.localToWorld(mouth.set(0, 0.5, 0)); root.localToWorld(nose.set(0, 8, 0));
+      mouth.x += c.X; mouth.y += c.Y; nose.x += c.X; nose.y += c.Y;
+    }
     if (kind === 1) applyAntenna(c); else if (kind === 2) applyProbe(); else if (kind === 3) applyArm(c);
     if (probe !== 'cradle' || free.visible) { applyProbe(); }
     // the hatch's cap shows its lining only when open; the deployables are hidden while the hatch is shut (nothing is below the near wall then anyway)
@@ -799,6 +826,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
 
   return {
     spinParts, attached, free, update, debug, deployed: () => stage !== 0 || hatchK > 0.001 || depK > 0.001,
+    bayOpen: () => bay && hatchK >= 1, mouth, nose,
     setPalette(p) {
       Object.assign(pal, p);
       shared.uAcc.value.set(...pal.accent);

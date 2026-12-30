@@ -16,6 +16,8 @@ const DOWN = { v: 130, a: 55, touch: 12, tip: 4 } as const;
 export const BELLY = -90;
 
 /** Smootherstep and its slope. */
+/** How long the ship takes to turn upright in orbit, or back to its way, s. */
+const POISE_S = 1.7;
 const S5 = (p: number) => p * p * p * (p * (6 * p - 15) + 10);
 const S5d = (p: number) => 30 * p * p * (1 - p) * (1 - p);
 
@@ -236,16 +238,21 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     const t = time.clock, round = planet();
     // In orbit the planet has it: it goes round, nose first, and the engine is lit only to change the orbit or to catch the planet up.
     if (!round) ship.orbit.on = false;
-    else if (!ship.orbit.on && !seq.s.stacked && ship.arc.s >= 1 && ship.y < catchY() - 40) { orbitStart(ship.orbit, ship, round.r); ship.goAround = false; }
+    else if (!ship.orbit.on && !seq.s.stacked && ship.arc.s >= 1 && ship.y < catchY() - 40) { orbitStart(ship.orbit, ship, round.r, topSpeed()); ship.goAround = false; }
+    if (!ship.orbit.on) ship.poise = ship.poiseK = 0;
     if (ship.orbit.on && round) {
       const o = ship.orbit, p = orbitMove(o, h, round.cx, round.cy, round.r, topSpeed(), Math.random, sky.whirl ?? 1);
       ship.x = p.x; ship.y = p.y; ship.vx = p.vx; ship.vy = p.vy;
       ship.ctl.legacy = false; ship.xf.ph = 0; ship.orbK = ship.orbKT = 0; ship.orb.ox = ship.orb.oy = 0; ship.inLane = false;
-      ship.Rx = ship.Ry = 0; ship.Tact = world.tune.main * 0.075 * o.thrust;
+      // (standing upright to let its satellites out, the engine stays dark: a burn then would point nowhere it is going)
+      ship.Rx = ship.Ry = 0; ship.Tact = world.tune.main * 0.075 * o.thrust * (1 - S5(ship.poiseK));
       ship.fuel.dv += ship.Tact * h; ship.out.T += ship.Tact * h; ship.out.h += h;
-      // it points along its way (tail first while it brakes), and what is left of the attitude it came in with dies away
+      // it points along its way (tail first while it brakes), and what is left of the attitude it came in with dies away. Asked to stand (to let its
+      // satellites out of the nose) it turns upright on its thrusters, holds, and turns back to its way when it is let go.
       const was = ship.ang;
-      ship.ang = wrap(ship.ang + p.turn); ship.ang = wrap(ship.ang + wrap(p.a - ship.ang) * (1 - Math.exp(-h / 0.16)));
+      ship.poiseK = clamp(ship.poiseK + (ship.poise ? h : -h) / POISE_S, 0, 1);
+      const up = S5(ship.poiseK), want = wrap(p.a + wrap(-p.a) * up);
+      ship.ang = wrap(ship.ang + p.turn * (1 - up)); ship.ang = wrap(ship.ang + wrap(want - ship.ang) * (1 - Math.exp(-h / 0.16)));
       ship.angV = wrap(ship.ang - was) / h;
       return;
     }
@@ -288,8 +295,10 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
         ship.ctl.legacy = false; ship.xf.ph = 0;
         const vy = ship.vy + arc.up * r, vx = ship.vx + (arc.out * o.rate) / was, y = ship.y + arc.up * b, x = ship.x + arc.out * o.at;
         const ay = cruisePush(goal - y, vy, to, to3 ? to3.vy : 0) * h, ax = cruisePush(goalX - x, vx, to, to3 ? to3.vx : 0) * h;
-        ship.vy += ay - arc.up * dr; ship.vx += ax - arc.out * (o1.rate / arc.T - o.rate / was);
-        ship.y += (vy + ay) * h - arc.up * db; ship.x += (vx + ax) * h - arc.out * (o1.at - o.at);
+        // A planet that is moved away late (a jump down the page) is followed at the ship's own speed, however far it went: it joins its orbit from where that leaves it.
+        const vyN = vy + ay, vxN = vx + ax, fast = Math.hypot(vxN, vyN), hold = fast > 1.1 * topSpeed() ? (1.1 * topSpeed()) / fast : 1;
+        ship.vy = vyN * hold - arc.up * (r + dr); ship.vx = vxN * hold - arc.out * (o1.rate / arc.T);
+        ship.y += vyN * hold * h - arc.up * db; ship.x += vxN * hold * h - arc.out * (o1.at - o.at);
         ship.Rx = ship.Ry = 0; ship.Tact = world.tune.main * 0.075 * smooth(clamp(el / 0.3, 0, 1)) * smooth(clamp((left - 0.5) / 1.1, 0, 1));
         ship.fuel.dv += ship.Tact * h; ship.out.T += ship.Tact * h; ship.out.h += h;
         arc.q = n; arc.s = Math.min(0.9999, arcCruise(q));

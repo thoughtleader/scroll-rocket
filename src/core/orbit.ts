@@ -51,6 +51,8 @@ export type Orbit = Lie & {
 };
 /** Nobody touching the page sends it home after a while; round a planet it stays this many times as long, or it would never see its orbit over the poles. */
 export const ORBIT_STAYS = 2.5;
+/** Once round at the slow pace, s. */
+export const ORBIT_LAP = LAP;
 
 export const createOrbit = (): Orbit => ({
   on: false, th: JOIN, pass: 0, ...FIRST, want: { ...FIRST }, v: { far: 0, inc: 0, ax: 0 }, cx: 0, cy: 0, cvx: 0, cvy: 0, burn: 0, next: 3, thrust: 0, z: 0, vz: 0, age: 0,
@@ -59,8 +61,8 @@ export const createOrbit = (): Orbit => ({
 
 /** The angle of the far end: the point of the orbit farthest to the left, as it lies. */
 const farEnd = (o: Lie) => Math.atan2(Math.sin(o.inc * DEG) * Math.sin(o.ax * DEG), -Math.cos(o.ax * DEG));
-/** Where on its orbit it is, from the middle of a planet of radius `r`, how fast it goes there at `pace` times the slow pace, and how fast its angle turns. */
-export function orbitPoint(o: Lie & { th: number }, r: number, pace = 1) {
+/** Where on its orbit it is, from the middle of a planet of radius `r`, how fast it goes there at `pace` times the slow pace, and how fast its angle turns. Written into `out` when one is given. */
+export function orbitPoint(o: Lie & { th: number }, r: number, pace = 1, out = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, w: 0 }) {
   const near = NEAR, far = Math.max(near + 0.2, Math.min(o.far, FAR_PX / r)), e = (far - near) / (far + near), p = (2 * far * near) / (far + near);
   const nu = o.th - farEnd(o) - Math.PI, q = 1 + e * Math.cos(nu), R = (p / q) * r;
   const si = Math.sin(o.inc * DEG), ci = Math.cos(o.inc * DEG), ca = Math.cos(o.ax * DEG), sa = Math.sin(o.ax * DEG), c = Math.cos(o.th), s = Math.sin(o.th);
@@ -68,7 +70,9 @@ export function orbitPoint(o: Lie & { th: number }, r: number, pace = 1) {
   // past the middle of the planet it is behind it or beyond the window's edge: that part goes by quicker
   const w = ((pace * (TAU / LAP) * q * q) / (1 - e * e) ** 1.5) * (1 + AWAY * smooth(clamp((x / r + 0.35) / 0.6, 0, 1))), dR = ((R * e * Math.sin(nu)) / q) * w;
   const vu = dR * c - d * w, vd = dR * s + u * w;
-  return { x, y: u * sa + d * si * ca, z: d * ci, vx: vu * ca - vd * si * sa, vy: vu * sa + vd * si * ca, vz: vd * ci, w };
+  out.x = x; out.y = u * sa + d * si * ca; out.z = d * ci;
+  out.vx = vu * ca - vd * si * sa; out.vy = vu * sa + vd * si * ca; out.vz = vd * ci; out.w = w;
+  return out;
 }
 /** The pace it comes in at. */
 const paceIn = (r: number) => { const p = orbitPoint({ th: JOIN, ...FIRST }, r); return clamp(FAST_PX / Math.hypot(p.vx, p.vy, p.vz), 1, FAST); };
@@ -76,11 +80,16 @@ const paceIn = (r: number) => { const p = orbitPoint({ th: JOIN, ...FIRST }, r);
 export const orbitJoin = (r: number) => orbitPoint({ th: JOIN, ...FIRST }, r, paceIn(r));
 const heading = (vx: number, vy: number) => Math.atan2(vx, -vy) / DEG;
 
-/** Join it from wherever the ship is, at whatever speed: the orbit starts out where that puts it, and is drawn to the planet. */
-export function orbitStart(o: Orbit, ship: { x: number; y: number; vx: number; vy: number }, r: number) {
+/**
+ * Join it from wherever the ship is, at whatever speed: the orbit starts out where that puts it, and is drawn to the planet. What speed the orbit itself
+ * is left with is no more than `top`, or a ship still chasing a planet that jumped away would carry on past it and out of the window.
+ */
+export function orbitStart(o: Orbit, ship: { x: number; y: number; vx: number; vy: number }, r: number, top = Number.POSITIVE_INFINITY) {
   const p = orbitJoin(r), pace = paceIn(r);
   Object.assign(o, createOrbit(), { on: true, pace, came: pace, dir: heading(ship.vx, ship.vy), z: p.z });
   o.cx = ship.x - p.x; o.cy = ship.y - p.y; o.cvx = ship.vx - p.vx; o.cvy = ship.vy - p.vy;
+  const v = Math.hypot(o.cvx, o.cvy);
+  if (v > top) { o.cvx *= top / v; o.cvy *= top / v; }
 }
 
 /**
@@ -130,8 +139,14 @@ export const orbitSettled = (o: Orbit) => o.on && o.pace === 1 && o.flip === 0 &
 /** A pull on it from outside: `tug` below 0 holds it back, above 0 is the dash it gets away with (it lights its engine), 0 lets it be. */
 export function orbitTug(o: Orbit, tug: number) { o.tug = tug; if (tug > 0) o.burn = Math.max(o.burn, BURN); }
 
+/** How deep in the planet's shadow the ship is, 0 to 1, at (x, y) round a planet of radius `r`: dark as it goes behind, close in to the disc. */
+export const orbitShade = (o: Orbit, x: number, y: number, r: number) =>
+  smooth(clamp((-o.z / r - 0.1) / 0.8, 0, 1)) * (1 - smooth(clamp((Math.hypot(x - o.cx, y - o.cy) / r - 1.05) / 1.1, 0, 1)));
+
 /** It can leave for home from here: on the near side or well out to the left, in view and clear of the window's edge at `right`. */
 export const orbitLeaves = (o: Orbit, x: number, r: number, right: number) => (o.z > 0 || x < o.cx - 1.4 * r) && x < right - 24;
+/** How far above the arms (px) it must be to start down: a flight home needs room to fall, flip and be caught. It waits no longer than HOME_WAIT s for that. */
+export const HOME_ROOM = 110, HOME_WAIT = 9;
 
 /** How tall the ship looks there, px, round a planet of radius `r`: with the planet's size but less so, bigger on the near side. */
 export const orbitTall = (r: number, z = orbitJoin(r).z) => 4.1 * Math.sqrt(Math.max(r, 1)) * (1 + 0.2 * clamp(z / (2 * Math.max(r, 1)), -1, 1));

@@ -79,7 +79,10 @@ export type PadEvent =
   | { type: 'handover' }
   | { type: 'workDone' }
   | { type: 'launchWanted' }
-  | { type: 'staged' }
+  /** The booster parts: for the arms, or for the barge at sea (flight/sea), which leaves the arms nothing to wait for. */
+  | { type: 'staged'; to?: 'barge' }
+  /** It stands on the barge: gone from the pad until the truck brings a fresh one for the next stack. */
+  | { type: 'boosterLanded' }
   | { type: 'boosterCaught' }
   | { type: 'landWanted' };
 
@@ -189,7 +192,7 @@ export function padStep(s: PadState, e: PadEvent): PadState {
   }
 }
 
-type BoosterEvent = Extract<PadEvent, { type: 'work' | 'handover' | 'workDone' | 'launchWanted' | 'staged' | 'boosterCaught' | 'landWanted' }>;
+type BoosterEvent = Extract<PadEvent, { type: 'work' | 'handover' | 'workDone' | 'launchWanted' | 'staged' | 'boosterLanded' | 'boosterCaught' | 'landWanted' }>;
 
 function boosterStep(s: PadState, e: BoosterEvent): PadState {
   switch (e.type) {
@@ -213,8 +216,13 @@ function boosterStep(s: PadState, e: BoosterEvent): PadState {
       // During a delivery or restack the work runs faster and the launch follows it (the host launches once mayLaunch holds).
       return s.mode === 'fly' && (s.work === 'delivery' || s.work === 'restack') && !s.launchQueued ? { ...s, rate: HURRY, launchQueued: true } : s;
     case 'staged':
-      // The arms open to wait for it, whether or not the tower stood up for the launch.
-      return s.stacked ? { ...s, stacked: false, tower: 'open', mast: 'up' } : s;
+      // The arms open to wait for it, whether or not the tower stood up for the launch. A barge-bound one leaves them folded,
+      // unless a landing is already waiting.
+      if (!s.stacked) return s;
+      return { ...s, stacked: false, ...(e.to === 'barge' && !s.landQueued ? { tower: 'ready' as const, mast: 'folded' as const } : { tower: 'open' as const, mast: 'up' as const }) };
+    case 'boosterLanded':
+      if (s.stacked || s.boosterAt !== 'flight') return s;
+      return { ...s, boosterAt: 'none', rate: 1, ...(s.ship === 'flight' && !s.landQueued ? { tower: 'ready' as const, mast: 'folded' as const } : {}) };
     case 'boosterCaught':
       return { ...s, boosterAt: 'arms', stacked: false, tower: 'caught', mast: 'up', work: 'clear', truck: 'in' };
     case 'landWanted':

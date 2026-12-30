@@ -1,6 +1,6 @@
 'use client';
 
-import { planetSize, planetWay } from './core/arc';
+import { LEAVE_GATHER, planetLeave, planetSize, planetWay } from './core/arc';
 import { useEffect, useRef } from 'react';
 import { TargetMoon, TargetPlanet } from './RocketArt';
 import type { Space3D, FrameMoon } from './planet3d';
@@ -52,12 +52,20 @@ export const scrollTarget = {
   gl: null as Space3D | null, camD: 1300, glLeft: 0, zp: 0,
   /** Where moon `i` will be `tau` seconds from now, in window px (x, y), with its radius r: the orbit as it turns now. Written by ScrollTarget. */
   moonAt: (_i: number, _tau: number, out: { x: number; y: number; r: number; z?: number }) => { out.r = 0; },
+  /** Blow moon `i` up, as a click on it does (a piece of a satellite has run into it). Written by ScrollTarget. */
+  blastMoon: (_i: number) => {},
   /** The planet's settled centre and drawn radius, window px (the slide is not in it): the rocket's depth reads its distance from the lane against this. 0 until the first frame. */
   pos: { cx: 0, cy: 0, r: 0 },
   /** How many times their resting pace the moons go round at: above 1 while a scroll has spun the planet up. What orbits it goes quicker with it (core/orbit). */
   whirl: 1,
   /** The rocket's attached deployables (rocketParts3d): `req` is written by Rocket when it wants to leave (stow now, start nothing new); `busy` is written by planet3d each frame, true while the hatch is open or anything attached is out. Rocket does not begin its landing burn until busy is false. */
-  stow: { req: false, busy: false },
+  stow: {
+    req: false, busy: false,
+    /** The bay for the satellites (flight/sats writes it): 0 free, 1 spoken for (the gear does not start), 2 open the hatch. */
+    cargo: 0,
+    /** Written by planet3d: the hatch is wide open for them, its mouth (window px) and the way out of it (a unit vector). */
+    open: false, x: 0, y: 0, dx: 0, dy: -1,
+  },
 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -72,7 +80,7 @@ const CAM_D_PERSP = 620, CAM_D_FLAT = 1300;
 /** The strip canvas's width (px): the planet's column, the rocket's lane and the pad. */
 const STRIP_W = 300;
 /** How long the planet takes to go back into the distance when the rocket heads home, ms. */
-const AWAY_MS = 2600;
+const AWAY_MS = 2900;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** The rocket keeps station level with the planet's lower left limb, a few px off it: the ring's left reach is above the centre and
  * inside the disc below it, so there the rocket is never on the disc or the ring, and it sits as far right as the gutter allows. */
@@ -154,7 +162,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
     // Motion state: the drawn centre and its speed; the slide (0 out, 1 in) and where it started; the spin.
     let nearK = 1;
     /** Going back into the distance: since when, and from how near. */
-    let awayT0 = 0, awayFrom = 1;
+    let awayT0 = 0, awayFrom = 1, leaving = false;
     let cy = -1, vy = 0, slide = 0, slideFrom = 0, slideT0 = 0, slideTo = 0, spinPos = 0, spinV = -1, scrollV = 0, scrolled = 0, lastY = scrollY, driftPh = 0, boost = 0;
     // The colour band's two layers, the moons' orbit phases and how far they are folded out of the planet (0 in, 1 out), and the planet's centre in window px.
     let zoneAPos = 0, zoneBPos = 0, moonK = 0, moonOn = 0, omega = 0, pcx = 0, pcy = 0, spinExcess = 0;
@@ -410,6 +418,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       aim = -1; lock = 0; cursor.hide();
       schedule();
     };
+    scrollTarget.blastMoon = explode;
     // Debug hook for captures and checks: `next dev` only (NODE_ENV is production in every `next build`, previews included).
     if (process.env.NODE_ENV !== 'production') (window as unknown as { __moon?: unknown }).__moon = {
       moons: () => scr.map((s) => ({ x: s.x, y: s.y, r: s.r, wz: s.wz, ok: s.ok })), explode, reset: () => { for (let i = 0; i < blasts.length; i++) blasts[i] = null; }, pick: (x: number, y: number) => pick(x, y, 0), aim: () => aim,
@@ -446,12 +455,13 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       const sh0 = docEl.scrollHeight, pRaw = clamp(scrollY / Math.max(1, sh0 - innerHeight), 0, 1);
       // With the approach on, the planet stays at the bottom of the page (its closest point) whether or not the rocket is out.
       const want = (scrollTarget.flying || (cfg.appr && !scrollTarget.arcs && pRaw >= 0.985)) && can ? 1 : 0;
-      if (want !== slideTo) { slideTo = want; slideFrom = slide; slideT0 = awayT0 = now; awayFrom = nearK; }
+      if (want !== slideTo) { slideTo = want; slideFrom = slide; slideT0 = awayT0 = now; awayFrom = nearK; if (!want) leaving = scrollTarget.arcs && nearK === 1; }
       if (scrollTarget.arcs && !slideTo && slide > 0) {
-        // Home: the way it came, backward. It draws off, smaller and smaller, to a dot, and is gone.
+        // Home. From its place it gathers in what goes round it and goes off the way it came (core/arc planetLeave); caught still on its way in, it
+        // goes back that way, smaller and smaller, to a dot.
         const u = clamp(1 - (now - awayT0) / AWAY_MS, 0, 1);
         nearK = awayFrom * u;
-        if (nearK < 0.004) { slide = 0; nearK = 1; }
+        if (nearK < 0.004) { slide = 0; nearK = 1; leaving = false; }
       } else if (slide !== slideTo) {
         const dur = slideTo ? cfg.inMs : cfg.outMs;
         const k = clamp((now - slideT0) / (dur * Math.abs(slideTo - slideFrom) || 1), 0, 1);
@@ -462,6 +472,9 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       // A launch with a booster: it does not slide in. It is out of sight, then comes up from far off as the rocket's arc brings it round (never backward, never at a jump).
       if (scrollTarget.near < 1 && scrollTarget.flying && slideFrom === 0 && slideTo === 1 && (nearK < 1 || slide < 0.5)) { nearK = nearK === 1 ? 0 : Math.max(nearK, scrollTarget.near); slide = 1; }
       else if (nearK < 1) nearK = slide < 0.001 ? 1 : scrollTarget.flying ? Math.min(1, nearK + dt / 1.2) : nearK;
+      if (nearK === 1 && slideTo === 1) leaving = false;
+      // how far what goes round it has been gathered in for its leaving (0: not at all)
+      const gather = leaving ? easeIO(clamp((1 - nearK) / LEAVE_GATHER, 0, 1)) : 0;
 
       // Spin: resting speed plus scroll speed (smoothed), winding up quickly and down slowly, never snapping.
       const inst = dt > 0 ? scrolled / dt : 0;
@@ -507,7 +520,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       for (let i = 0; i < MOONS.length; i++) th[i] = (th[i] + omega * kepler(i) * dt) % (Math.PI * 2);
       moonOn += ((cfg.moons ? 1 : 0) - moonOn) * (1 - Math.exp(-dt / 0.35));
       if (Math.abs(moonOn - cfg.moons) < 0.002) moonOn = cfg.moons;
-      moonK = easeIO(clamp(slide, 0, 1)) * easeIO(moonOn) * easeIO(clamp(nearK * 2 - 1, 0, 1));
+      moonK = easeIO(clamp(slide, 0, 1)) * easeIO(moonOn) * (leaving ? 1 - gather : easeIO(clamp(nearK * 2 - 1, 0, 1)));
 
       const shown = can && slide > 0.001;
       // 3D on/off: a finished load waits for the planet to be hidden; --target-3d applies at once.
@@ -524,7 +537,8 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       scrollTarget.left = geo.cx + dx - geo.r * sc - GAP + 4;
       scrollTarget.pos.cx = geo.cx + dx; scrollTarget.pos.cy = cy; scrollTarget.pos.r = geo.r * sc;
       // On its way in or out (core/arc): small, over toward the top right corner, out of sight at the far end.
-      const way = planetWay(nearK, cy, scrollTarget.low), vis = nearK === 1 ? 1 : planetSize(nearK), farX = nearK < 0.004 ? 400 : way.x, farY = way.y;
+      const off = leaving && nearK < 1 ? planetLeave(nearK, cy, geo.r * sc) : null;
+      const way = off ?? planetWay(nearK, cy, scrollTarget.low), vis = nearK === 1 ? 1 : off ? off.size : planetSize(nearK), farX = nearK < 0.004 ? 400 : way.x, farY = way.y;
       if (vis !== 1) { if (cfg.persp) zpNow = camDNow * (1 - 1 / (sc * vis)); else RwNow = geo.r * sc * vis; }
       pcx = geo.cx + dx + (1 - slide) * geo.slideD + farX; pcy = cy + farY;
       scrollTarget.moonN = shown && moonK > 0.35 ? MOONS.length * 2 : 0;
@@ -546,7 +560,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
           const broken = stepFx();
           planetDrawn = true;
           gl.setPlanet({
-            cx: pcx, cy: pcy, Rw: RwNow, zp: zpNow, camD: camDNow,
+            cx: pcx, cy: pcy, Rw: RwNow, zp: zpNow, camD: camDNow, gather,
             spin: spinPos * per, zoneA: zoneAPos * per, zoneB: zoneBPos * per,
             moons: glMoons, moonsOn: moonK >= 0.002, light: cfg.light, ringTilt: cfg.ringTilt, ringContrast: cfg.ringContrast, steps: cfg.toon,
             tiltOn: !!cfg.tiltOn, termOn: !!cfg.termOn, shadowOn: !!cfg.shadowOn, limbOn: !!cfg.limbOn, glintOn: !!cfg.glintOn, t: glT,

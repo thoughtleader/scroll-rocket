@@ -29,6 +29,8 @@ import { createRocketParts, noseProfile } from './rocketParts3d';
 import { createFlame3D, type Flame3, type Puff3 } from './flame3d';
 import { createBooster3D, type BoosterFrame } from './booster3d';
 import { createSaucer3D, type SaucerFrame } from './saucer3d';
+import type { Swarm } from './core/swarm';
+import { createSats3D } from './sats3d';
 import { scrollTarget } from './ScrollTarget';
 import { webglAvailable } from './webglProbe';
 import type { RocketParts } from './rocketParts3d';
@@ -87,6 +89,8 @@ export type PlanetFrame = {
   cx: number; cy: number;
   /** World radius (px), its depth (zp, toward the viewer) and the camera's distance (px). With perspective on the swell is a dolly: zp > 0 as it comes near. */
   Rw: number; zp: number; camD: number;
+  /** Leaving: how far what goes round it (the satellites, their pieces) has been gathered in behind it, 0 to 1. */
+  gather?: number;
   /** Phases, radians: the surface, the band's two weather layers. */
   spin: number; zoneA: number; zoneB: number;
   moons: FrameMoon[]; moonsOn: boolean;
@@ -126,6 +130,10 @@ export type RocketFrame = {
   bare?: boolean;
   /** In its slow orbit, with time for what it unfolds there (rocketParts3d); absent: told from its speed, depth and flame. */
   park?: boolean;
+  /** A good moment to open the hatch: in orbit, with the slow near side ahead, where what unfolds will be seen (absent: any moment). */
+  show?: boolean;
+  /** How deep in the planet's shadow it is, 0 to 1: it goes dark as it passes behind. */
+  dim?: number;
   /** What its flights home have left on the tiles, 0 (new) to 3. */
   wear?: number;
   /** Debug only (pin): draw it in the planet's wide camera as it was first drawn, to compare the takeoff stretch. */
@@ -149,6 +157,8 @@ export interface Space3D {
   setBooster(f: BoosterFrame | null, later?: boolean): void;
   /** Hand over the saucer (or null); the next planet or rocket frame draws it. */
   setSaucer(f: SaucerFrame | null): void;
+  /** Hand over the satellites and their pieces (or null); the next planet or rocket frame draws them as they are then. */
+  setSats(s: Swarm | null): void;
   /** At idle: build the break-up's shards for `n` fragments, create their meshes and materials, and draw them once (zero size) so the shader programs are compiled and the buffers are on the GPU before the first click. */
   prewarm(n: number): void;
   dispose(): void;
@@ -726,6 +736,9 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   const saucer = createSaucer3D(flatMat, pal, U.uL);
   let saucerF: SaucerFrame | null = null;
   scene.add(saucer.group);
+  const sats = createSats3D(flatMat, pal, U.uL);
+  let satsS: Swarm | null = null;
+  scene.add(sats.group);
   const flame3 = createFlame3D(pal);
   const rocket = new Group();
   rocket.visible = false;
@@ -910,11 +923,19 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       spin.rotation.y = ((rf.roll + (rf.bankOn ? bank : 0)) * Math.PI) / 180;
       RU.uShade.value = rf.shade; RU.uFade.value = rf.fade;
       parts.update({
-        rf, pf, quat: qb, spinRoll: spin.rotation.y, X: oneCam ? 0 : X, Y: oneCam ? 0 : Y, rz, fz, scale: rocket.scale.x, left, cw, ch, camD, rocket, stowReq: scrollTarget.stow.req,
+        rf, pf, quat: qb, spinRoll: spin.rotation.y, X: oneCam ? 0 : X, Y: oneCam ? 0 : Y, rz, fz, scale: rocket.scale.x, left, cw, ch, camD, rocket, stowReq: scrollTarget.stow.req, cargo: scrollTarget.stow.cargo,
         toWorld: (px, py, z) => { const f = camD / (camD - z); return tmpW.set((px - left - curCX) / f, -(py - curCY) / f, z); },
         toScreen: (w) => { const f = camD / (camD - w.z); return { x: w.x * f + curCX + left, y: curCY - w.y * f }; },
       });
       scrollTarget.stow.busy = parts.deployed();
+      const st = scrollTarget.stow;
+      st.open = parts.bayOpen();
+      if (st.open) {
+        const a = parts.mouth, b = parts.nose, f = camD / (camD - a.z), g = camD / (camD - b.z);
+        st.x = a.x * f + curCX + left; st.y = curCY - a.y * f;
+        const dx = b.x * g + curCX + left - st.x, dy = curCY - b.y * g - st.y, d = Math.hypot(dx, dy) || 1;
+        st.dx = dx / d; st.dy = dy / d;
+      }
       // the flame: the frame's jitter-free plume (a pinned debug frame without one: from the old scales); noise time is the frame's t, so a pin can step it
       const f3: Flame3 = rf.fl3 ?? { len: rf.fy, wid: rf.fx, th: Math.min(1.25, Math.pow(Math.max(0, rf.fy - 0.12) / 4.2, 1 / 1.1)), dying: 0, e: 1, brake: false, flick: 1, core: 0.62, parts: 1 };
       const fo = rf.fo * (1 - 0.5 * rf.fade);
@@ -922,9 +943,10 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       flame3.update(f3, { t: rf.t, opacity: fo, reduced, base: PIVOT_Y - 28 });
       rocket.updateMatrixWorld(true);
       flame3.tick({ t: rf.t, f: f3, opacity: fo, reduced, fz, rx: rf.x, ry: rf.y, ppu: rocket.scale.x * fz, rocket, base: PIVOT_Y - 28, puffsIn: rf.puffs, hide: oneCam });
-    } else { rocket.visible = false; flame3.tick({ t: 0, f: BASE_R.fl3 ?? { len: 0.001, wid: 1, th: 0, dying: 0, e: 1, brake: false, flick: 1, core: 0.62, parts: 1 }, opacity: 0, reduced: true, fz: 1, rx: 0, ry: 0, ppu: 1, rocket, base: 0, hide: true }); parts.update({ rf: null, pf, quat: qb, spinRoll: 0, X: 0, Y: 0, rz: 0, fz: 1, scale: 1, left, cw, ch, camD, rocket, toWorld: (px, py, z) => tmpW.set(px - left - curCX, -(py - curCY), z), toScreen: (w) => ({ x: w.x + curCX + left, y: curCY - w.y }) }); }
+    } else { scrollTarget.stow.open = false; rocket.visible = false; flame3.tick({ t: 0, f: BASE_R.fl3 ?? { len: 0.001, wid: 1, th: 0, dying: 0, e: 1, brake: false, flick: 1, core: 0.62, parts: 1 }, opacity: 0, reduced: true, fz: 1, rx: 0, ry: 0, ppu: 1, rocket, base: 0, hide: true }); parts.update({ rf: null, pf, quat: qb, spinRoll: 0, X: 0, Y: 0, rz: 0, fz: 1, scale: 1, left, cw, ch, camD, rocket, toWorld: (px, py, z) => tmpW.set(px - left - curCX, -(py - curCY), z), toScreen: (w) => ({ x: w.x + curCX + left, y: curCY - w.y }) }); }
 
     saucer.apply(pf ? saucerF : null, { left, cx: curCX, cy: curCY, camD, t: pf?.t ?? 0 }); // only with the planet: without it the axis moves onto the rocket
+    sats.apply(pf ? satsS : null, pf, { left, cx: curCX, cy: curCY, camD });
     booster.apply(boosterF, rf ? { group: rocket, x: rf.x, y: rf.y, roll: (spin.rotation.y * 180) / Math.PI } : null, camD, flameReduced());
 
     drawn = rf; dirty = true; drawMs += performance.now() - t0;
@@ -951,6 +973,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       parts.setPalette(pal);
       booster.setPalette(pal);
       saucer.setPalette(pal);
+      sats.setPalette(pal);
       set(haloMat, 'uCol', pal.paper); flame3.setPalette(pal);
       for (const f of flashes) set(f.material as ShaderMaterial, 'uCol', pal.accent);
       set(dustMat, 'uCol', pal.muted);
@@ -992,13 +1015,16 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       rocketF = f; dbg.rocket = f; draw();
     },
     setSaucer(f) { saucerF = f; },
+    setSats(s) { satsS = s; },
     setBooster(f, later) { if (!f && !boosterF) return; boosterF = f; if (!later) draw(); },
     dispose() {
+      const held = window as unknown as { __planet3d?: unknown };
+      if (held.__planet3d === dbg) delete held.__planet3d;
       canvas.removeEventListener('webglcontextlost', lost);
       flush.disconnect(); dirty = false;
       scene.traverse((o) => { const m = o as Mesh; m.geometry?.dispose?.(); });
       sphereMat.dispose(); ringMat.dispose(); lipMat.dispose(); for (const m of moonMats) m.dispose();
-      saucer.dispose(); booster.dispose(); parts.dispose(); sceneR.traverse((o) => { const m = o as Mesh; m.geometry?.dispose?.(); });
+      saucer.dispose(); sats.dispose(); booster.dispose(); parts.dispose(); sceneR.traverse((o) => { const m = o as Mesh; m.geometry?.dispose?.(); });
       haloMat.dispose(); flame3.dispose();
       flashMat.dispose(); dustMat.dispose(); for (const f of flashes) (f.material as ShaderMaterial).dispose(); for (const row of shardPool) for (const it of row) it?.mat.dispose();
       renderer.dispose();

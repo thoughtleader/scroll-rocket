@@ -4,7 +4,7 @@ import { rocketRollArt } from '../RocketArt';
 import { scrollTarget } from '../ScrollTarget';
 import type { Space3D } from '../planet3d';
 import { clamp, easeIO, lerp, smooth, wrap } from '../core/math';
-import { orbitSettled, orbitTall } from '../core/orbit';
+import { orbitSettled, orbitShade, orbitTall } from '../core/orbit';
 import { STACK } from '../core/scene';
 import type { Rig } from './rig';
 
@@ -12,9 +12,9 @@ import type { Rig } from './rig';
 const Z_PAD = 0.68;
 
 export function createDraw(r: Rig) {
-  const { ship, world, docEl, seq, logEv, at } = r;
+  const { ship, world, seq, logEv, at } = r;
   const { rocketEl, flameEl, plasmaEl, splashEl, clipEl, hullEl } = r.els;
-  const { sPad, groundY, parkY, offPad } = r.geo;
+  const { sPad, groundY, parkY, offPad, artY } = r.geo;
   const { puffQ } = r.fx;
   /** What only the drawing keeps: the size and throttle it last showed, the 3D space it last drew into, and the roll. */
   const art = {
@@ -116,7 +116,7 @@ export function createDraw(r: Rig) {
     // 3D or SVG this frame (see drop3d): flying, inside the strip, the switch on and the canvas ready. Decided first, since the depth sizes everything below.
     const gl3 = scrollTarget.gl, xw = ship.x + ship.fxNow.ox;
     const edge = scrollTarget.glLeft + (ship.r3d ? 8 : 36);
-    const want3d = world.r3dCfg >= 0.5 && !!gl3 && (ship.phase === 'chase' || ship.phase === 'land') && (ship.orbit.on || (xw > edge && xw < docEl.clientWidth - 8));
+    const want3d = world.r3dCfg >= 0.5 && !!gl3 && (ship.phase === 'chase' || ship.phase === 'land') && (ship.orbit.on || (xw > edge && xw < world.dims.cw - 8));
     if (want3d !== ship.r3d) { ship.r3d = want3d; rocketEl.dataset.r3d = want3d ? '1' : '0'; }
     // Its depth follows the flight: the share of the way from the pad to the planet's lane it has covered (0 on the pad, 1 at the lane), eased. Continuous in x, y, so it never snaps.
     const sp3 = scrollTarget.pos;
@@ -147,7 +147,9 @@ export function createDraw(r: Rig) {
       ship.sCur = (ship.shown + (size3 - ship.shown) * (1 - Math.exp(-sDt * 4))) / ship.zK;
     } else if (seq.s.booster && ship.phase === 'land') {
       // home: from its size up there to its size on the pad, by how far down it is
-      ship.sCur = lerp(ship.homeSize, sp, smooth(clamp((ship.y - ship.y0) / Math.max(1, r.geo.catchY() - ship.y0), 0, 1))) / ship.zK;
+      // (started from no higher than the arms there is no way down to measure by: then, and once the arms have it, it is simply brought to its pad size)
+      const fell = ship.y0 < r.geo.catchY() - 20 ? smooth(clamp((ship.y - ship.y0) / (r.geo.catchY() - ship.y0), 0, 1)) : smooth(clamp((t - ship.landT) / 700, 0, 1));
+      ship.sCur = lerp(ship.homeSize, sp, Math.max(fell, ship.touched ? smooth(clamp((t - ship.bounceT) / 300, 0, 1)) : 0)) / ship.zK;
     }
     ship.shown = ship.sCur * ship.zK;
     rocketEl.style.transform = `translate3d(${(ship.x + ship.fxNow.ox - size / 2).toFixed(2)}px, ${(ship.y + ship.fxNow.oy - 0.365 * H).toFixed(2)}px, 0) rotate(${a.toFixed(2)}deg) scale(${(ship.sCur * ship.zK).toFixed(3)})`;
@@ -192,7 +194,8 @@ export function createDraw(r: Rig) {
       if (stacked && onPad && ship.phase === 'chase' && t - ship.launchT < 1200 && room < 4) cut = Math.max(cut, 9);
     }
     // (lit while still on the booster, its flame has nowhere to go but out through the ring: booster3d's flash)
-    const own = stacked ? 0.1 : 1, lenQ = lenBase * (sy / sy0) * own;
+    // (just parted, the booster is still right under it: the plume lengthens as the booster falls clear, and does not run down its side)
+    const own = stacked ? 0.1 : lerp(0.1, 1, smooth(clamp((r.booster.since(t) - 0.1) / 0.9, 0, 1))), lenQ = lenBase * (sy / sy0) * own;
     const plume = `translate(12 28) scale(${sx.toFixed(2)} ${(sy * own).toFixed(3)}) translate(-12 -28)`;
     flameEl.setAttribute('transform', plume);
     if (cut > 0.5) {
@@ -208,14 +211,15 @@ export function createDraw(r: Rig) {
     // The ship's own engine is dark while it rides a booster, and lights just before they part (1 with no booster).
     const lit = r.booster.lit(t);
     flameEl.style.opacity = lit > 0 ? (flameOp * lit).toFixed(2) : '0';
-    const shade = smooth(clamp(dp / 120, 0, 1));
+    const shade = Math.max(smooth(clamp(dp / 120, 0, 1)), (world.zoom - 1) / Math.max(0.01, world.tune.launchZoom - 1)); // (looked at from close in, it is lit: that is the look in's whole point)
     // Before the ship's own frame, so the planet draws both at once.
     r.booster.show(t, want3d, { a, shade, th, sx, sy, op: flameOp });
     {
       if (want3d && gl3) {
         art.sent = gl3;
         gl3.setRocket({
-          x: xw, y: ship.y + ship.fxNow.oy, u: (size / 24) * ship.sCur, a, roll: art.phi, vx: ship.vx, vy: ship.vy, shade, wear: ship.scorch, park: ship.orbit.on ? orbitSettled(ship.orbit) : undefined,
+          // (a launch is looked at from close in, world.zoom: bigger, and that much farther from the pad's foot)
+          x: world.dims.pad.x + (xw - world.dims.pad.x) * world.zoom, y: artY(29.56) + (ship.y + ship.fxNow.oy - artY(29.56)) * world.zoom, u: (size / 24) * ship.sCur * world.zoom, a, roll: art.phi, vx: ship.vx, vy: ship.vy, shade, wear: ship.scorch, park: ship.orbit.on ? orbitSettled(ship.orbit) && !ship.visited : undefined, show: !ship.orbit.on || (ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.5 * scrollTarget.pos.r), dim: ship.orbit.on ? orbitShade(ship.orbit, ship.x, ship.y, scrollTarget.pos.r) : 0,
           fx: sx, fy: sy, fo: flameOp * lit,
           fl3: { len: lenQ, wid: widBase, th, dying, e, brake: ship.fxNow.brake || burn, flick: world.tune.flameFlick, core: world.tune.flameCore, parts: world.tune.flameParts }, puffs: puffQ.splice(0),
           bare: ship.orbit.on, bankOn: world.r3dBankCfg >= 0.5 && !ship.orbit.on, depthOn: world.r3dDepthCfg >= 0.5 && !ship.orbit.on, zf: ship.zf, zN: ship.zN, zr: ship.zR, fade: world.r3dFadeCfg >= 0.5 ? 0.3 * ship.zf : 0, t: t / 1000, tilt: ship.orbit.on ? clamp((Math.atan2(ship.orbit.vz, Math.hypot(ship.vx, ship.vy)) * 180) / Math.PI, -50, 50) * smooth(clamp(ship.orbit.age / 0.6, 0, 1)) * Math.cos(Math.PI * smooth(ship.orbit.flip)) : ship.phase === 'chase' && ship.xf.ph !== 0 ? clamp(ship.angV * 0.06, -38, 38) : 0,

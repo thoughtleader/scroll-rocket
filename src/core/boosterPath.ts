@@ -21,6 +21,8 @@ export const REACH = 23.4;
 
 /** How far it tips toward the arms (the mast is on the right) as it comes to rest, deg. */
 const TIP = 5;
+/** How far it leans on the way down to a deck, deg. */
+const LEAN = 7;
 /** How long the blast takes to stop its climb, s. */
 const BLAST = 0.14;
 
@@ -84,6 +86,11 @@ export type PathInput = {
   miss?: -1 | 0 | 1;
   /** One extra turn (a click), from and to on the 0-1 clock (flipFrom). The engines are out for it and the landing burn waits for its end. */
   flip?: Flip | null;
+  /**
+   * `arms` is a barge's deck, not the arms (`mast` then only sets when it turns upright): it is over the deck sooner, takes its time,
+   * comes down leaning a little and tips upright at the end.
+   */
+  deck?: boolean;
 };
 export type Flip = { from: number; to: number };
 /** The extra turn: when it may start and must be over (shares of the whole), and how long it takes, s. */
@@ -115,7 +122,7 @@ export function createBoosterPath(i: PathInput) {
   /** The height it falls from. */
   const top = H + (vh * th) / 2;
   /** Seconds at the plain clock: a steady fall at about the ship's own pace, plus the blast and the slow last stretch. A landing that waits hurries the clock. */
-  const duration = Math.max(3, 1.7 + top / 140);
+  const duration = i.deck ? Math.max(4.6, 2.8 + top / 125) : Math.max(3, 1.7 + top / 140);
   const T = duration, fallAt = [0.25 / T, 0.52] as const;
 
   // ---- sideways: the ship's drift dies away, sooner if the window's edge is near ----
@@ -132,7 +139,7 @@ export function createBoosterPath(i: PathInput) {
   const upAt = [Math.min(0.5, Math.max(0.3, low - 0.24)) * T, clamp(low, 0.55, 0.74) * T] as const;
   const settle = 0.8 * T;
   /** Over the arms by here: the rest of the way is straight down. */
-  const overAt = 0.62 * T;
+  const overAt = (i.deck ? 0.5 : 0.62) * T;
 
   // ---- the turns ----
   const va = i.va ?? 0;
@@ -162,8 +169,10 @@ export function createBoosterPath(i: PathInput) {
   const rock = (t: number) => riding(t) * (9 + 11 * Math.sin(beat * (t - flopAt[1])) + 2.5 * Math.sin(2.7 * beat * t));
   const slide = (t: number) => -riding(t) * u0 * (8 - 7 * Math.cos(beat * (t - flopAt[1])));
 
+  /** Toward the arms as it comes to rest; over a deck, a lean held on the way down and righted at the end. */
+  const tip = (t: number) => (i.deck ? -LEAN * seg(t, ...upAt) * (1 - seg(t, 0.84 * T, 0.98 * T)) : TIP * seg(t, settleAt, 0.9 * T) * (1 - seg(t, 0.91 * T, T)));
   const angleAt = (t: number) =>
-    a0 + va * 0.25 * coast(unit(t / 0.25)) + (flop - a1) * seg(t, ...flopAt) - flop * seg(t, ...upAt) + TIP * seg(t, settleAt, 0.9 * T) * (1 - seg(t, 0.91 * T, T)) + rock(t) + wobble(t);
+    a0 + va * 0.25 * coast(unit(t / 0.25)) + (flop - a1) * seg(t, ...flopAt) - flop * seg(t, ...upAt) + tip(t) + rock(t) + wobble(t);
 
   const at = (p: number): BoosterState => {
     const q = unit(p), t = q * T;
@@ -226,9 +235,9 @@ export function createBoosterPath(i: PathInput) {
     cue(flopAt[1], 'flipStop', couple(flopAt[1], -dir)),
     cue(upAt[0], 'right', couple(upAt[0], -dir)),
     cue(burnAt, 'burn', [{ u: -HALF_LEN, s: -5, ...way(burnAt, -0.5, -0.87) }, { u: -HALF_LEN, s: 5, ...way(burnAt, 0.5, -0.87) }]),
-    // the tip toward the arms
-    cue(settleAt, 'settle', couple(settleAt, 1)),
-    cue(T, 'catch', [{ u: 12.5, s: -8, ex: -1, ey: 0 }]),
+    // the tip toward the arms, or upright over the deck
+    cue(i.deck ? 0.84 * T : settleAt, 'settle', couple(i.deck ? 0.84 * T : settleAt, 1)),
+    ...(i.deck ? [] : [cue(T, 'catch', [{ u: 12.5, s: -8, ex: -1, ey: 0 }])]),
   ];
   // one more push from the left to get it over to the arms
   if (miss) cues.push(cue(0.83 * T, 'wobble', [{ u: 18.5, s: -6, ...way(0.83 * T, -1, 0) }, { u: -16.5, s: -7, ...way(0.83 * T, -1, 0) }]));

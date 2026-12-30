@@ -11,6 +11,7 @@ import type { Draw } from './draw';
 import type { Flight } from './flight';
 import type { Page } from './page';
 import type { Particles } from './particles';
+import type { SeaControl } from './sea';
 import type { VaporFx } from './vapor';
 
 export type Dbg = { __rocketTimeScale?: number; __rocket?: () => unknown; __shipWear?: (n: number) => void; __rocketTraceOn?: boolean; __rocketTrace?: number[][] };
@@ -40,6 +41,8 @@ export type Rig = {
   cnt: Count;
   loop: { last: number; raf: number };
   seq: PadHost;
+  /** The barge's sea by the pad's button (flight/sea). */
+  sea: SeaControl;
   /** Run the frame loop if it is not running. */
   start: () => void;
   geo: Geometry;

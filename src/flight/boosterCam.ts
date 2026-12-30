@@ -81,7 +81,7 @@ ${bell(-7.5)}${bell(7.5)}${bell(0)}
 </svg>`;
 
 /** The page's text that reaches right of `left`, in page coordinates. Read once as the porthole opens. */
-function textRight(left: number, pill: string): Box[] {
+export function textRight(left: number, pill: string): Box[] {
   const out: Box[] = [], range = document.createRange(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     const el = n.parentElement;

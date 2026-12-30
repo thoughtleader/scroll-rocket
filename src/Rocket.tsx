@@ -19,8 +19,10 @@ import { createDraw } from './flight/draw';
 import { createFlight } from './flight/flight';
 import { createInput } from './flight/input';
 import { createPage } from './flight/page';
+import { LOST_MS, createSats } from './flight/sats';
 import { PUFFS, createParticles } from './flight/particles';
 import type { Dbg, Rig } from './flight/rig';
+import { Sea, createSea } from './flight/sea';
 import { createVaporFx } from './flight/vapor';
 import { type PadHost, createPadHost } from './stage/padHost';
 
@@ -54,6 +56,8 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
   pad?: PadHost;
 }) {
   const layer = useRef<HTMLDivElement>(null);
+  // The barge's sea lies under the flight's own layer: it has a layer of its own, there only while there is a sea.
+  const [sea] = useState(createSea);
   const rocket = useRef<HTMLDivElement>(null);
   const flame = useRef<SVGGElement>(null);
   const plasma = useRef<SVGGElement>(null);
@@ -123,10 +127,11 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
 
     const boost = rim.current && ride.current && rideFlame.current && alone.current && aloneFlame.current
       ? { halo: rim.current, stack: ride.current, flame: rideFlame.current, fall: alone.current, fallFlame: aloneFlame.current } : null;
+    sea.use(now);
     // The parts, each built on the ones before it (they reach the later ones through the rig).
     const rig = {
       els: { layerEl, rocketEl, flameEl, plasmaEl, splashEl, clipEl, hullEl, boost, puffEls: puffEls.current },
-      docEl, at, openRef, pillRef, arrivedRef, blocked, dbg, time, now, logEv, ship, world, mind, vap, cnt, loop, seq, start: () => start(),
+      docEl, at, openRef, pillRef, arrivedRef, blocked, dbg, time, now, logEv, ship, world, mind, vap, cnt, loop, seq, sea, start: () => start(),
     } as Rig;
     const geo = (rig.geo = createGeometry({ ship, world, sky: scrollTarget, booster: () => seq.s.booster, stacked: () => seq.s.stacked }));
     const fx = (rig.fx = createParticles(rig));
@@ -137,7 +142,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
     const count = (rig.count = createCountdown(rig));
     const flight = (rig.flight = createFlight(rig));
     const booster = (rig.booster = createBooster(rig));
-    const crew = createCrew(rig), alien = createAlien(rig);
+    const crew = createCrew(rig), sats = createSats(rig), alien = createAlien(rig, sats);
     const input = createInput(rig);
     routed.current = () => input.navigated('route');
 
@@ -165,7 +170,9 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       booster.frame(t, dt);
       crew.frame();
       alien.frame(t);
-      if (ship.phase === 'chase') frameChase(t, dt);
+      sats.frame(t, dt, alien.busy());
+      // (a ship that has been hit is neither flown nor drawn: flight/sats ends its flight)
+      if (ship.phase === 'chase') { if (ship.lostT < 0) frameChase(t, dt); }
       else if (ship.phase === 'land') frameLand(t, dt);
       else framePad(t, dt);
       booster.flush(t);
@@ -173,11 +180,11 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       scrollTarget.arcs = seq.s.booster;
       scrollTarget.low = seq.s.booster ? arcLow(ship.ctl.ty0, rig.geo.catchY(), world.dims.vh) : 0;
       scrollTarget.near = ship.phase === 'chase' && ship.arc.s < 1 ? arcPlanet(ship.arc.s) : 1;
-      scrollTarget.flying = ship.phase === 'chase'; // the planet (ScrollTarget) is out only while the rocket chases it
+      scrollTarget.flying = ship.phase === 'chase' && !(ship.lostT >= 0 && t - ship.lostT > LOST_MS - 800); // the planet (ScrollTarget) is out only while the rocket chases it
       renderPuffs(t, dt);
-      if (ship.phase === 'pad' && !anyPuff() && !atmos.busy() && !fueling(t) && cnt.cd === 'idle' && !seq.s.pre && !seq.s.launchQueued && !booster.busy()) { layerEl.dataset.show = '0'; setShiver(false); drop3d(); alien.reset(); return; }
+      if (ship.phase === 'pad' && !anyPuff() && !atmos.busy() && !fueling(t) && cnt.cd === 'idle' && !seq.s.pre && !seq.s.launchQueued && !booster.busy()) { layerEl.dataset.show = '0'; setShiver(false); drop3d(); alien.reset(); sats.reset(); return; }
       // Staying out for good (idle 0) and drifting to a stop: nothing left to animate.
-      if (ship.phase === 'chase' && world.tune.idle <= 0 && ship.ctl.station && Math.abs(ship.vy) < 3 && Math.abs(ship.vx) < 3 && world.tune.orbit <= 0 && !anyPuff() && !ship.man && !seq.s.stacked && !booster.busy() && !alien.busy()) return;
+      if (ship.phase === 'chase' && world.tune.idle <= 0 && ship.ctl.station && Math.abs(ship.vy) < 3 && Math.abs(ship.vx) < 3 && world.tune.orbit <= 0 && !anyPuff() && !ship.man && !seq.s.stacked && !booster.busy() && !alien.busy() && !sats.busy()) return;
       loop.raf = requestAnimationFrame(frame);
     };
     const start = () => {
@@ -199,7 +206,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
     // What changes the pad from outside the flight: a launch queued on its work (the loop must be up to take it), and everything being
     // brought home at once (the window crossing a breakpoint) while the rocket is away.
     const unwatch = seq.watch((s, was) => {
-      if (s.snaps !== was.snaps) { booster.reset(); if (ship.phase !== 'pad') finishLand('pad reset'); }
+      if (s.snaps !== was.snaps) { booster.reset(); padDepth.near(); if (ship.phase !== 'pad') finishLand('pad reset'); }
       if (s.launchQueued && !was.launchQueued) start();
     });
 
@@ -233,6 +240,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       booster.reset();
       crew.dispose();
       alien.dispose();
+      sats.dispose();
       if (!padRef.current) seq.dispose();
       docEl.removeAttribute('data-rocket-flying');
       docEl.removeAttribute('data-rocket-fuel');
@@ -242,9 +250,11 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       padSync.current = null;
       delete dbg.__rocket;
     };
-  }, []);
+  }, [sea]);
 
   return (
+    <>
+    {hasBooster && <Sea sea={sea} />}
     <div ref={layer} className="rocket-layer" aria-hidden="true" data-show="0">
       <div ref={rocket} className="rocket" data-hit="0" data-r3d="0">
         <svg viewBox="0 0 24 40" focusable="false">
@@ -260,5 +270,6 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       <div ref={clip} className="rocket__clip"><div ref={splash} className="rocket__splash" /></div>
       {Array.from({ length: PUFFS }, (_, i) => <span key={i} ref={(e) => { puffEls.current[i] = e; }} className="rocket__puff" />)}
     </div>
+    </>
   );
 }

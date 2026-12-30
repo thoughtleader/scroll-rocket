@@ -8,12 +8,13 @@ import { BOOSTER_OUTLINE, BoosterBody, RocketFlame } from '../RocketArt';
 import { scrollTarget } from '../ScrollTarget';
 import type { BoosterFrame } from '../booster3d';
 import { type BoosterPath, type PathInput, PIVOT_GAP, REACH, boosterFromShip, catchPose, createBoosterClock, createBoosterPath, cuePuffs, staging } from '../core/boosterPath';
-import { extrasOn, nearMiss } from '../core/extras';
-import { clamp, lerp, wrap } from '../core/math';
+import { bargePlan, extrasOn, nearMiss } from '../core/extras';
+import { clamp, lerp, smooth, wrap } from '../core/math';
 import { mustStage, stagingY } from '../core/pad';
 import { ARMS_CATCH_Y, STACK } from '../core/scene';
+import { seaRoom } from '../core/sea';
 import type { Space3D } from '../planet3d';
-import { createBoosterCam } from './boosterCam';
+import { createBoosterCam, textRight } from './boosterCam';
 import type { Rig } from './rig';
 
 /** Units of the art from the ship's reference point (y 14.6) down to the booster's bells, and the booster's own length. */
@@ -59,12 +60,12 @@ const flameAt = (sx: number, sy: number) => `translate(12 28) scale(${sx.toFixed
 export type ShipLook = { a: number; shade: number; th: number; sx: number; sy: number; op: number };
 
 export function createBooster(r: Rig) {
-  const { ship, world, seq, geo, docEl } = r;
+  const { ship, world, seq, geo, docEl, sea } = r;
   const els = r.els.boost;
   const cam = createBoosterCam(r);
   const fins = (g: Element, phi: number) => g.querySelector('.rocket__bfins')?.setAttribute('transform', `translate(12 0) scale(${Math.cos((phi * Math.PI) / 180).toFixed(3)} 1) translate(-12 0)`);
   /** The flight home: what it parted with, its path and clock, and the puffs of the stretch just covered. */
-  let fall: null | { from: Omit<PathInput, 'arms' | 'mast'>; z: number; key: string; path: BoosterPath; clock: ReturnType<typeof createBoosterClock>; puffs: ReturnType<typeof cuePuffs> } = null;
+  let fall: null | { from: Omit<PathInput, 'arms' | 'mast'>; z: number; sea: boolean; key: string; path: BoosterPath; clock: ReturnType<typeof createBoosterClock>; puffs: ReturnType<typeof cuePuffs> } = null;
   /** When it is to part (throttling down until then; -1: not yet) and when it did. */
   let partAt = -1, partedAt = -Infinity;
   let look: ShipLook = { a: 0, shade: 0, th: 0, sx: 1, sy: 1, op: 1 };
@@ -85,7 +86,7 @@ export function createBooster(r: Rig) {
     gl?.setBooster(f, later);
   };
   const drop = () => { fall = null; hideAlone(); send(scrollTarget.gl, null); };
-  const reset = () => { partAt = -1; partedAt = -Infinity; ride(false); cam.snap(); drop(); };
+  const reset = () => { partAt = -1; partedAt = -Infinity; ride(false); cam.snap(); drop(); sea.drop(); };
   /** px per unit of the art at the ship's present size. */
   const unit = () => (world.tune.size / 24) * ship.sCur * ship.zK;
 
@@ -134,13 +135,20 @@ export function createBooster(r: Rig) {
     }
     ride(false);
     if (!fall) { send(gl, null, later); return; }
-    const b = fall.path.at(fall.clock.p);
-    cam.show(t, b, fall.path, fall.clock);
+    let b = fall.path.at(fall.clock.p);
+    // The camera looks down on the arms: not at sea.
+    if (!fall.sea) cam.show(t, b, fall.path, fall.clock);
+    const ground = (fall.sea && sea.rest()?.deck) || geo.artY(GROUND_Y);
+    if (fall.sea) {
+      // the path ends on the barge at rest: the last of it takes up the swell, so it touches down on the deck as it is
+      const rest = sea.rest(), deck = sea.deck(), k = smooth(clamp((fall.clock.p - 0.8) / 0.2, 0, 1));
+      if (rest && deck) b = { ...b, x: b.x + (deck.x - rest.x) * k, y: b.y + (deck.y - rest.y) * k, a: b.a + deck.a * k };
+    }
     if (gl) {
       hideAlone();
       send(gl, {
         stacked: false, x: b.x, y: b.y, u: b.u, a: b.a, z: b.z, roll: b.roll, finFold: 0, finTilt: b.tilt,
-        throttle: b.throttle, spread: b.spread, flash: staging(since(t)).flash, shade: b.shade, t: t / 1000, puffs: fall.puffs, ground: geo.artY(GROUND_Y),
+        throttle: b.throttle, spread: b.spread, flash: staging(since(t)).flash, shade: b.shade, t: t / 1000, puffs: fall.puffs, ground,
       }, later);
       return;
     }
@@ -159,10 +167,20 @@ export function createBooster(r: Rig) {
   };
 
   /** The way home from where it parted to where the arms are now (the pill may still be making room for the tower). */
-  const pathTo = (from: Omit<PathInput, 'arms' | 'mast'>, z: number) => {
-    const pose = catchPose(geo.farX(), geo.farY, geo.padUnit() * world.far);
+  const pathTo = (from: Omit<PathInput, 'arms' | 'mast'>, z: number, atSea: boolean) => {
+    const rest = atSea ? sea.rest() : null;
+    // At sea there is no mast: one far off to the right only sets how high above the deck it is upright.
+    const pose = rest ? { arms: { x: rest.x, y: rest.y, u: rest.u }, mast: { x: docEl.clientWidth + 400, top: rest.y - 70 } } : catchPose(geo.farX(), geo.farY, geo.padUnit() * world.far);
     const key = `${pose.arms.x.toFixed(0)} ${pose.arms.y.toFixed(1)} ${pose.arms.u.toFixed(3)}`;
-    return { key, make: () => createBoosterPath({ ...from, arms: { ...pose.arms, z }, mast: pose.mast }) };
+    return { key, make: () => createBoosterPath({ ...from, arms: { ...pose.arms, z }, mast: pose.mast, deck: !!rest }) };
+  };
+
+  /** Where the sea goes now (null: there is no room for it). */
+  const room = () => {
+    const sel = r.at.current.pill, pill = document.querySelector(sel);
+    if (!pill) return null;
+    const strip = scrollTarget.glLeft;
+    return seaRoom(docEl.clientWidth, strip, pill.getBoundingClientRect().left, textRight(strip, sel).map((q) => q.r));
   };
 
   const part = (t: number) => {
@@ -171,18 +189,24 @@ export function createBooster(r: Rig) {
     // It never coasts up past where the ship is heading: in a short window it would otherwise fly over the ship and hide it.
     // (23.5u is the path's own headroom under `top`.)
     const rise = Math.max(24 * at.u, ship.y - ship.ctl.ty - 4 * at.u);
+    // To the barge on some flights: never under a trace harness or reduced motion, and only with room for a sea.
+    const place = extrasOn() && !r.blocked() && !sea.busy() ? room() : null;
+    const atSea = bargePlan.take(world.tune.barge, !!place) && !!place;
+    if (atSea) sea.call(room, place, geo.padUnit(), getComputedStyle(docEl).getPropertyValue('--booster-wear').trim());
+    const miss = extrasOn() ? nearMiss(world.tune.nearMiss) : (0 as const);
     const from = {
       ...at,
       roll: r.draw.art.phi, shade: look.shade, z: ship.zR,
-      miss: extrasOn() ? nearMiss(world.tune.nearMiss) : (0 as const),
+      miss: atSea ? (0 as const) : miss,
       bounds: { left: scrollTarget.glLeft, right: docEl.clientWidth, top: Math.max(0, at.y - 23.5 * at.u - rise), bottom: innerHeight },
     };
-    const way = pathTo(from, ship.zN), path = way.make(), clock = createBoosterClock();
+    const way = pathTo(from, ship.zN, atSea), path = way.make(), clock = createBoosterClock();
+    if (atSea) sea.expect((path.duration * 1000 * world.tune.homePace) / 100);
     const { p0, p1 } = clock.step(0, 1, path.duration);
-    fall = { from, z: ship.zN, key: way.key, path, clock, puffs: path.cuesBetween(p0, p1).flatMap((c) => cuePuffs(c, path.at(clock.p))) };
+    fall = { from, z: ship.zN, sea: atSea, key: way.key, path, clock, puffs: path.cuesBetween(p0, p1).flatMap((c) => cuePuffs(c, path.at(clock.p))) };
     partAt = -1; partedAt = t;
     ride(false);
-    seq.send({ type: 'staged' });
+    seq.send({ type: 'staged', to: atSea ? 'barge' : undefined });
     r.fx.burst(t, ship.x, ship.y + (28 - 14.6) * unit(), 8, 90, 16);
     r.logEv(t, 'staging: the booster parts');
   };
@@ -202,13 +226,19 @@ export function createBooster(r: Rig) {
       return;
     }
     if (!fall) return;
-    if (seq.s.boosterAt !== 'flight') { cam.snap(); drop(); return; }
+    if (seq.s.boosterAt !== 'flight') { if (fall.sea) sea.drop(); cam.snap(); drop(); return; }
+    // The window lost its room for the sea on the way: the booster is away all the same.
+    if (fall.sea && !sea.busy()) { seq.send({ type: 'boosterLanded' }); drop(); return; }
     r.page.measurePad();
-    const way = pathTo(fall.from, fall.z);
+    const way = pathTo(fall.from, fall.z, fall.sea);
     if (way.key !== fall.key) { fall.key = way.key; fall.path = way.make(); }
-    const { p0, p1 } = fall.clock.step(dt, seq.s.rate / (world.tune.homePace / 100), fall.path.duration);
+    // Nothing hurries a landing at sea.
+    const { p0, p1 } = fall.clock.step(dt, (fall.sea ? 1 : seq.s.rate) / (world.tune.homePace / 100), fall.path.duration);
     fall.puffs = fall.path.cuesBetween(p0, p1).flatMap((c) => cuePuffs(c, fall!.path.at(fall!.clock.p)));
-    if (fall.clock.p >= 1) { cam.caught(fall.path); seq.send({ type: 'boosterCaught' }); drop(); }
+    if (fall.clock.p < 1) return;
+    if (fall.sea) { sea.land(); seq.send({ type: 'boosterLanded' }); }
+    else { cam.caught(fall.path); seq.send({ type: 'boosterCaught' }); }
+    drop();
   };
   /**
    * A press at a window point: on the falling booster (a forgiving 68 px round it: it moves) it turns over once more before its landing burn, once a
@@ -221,14 +251,16 @@ export function createBooster(r: Rig) {
     const flip = fall.path.flipFrom(fall.clock.p);
     if (!flip) return;
     fall.from.flip = flip;
-    fall.path = pathTo(fall.from, fall.z).make();
+    fall.path = pathTo(fall.from, fall.z, fall.sea).make();
     r.logEv(r.now(), 'booster: one more flip');
   };
   // Dev checks only: where the falling booster is and which extras it has.
   if (process.env.NODE_ENV !== 'production') (window as unknown as { __booster?: () => unknown }).__booster = () =>
     fall && { ...fall.path.at(fall.clock.p), p: fall.clock.p, duration: fall.path.duration, miss: fall.from.miss, flip: fall.from.flip ?? null };
+  // Dev checks only: the next booster goes to the barge.
+  if (process.env.NODE_ENV !== 'production') (window as unknown as { __barge?: { next(): void } }).__barge = { next: () => bargePlan.next() };
   /** After the ship has moved: a frame it was not drawn in still shows the booster on its way. */
   const flush = (t: number) => { if (fall && shownAt !== t) show(t); };
-  return { frame, show, flush, lit, ceiling, reset, press, busy: () => !!fall };
+  return { frame, show, flush, lit, ceiling, reset, press, busy: () => !!fall, since };
 }
 export type Booster = ReturnType<typeof createBooster>;

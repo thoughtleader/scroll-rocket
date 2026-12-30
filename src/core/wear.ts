@@ -40,6 +40,8 @@ export const MARKS: readonly Mark[] = Array.from({ length: WEAR_MAX }, (_, k) =>
  */
 export function wearStep(n: number, limit: number, s: PadState, was: PadState) {
   if (limit <= 0) return 0;
+  // It left on the barge: the one the truck brings next is new.
+  if (s.boosterAt === 'none' && was.boosterAt === 'flight') return 0;
   if (s.boosterAt === 'arms' && was.boosterAt !== 'arms') return Math.min(limit, n + 1);
   const brought = s.snaps !== was.snaps || (s.work === 'restack' && was.work !== 'restack') || (s.boosterAt === 'none' && was.boosterAt !== 'none');
   return brought && n >= limit ? 0 : n;

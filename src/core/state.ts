@@ -30,11 +30,13 @@ export type Dims = {
   towerL: number;
 };
 
-export type World = Tuned & { dims: Dims; eligible: boolean; lastMeasure: number; far: number };
+export type World = Tuned & { dims: Dims; eligible: boolean; lastMeasure: number; far: number;
+  /** How far the view has come in on the pad at a launch (1: not at all): everything there is drawn this much bigger, about the pad's foot. */
+  zoom: number };
 export const createWorld = (vh: number, cw: number, sh: number): World => ({
   tune: { ...DEFAULTS } as Tune, r3dCfg: 1, r3dBankCfg: 1, r3dDepthCfg: 1, r3dScaleCfg: 1, r3dPark: 0.55, r3dFloor: 12, r3dFadeCfg: 0,
   /** How far off the pad looks: its size as a share of its size close by (flight/padDepth). */
-  far: 1,
+  far: 1, zoom: 1,
   dims: { vh, cw, sh, arrow: 0, room: 0, pad: { x: 0, y: 0, g: 20, ok: false }, pill: { l: 0, t: 0, r: 0, ok: false }, towerL: 0 },
   eligible: false, lastMeasure: -1e9,
 });
@@ -42,12 +44,12 @@ export const createWorld = (vh: number, cw: number, sh: number): World => ({
 /** The ship: where it is, what it is doing and what its engines were asked for. The flight physics works on this and nothing else of its own. */
 export const createShip = () => ({
   phase: 'pad' as 'pad' | 'chase' | 'land', stage: 'flop' as 'flop' | 'flip' | 'bounce',
-  x: 0, y: 0, vx: 0, vy: 0, ang: 0, angV: 0, sCur: 1, liftT: -1, launchT: -1e9, acc: 0, rising: false, goAround: false, inLane: false, thrNow: 0, plasmaCur: 0, scorch: 0, scorchTo: 0,
+  x: 0, y: 0, vx: 0, vy: 0, ang: 0, angV: 0, sCur: 1, liftT: -1, launchT: -1e9, acc: 0, rising: false, goAround: false, inLane: false, thrNow: 0, plasmaCur: 0, scorch: 0, scorchTo: 0, visited: false, lostT: -1, poise: 0 as 0 | 1, poiseK: 0,
   // coming home
   landWanted: false, landWhy: 'idle', landQuick: false, homing: false, holdY: -1, x0: 0, y0: 0, yFlip: 0, vTerm: 600, landT: 0, anchorY: 0, bounceT: 0, touched: false, stowWaitT: -1,
   man: null as Man | null, manCount: 0, fxNow: NO_FX, jinkT: -1e9, near: 0,
   // The shy sidestep: the home point shifts (eased) away from a resting cursor and stays there; one sidestep per cooldown.
-  shyOff: 0, shyTgt: 0, shyCool: -1e9, Tact: 0, Rx: 0, Ry: 0, rcsT: { r: -1e9 },
+  shyOff: 0, shyTgt: 0, shyCool: -1e9, Tact: 0, Rx: 0, Ry: 0, rcsT: { r: -1e9 }, trailT: -1e9, homeAskT: -1e9,
   // The propellant budget: it burns, then coasts. One axis is a little state machine: 0 coast, 1 main burn, 2 braking burn.
   bAx: { m: 0, dir: 0, vc: 0, a: 0, endT: -1e9 } as Ax, bAy: { m: 0, dir: 0, vc: 0, a: 0, endT: -1e9 } as Ax,
   // Every burn is logged [clock ms, axis, kind]; dv is the propellant used (px/s of velocity change, main engine included).

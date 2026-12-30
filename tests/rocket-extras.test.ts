@@ -30,6 +30,21 @@ describe('saucer', () => {
     expect(plan.due).toBe(false);
   });
 
+  it('comes on any flight, the first too, once the ship has been round the planet enough, and still only once', () => {
+    const plan = createAlienPlan(() => 0.99);
+    plan.liftoff(25);
+    plan.orbits(3, 25);
+    expect(plan.due).toBe(false);
+    plan.orbits(4, 25);
+    expect(plan.due).toBe(true);
+    plan.spend();
+    plan.orbits(9, 25);
+    expect(plan.due).toBe(false);
+    plan.liftoff(25);
+    plan.orbits(4, 0);
+    expect(plan.due).toBe(false);
+  });
+
   it('keeps away with the slider at 0', () => {
     const plan = createAlienPlan(() => 0);
     plan.liftoff(0);

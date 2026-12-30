@@ -4,6 +4,12 @@ A small rocket that stands on a button in the corner of a page. A truck brings i
 parts and flies back to be caught by the launch tower, and the ship goes into orbit round a ringed planet that stands in for the scrollbar. Then it
 comes home, belly first, flips and lands on the button.
 
+A few clouds drift over the pad the whole time. A ship that has been in orbit a good while turns upright, opens its nose and lets out three
+or four satellites; rocks are pulled into their orbit and break them up, and the pieces stay there and can hit more, the ship included (a new
+one is then brought to the pad). Now and then a white visitor turns up, tries its beam on the ship, a satellite or a moon, and leaves when you
+go for it. Some boosters land on a barge at sea beside the button, where there is room for one. When the ship heads home the planet gathers
+in what goes round it and leaves the way it came.
+
 React components, with three.js for the 3D drawing and plain SVG under it. It is a decoration with a button under it: your button keeps
 doing whatever it does.
 
@@ -99,14 +105,16 @@ The rocket's behaviour is read from custom properties on `:root`. None has to be
 | `--rocket-hover-dwell` | 2500 | ms the pointer rests on the button before the countdown |
 | `--rocket-stiff`, `--rocket-damp` | 12, 4.5 | the spring that chases the planet |
 | `--rocket-smoke` | 1 | smoke, 0 for none |
-| `--rocket-crew`, `--rocket-alien` | 50, 25 | chance in percent of a pad visitor and of a saucer (it tries its beam on a ship in orbit; the ship gets away) |
+| `--rocket-crew`, `--rocket-alien` | 50, 25 | chance in percent of a pad visitor and of the visitor in orbit (it tries its beam on the ship, a satellite or a moon; the ship gets away) |
+| `--rocket-barge` | 35 | boosters in 100 that land on the barge at sea (never the first; only where there is room for the sea) |
+| `--rocket-launch-zoom` | 1 | how far the view comes in on the stack at ignition (1: not at all) |
 | `--rocket-stage-at` | 4000ms | how long after liftoff the ship parts from the booster: longer is a slower, heavier climb |
 | `--rocket-stage-up` | 225 | how high above the pad they part, px |
 | `--rocket-pad-far` | 0.55 | how small the pad looks from high up (1: it never recedes) |
 | `--rocket-swell` | 0.7 | how much bigger the rocket gets halfway up, where its arc swings toward you |
 | `--rocket-lean` | 5 | how far the whole stack leans over once past the tower, degrees |
 | `--rocket-bow` | 75 | how far out the ship alone curves on its way to the planet, px |
-| `--rocket-atmos` | 1 | launch smoke, clouds and the shimmer the engines send through them, 0 for none |
+| `--rocket-atmos` | 1 | the clouds over the pad, launch smoke and the shimmer the engines send through them, 0 for none |
 | `--rocket-reuse` | 5 | catches before a clean booster |
 | `--rocket-nearmiss` | 20 | catches in 100 that nearly miss |
 | `--rocket-cam` | 0 | 1 opens a camera view beside the falling booster on hover |

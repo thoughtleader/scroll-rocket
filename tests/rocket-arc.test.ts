@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { rocketRollArt } from '../src/RocketArt';
-import { arcClimb, arcCruise, arcPlanet, arcRoll, arcSize, cruisePush, cruiseTime, PART_AT, PLANET_FROM, planetSize, planetWay, rollRate, rollStep } from '../src/core/arc';
+import { arcClimb, arcCruise, arcPlanet, arcRoll, arcSize, cruisePush, cruiseTime, LEAVE_HOLD, PART_AT, PLANET_FROM, planetLeave, planetSize, planetWay, rollRate, rollStep } from '../src/core/arc';
 import { CLOUDS, CLOUD_SWEEP, cloudsLeft, farAt, seen, type View } from '../src/core/view';
 
 /** The launch seen as half a circle (core/arc.ts). */
@@ -89,5 +89,21 @@ describe('the two sides of the ship', () => {
     expect(Math.min(...xs(180))).toBeCloseTo(6, 1); expect(Math.max(...xs(180))).toBeCloseTo(18, 1);
     expect(rocketRollArt(180).fins.filter((f) => f.d).every((f) => f.steel)).toBe(true);
     expect(rocketRollArt(0).fins.some((f) => f.steel)).toBe(false);
+  });
+});
+
+describe('the planet leaving', () => {
+  it('starts from its place, holds while its things are gathered in, then goes up and out still a disc, never back down', () => {
+    const y = 420, r = 46, at = (k: number) => planetLeave(k, y, r);
+    expect(at(1)).toEqual({ x: 0, y: 0, size: 1 });
+    // the hold: a few px and a few percent at most
+    for (let k = 1; k >= 1 - LEAVE_HOLD; k -= 0.02) { expect(Math.abs(at(k).y)).toBeLessThan(4); expect(at(k).size).toBeGreaterThan(0.99); }
+    // from there on only up and smaller
+    let last = at(1 - LEAVE_HOLD);
+    for (let k = 1 - LEAVE_HOLD - 0.02; k >= 0; k -= 0.02) { const n = at(k); expect(n.y).toBeLessThanOrEqual(last.y + 1e-9); expect(n.size).toBeLessThanOrEqual(last.size + 1e-9); last = n; }
+    // out over the top of the window, ring and all, and not a dot
+    const gone = at(0);
+    expect(y + gone.y + 1.56 * r * gone.size).toBeLessThan(0);
+    expect(gone.size).toBeGreaterThan(0.25);
   });
 });
