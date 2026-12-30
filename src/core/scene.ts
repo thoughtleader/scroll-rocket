@@ -93,16 +93,24 @@ const roll = (p: number) => p * p * p * (p * (p * 6 - 15) + 10);
 const visit = (t: number, off: number, drive: Span, leave: Span) => (t < drive[1] ? lerp(off, 0, roll(at(t, drive))) : t < leave[0] ? 0 : lerp(0, off, roll(at(t, leave))));
 const road = (t: number, out: Span, back: Span) => ease(t, out) * (1 - ease(t, back));
 
+/**
+ * What the arms give under a caught booster as they take its weight: this far on the screen, however small the pad is drawn (`far`, 1 near),
+ * but never more than GIVE_MOST of it at the pad's own size, so that a tiny far pad does not buckle. In units, for `u` px of them on the pad.
+ */
+const GIVE_PX = 2.5, GIVE_MOST = 4.5;
+export const giveFor = (u: number, far: number) => Math.min(GIVE_PX / far, GIVE_MOST) / u;
+
 /** The one table. Each piece of work: its whole length, when the load changes hands, and the windows of its moves (ms). */
 export const WORK = {
   delivery: { ms: 1160, hand: 640, roadOut: [0, 220], drive: [30, 570], leave: [640, 1000], roadIn: [940, 1160] },
-  clear: { ms: 1960, hand: 1320, roadOut: [40, 240], drive: [100, 620], lower: [560, 1320], release: [1320, 1540], leave: [1460, 1900], roadIn: [1760, 1960] },
+  // the arms give under the booster and take it back up, heavily damped, and only then lower it
+  clear: { ms: 1960, hand: 1320, roadOut: [40, 240], drive: [100, 620], yields: [0, 130], settles: [130, 480], lower: [560, 1320], release: [1320, 1540], leave: [1460, 1900], roadIn: [1760, 1960] },
   // the booster rolls in under the ship at the height it will stand at: neither moves up or down
   restack: { ms: 1180, hand: 700, roadOut: [80, 260], drive: [100, 640], leave: [720, 1080], roadIn: [980, 1180], release: [700, 940] },
 } as const satisfies Record<PadWork, { ms: number; hand: number } & Record<string, number | Span>>;
 
-/** The pose `ms` into a piece of work; `off` is how far right of the pad the truck is out of sight. */
-export function workPose(work: PadWork, ms: number, off: number): Pose {
+/** The pose `ms` into a piece of work; `off` is how far right of the pad the truck is out of sight, `give` the arms' under a caught booster. */
+export function workPose(work: PadWork, ms: number, off: number, give = giveFor(1 / px(1), 1)): Pose {
   if (work === 'delivery') {
     const T = WORK.delivery, truckX = visit(ms, off, T.drive, T.leave);
     const x = ms < T.drive[1] ? truckX : 0;
@@ -110,7 +118,8 @@ export function workPose(work: PadWork, ms: number, off: number): Pose {
   }
   if (work === 'clear') {
     const T = WORK.clear, truckX = visit(ms, off, T.drive, T.leave);
-    const h = lerp(HOLD, BED, ease(ms, T.lower));
+    // (down and back to the catch's height, never above it: the carriage is at the top of the mast there)
+    const h = lerp(HOLD, BED, ease(ms, T.lower)) - give * (ease(ms, T.yields) - ease(ms, T.settles));
     const held = ms < T.release[0];
     return {
       ...EMPTY, truckX, truckShown: ms > T.drive[0] && ms < T.leave[1] ? 1 : 0, deck: road(ms, T.roadOut, T.roadIn),

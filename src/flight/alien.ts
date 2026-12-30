@@ -189,7 +189,7 @@ export function createAlien(r: Rig, sats: Sats | null = null, rand: () => number
         // What the beam does to the ship: held back and shuddering, then away on its engine, then its own pace again.
         if (v.step === 0 && u >= BEAM.held) { v.step = 1; orbitTug(ship.orbit, -0.6); ship.jinkT = t; r.logEv(t, 'the visitor has the ship in its beam'); }
         else if (v.step === 1 && u >= BEAM.away) { v.step = 2; v.post = { x: f.x, y: f.y }; orbitTug(ship.orbit, 1.3); ship.jinkT = t; r.logEv(t, 'the ship breaks away'); }
-        else if (v.step === 2 && u >= BEAM.off + 0.8) { v.step = 3; orbitTug(ship.orbit, 0); }
+        else if (v.step === 2 && u >= BEAM.off + 0.8) { v.step = 3; orbitTug(ship.orbit, 0); scrollTarget.stow.escapes++; }
       }
     }
     if (!f) { reset(); return; }

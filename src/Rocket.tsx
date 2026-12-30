@@ -19,6 +19,7 @@ import { createDraw } from './flight/draw';
 import { createFlight } from './flight/flight';
 import { createInput } from './flight/input';
 import { createPage } from './flight/page';
+import { stepTouches } from './flight/touches';
 import { LOST_MS, createSats } from './flight/sats';
 import { PUFFS, createParticles } from './flight/particles';
 import type { Dbg, Rig } from './flight/rig';
@@ -171,6 +172,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       crew.frame();
       alien.frame(t);
       sats.frame(t, dt, alien.busy());
+      stepTouches(rig, t); // before the ship is drawn, so the probe's puffs go out in the same frame
       // (a ship that has been hit is neither flown nor drawn: flight/sats ends its flight)
       if (ship.phase === 'chase') { if (ship.lostT < 0) frameChase(t, dt); }
       else if (ship.phase === 'land') frameLand(t, dt);

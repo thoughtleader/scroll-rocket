@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  PIVOT_GAP, boosterFromShip, catchPose, createBoosterClock, createBoosterPath, extents, staging, type PathInput,
+  PIVOT_GAP, boosterFromShip, catchPose, createBoosterClock, createBoosterPath, STAGING, extents, staging, ventPuffs, type PathInput,
 } from '../src/core/boosterPath';
 
 // A 1440 x 900 window: the pad on the Chat button, the right-hand strip, the ship at its flight size (1 px per unit).
@@ -163,5 +163,27 @@ describe('the booster’s phases and clock', () => {
     expect(staging(0.2)).toMatchObject({ spread: 0, ship: 1, flash: 0 });
     // the path picks the booster's throttle up where staging leaves it
     expect(path.at(0).throttle).toBeCloseTo(staging(0).throttle, 6);
+  });
+
+  it('vents two jets out of the ring sides before they part, carried along with the ship and gone in under 0.4 s', () => {
+    const [left, right] = ventPuffs({ x: 500, y: 300, vx: 12, vy: -200, a: 0, u: 1 });
+    // one a side of the hull, level with each other, well under the ship's pivot and above the booster's middle
+    expect([left.x, right.x]).toEqual([494, 506]);
+    expect(left.y).toBe(right.y);
+    expect(left.y).toBeGreaterThan(300);
+    expect(left.y).toBeLessThan(300 + PIVOT_GAP);
+    // blown apart, and both climbing as the ship does
+    expect(left.vx).toBeLessThan(12);
+    expect(right.vx - 12).toBeCloseTo(12 - left.vx, 6);
+    expect([left.vy, right.vy]).toEqual([-200, -200]);
+    // with the stack laid over they still leave square to the hull
+    const [l, r] = ventPuffs({ x: 500, y: 300, vx: 0, vy: 0, a: 90, u: 1 });
+    expect(r.vx).toBeCloseTo(0, 6);
+    expect(r.vy).toBeGreaterThan(0);
+    expect(l.vy).toBeLessThan(0);
+    // every shot is before the parting and the last is out well within 0.4 s of the first
+    const first = STAGING.vent[0], last = STAGING.vent[STAGING.vent.length - 1];
+    expect(last).toBeLessThan(0);
+    expect(last - first + left.life).toBeLessThan(0.4);
   });
 });

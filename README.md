@@ -10,6 +10,9 @@ one is then brought to the pad). A white visitor that tries its beam on the ship
 `--rocket-alien`. Some boosters land on a barge at sea beside the button, where there is room for one. When the ship heads home the planet gathers
 in what goes round it and leaves the way it came.
 
+Smaller things: the tower's arms give a little under the caught booster, two jets vent from the staging ring before the parting, the ship
+holds dark for a beat before its braking burn, and every flight home leaves a pale mark of its own on the tiles.
+
 React components, with three.js for the 3D drawing and plain SVG under it. It is a decoration with a button under it: your button keeps
 doing whatever it does.
 
@@ -31,7 +34,7 @@ Use a window at least 768px wide with a mouse, then:
 - press the button to open the demo's panel: the rocket is brought home at once;
 - click the rocket in flight, click one of the planet's moons, or drag the planet to scroll.
 
-Add `?bare` to the address to see the rocket on the button alone, without booster and truck.
+Add `?bare` to the address to see the rocket on the button alone, without booster and truck. Add `?long` for a page ten times as long.
 
 Other scripts: `npm test`, `npm run typecheck`, `npm run build` (the demo, into `dist/`).
 

@@ -141,8 +141,8 @@ export function createFlight(r: Rig) {
       }
     }
     ship.angVPrev = ship.angV;
-    // It turns on its thrusters: end for end to brake, and a little at the start and the end of an orbit change.
-    if (ship.orbit.on && t - ship.rcsT.r > 160 && ((ship.orbit.burn > 1.3 && ship.orbit.burn < 1.7) || (ship.orbit.burn > 0 && ship.orbit.burn < 0.4) || (ship.orbit.flip > 0 && ship.orbit.flip < 1) || (ship.poiseK > 0 && ship.poiseK < 1))) {
+    // It turns on its thrusters: end for end to brake (a burst to start the turn and one to stop it, nothing between), and a little at the start and the end of an orbit change.
+    if (ship.orbit.on && t - ship.rcsT.r > 160 && ((ship.orbit.burn > 1.3 && ship.orbit.burn < 1.7) || (ship.orbit.burn > 0 && ship.orbit.burn < 0.4) || (ship.orbit.flip > 0 && ship.orbit.flip < 0.3) || (ship.orbit.flip > 0.7 && ship.orbit.flip < 1) || (ship.poiseK > 0 && ship.poiseK < 1))) {
       ship.rcsT.r = t;
       // (turning end for end, or upright and back: one way to start the turn, the other to stop it)
       const f = ship.orbit.flip, q = ship.poiseK, sp = (q > 0 && q < 1 ? (q < 0.5) === (ship.poise === 1) : f > 0 && f < 1 ? (f < 0.5) === (ship.orbit.tail === 1) : ship.orbit.burn > 1) ? 1 : -1, hv = headVec();

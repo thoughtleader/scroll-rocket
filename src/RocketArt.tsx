@@ -1,5 +1,6 @@
 import { type ReactNode, useId } from 'react';
 import { BoosterWear } from './BoosterWear';
+import { type Scar, scarRows, shipScars } from './core/wear';
 
 /**
  * The rocket's drawing, one place for both of its lives: the host's resting icon and the
@@ -32,32 +33,32 @@ function Steel({ id, x0, x1 }: { id: string; x0: number; x1: number }) {
   );
 }
 
-/**
- * What its flights home have left on the tiles facing us (the 3D hull paints the like, rocketParts3d scorch): streaks down its length, most of them toward the nose, ash white
- * and grey. A streak is [x, top, bottom, half width]; it comes in over flight `k` + 1 (--ship-wear, 0 to 3).
- */
-const SCORCH: { k: number; tone: 'ash' | 'grey'; alpha: number; at: [number, number, number, number] }[] = [
-  { k: 0, tone: 'ash', alpha: 0.5, at: [11.4, 2.4, 7.2, 1] }, { k: 0, tone: 'grey', alpha: 0.65, at: [9, 4.5, 12.5, 0.45] },
-  { k: 0, tone: 'grey', alpha: 0.6, at: [15.2, 6.5, 17, 0.45] }, { k: 0, tone: 'grey', alpha: 0.6, at: [8.1, 10, 18, 0.35] },
-  { k: 1, tone: 'ash', alpha: 0.45, at: [14, 3.8, 8.6, 0.5] }, { k: 1, tone: 'grey', alpha: 0.6, at: [10.4, 15.2, 21.5, 0.45] },
-  { k: 1, tone: 'grey', alpha: 0.6, at: [13.6, 15.5, 23, 0.4] }, { k: 1, tone: 'grey', alpha: 0.55, at: [16.6, 9, 15.5, 0.35] },
-  { k: 2, tone: 'ash', alpha: 0.4, at: [9.9, 6.2, 10.2, 0.45] }, { k: 2, tone: 'grey', alpha: 0.55, at: [7.3, 13, 21, 0.35] },
-  { k: 2, tone: 'grey', alpha: 0.5, at: [12.2, 4.2, 8.8, 0.4] }, { k: 2, tone: 'grey', alpha: 0.5, at: [15.9, 18, 24.5, 0.35] },
-];
-/** A streak's outline: a hair at its head, widest two thirds of the way down, kept inside the hull's own outline. */
-function streakPath([x, top, bottom, half]: [number, number, number, number]) {
-  const rows = [0, 0.3, 0.68, 1].map((t, i) => { const y = top + (bottom - top) * t, w = half * [0.15, 0.7, 1, 0.45][i], R = hullR(y) - 0.25; return [y, Math.max(12 - R, x - w), Math.min(12 + R, x + w)]; });
+/** A mark's outline, kept inside the hull's own. */
+function scarPath(m: Scar) {
+  const rows = scarRows(m).map(([y, x, w]) => { const R = hullR(y) - 0.25, in_ = (v: number) => Math.max(12 - R, Math.min(12 + R, v)); return [y, in_(x - w), in_(x + w)]; });
   return `M${[...rows.map(([y, l]) => `${f2(l)} ${f2(y)}`), ...rows.slice().reverse().map(([y, , r]) => `${f2(r)} ${f2(y)}`)].join(' L')}Z`;
 }
+/**
+ * What its flights home have left on the tiles facing us (core/wear shipScars; the 3D hull paints the same, rocketParts3d): pale scars, ash white and
+ * grey, most of them toward the nose. Each comes in over its own flight (--ship-wear, 0 to 3).
+ */
 function ShipWear() {
   return (
     <g className="rocket__wear">
-      {SCORCH.map((m, i) => (
+      {shipScars(0).map((m, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list
-        <path key={i} className={`rocket__${m.tone}`} d={streakPath(m.at)} fillOpacity={m.alpha} style={{ opacity: `clamp(0, calc(var(--ship-wear, 0) - ${m.k}), 1)` }} />
+        <path key={i} data-scar={i} className={`rocket__${m.tone}`} d={scarPath(m)} fillOpacity={m.alpha} style={{ opacity: `clamp(0, calc(var(--ship-wear, 0) - ${m.k}), 1)` }} />
       ))}
     </g>
   );
+}
+/**
+ * Every ship drawn on the page gets this one's marks. The flight writes them in (flight/touches): the drawing itself has no hooks, so it can be rendered
+ * anywhere, and what it is rendered with never differs between the server and the page.
+ */
+export function paintScars(seed: number) {
+  const marks = shipScars(seed);
+  for (const el of document.querySelectorAll<SVGPathElement>('.rocket__wear [data-scar]')) el.setAttribute('d', scarPath(marks[Number(el.dataset.scar)]));
 }
 
 export function RocketBody() {

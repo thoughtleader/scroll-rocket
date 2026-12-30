@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createOrbit, orbitJoin, orbitLeaves, orbitMove, orbitPoint, orbitSettled, orbitStart, orbitTall, orbitTug } from '../src/core/orbit';
+import { GEAR_VIEW, createOrbit, orbitJoin, orbitLeaves, orbitMove, orbitPoint, orbitSeen, orbitSettled, orbitStart, orbitTall, orbitTug, orbitView } from '../src/core/orbit';
 import { SCORCH_MAX, scorchStep } from '../src/core/wear';
 
 const X = 1449, Y = 300, R = 46, H = 1 / 240, TOP = 210;
@@ -24,18 +24,36 @@ describe('the ship round the planet', () => {
     expect(Math.hypot(s.x - X - p0.x, s.y - Y - p0.y)).toBeLessThan(1);
   });
 
-  it('comes in at speed, turns tail first in view, and is down to its slow pace after two burns there', () => {
-    const o = joined(), burns: number[] = [];
-    let lit = false, back = 0, one = 0;
+  it('comes in at speed, and on two passes turns tail first, holds there dark a moment, then lights up and slows', () => {
+    const o = joined(), burns: { flip: number; thrust: number; held: number }[] = [];
+    let lit = false, back = 0, one = 0, turned = -1, burnt = false, dark = 0, noseFirst = 0;
     expect(o.pace).toBeGreaterThan(1.8);
     for (let t = 0; t < 20; t += H) {
-      const was = o.pace, s = orbitMove(o, H, X, Y, R, TOP, rnd);
-      if (o.pace < was && !lit) { burns.push(t); expect(hidden(o.z, s)).toBe(false); expect(o.flip).toBeGreaterThan(0.85); }
-      lit = o.pace < was;
+      const was = o.pace, s = orbitMove(o, H, X, Y, R, TOP, rnd), slowing = o.pace < was;
+      if (o.flip < 1) turned = -1; else if (turned < 0) turned = t;
+      if (o.flip === 0) { if (burnt) noseFirst++; burnt = false; }
+      if (slowing && !lit) { burns.push({ flip: o.flip, thrust: o.thrust, held: t - turned }); burnt = true; }
+      if (slowing) expect(hidden(o.z, s)).toBe(false);
+      // from the first puff of the turn until the burn, nothing comes out of the engine
+      if (o.flip > 0 && !burnt) dark = Math.max(dark, o.thrust);
+      lit = slowing;
       if (!one && o.pass === 1) one = t;
       if (!back && o.pace === 1 && o.flip === 0) back = t;
     }
-    expect(burns.length).toBe(2); expect(one).toBeLessThan(5); expect(back).toBeGreaterThan(0); expect(back).toBeLessThan(15);
+    expect(burns.length).toBe(2); expect(dark).toBe(0); expect(noseFirst).toBe(2);
+    for (const b of burns) { expect(b.flip).toBe(1); expect(b.thrust).toBeLessThan(0.05); expect(b.held).toBeGreaterThan(0.35); expect(b.held).toBeLessThan(0.5); }
+    expect(one).toBeLessThan(5); expect(back).toBeGreaterThan(0); expect(back).toBeLessThan(15);
+  });
+
+  it('keeps its engine dark through the turn even with the planet scrolled away under it', () => {
+    const o = joined();
+    let y = Y, most = 0;
+    for (let t = 0; t < 8; t += H) {
+      orbitMove(o, H, X, y, R, TOP, rnd);
+      if (o.flip > 0.3) y = Y + 600;
+      if (o.flip > 0.6 && o.pace === o.came) most = Math.max(most, o.thrust);
+    }
+    expect(y).not.toBe(Y); expect(o.pace).toBeLessThan(o.came); expect(most).toBe(0);
   });
 
   it.each([[46, 'at the top of the page'], [78, 'at its foot']])('planet radius %i, %s: in sight nearly all the time, never gone for long, and over the poles in the end', (r) => {
@@ -110,6 +128,57 @@ describe('the ship round the planet', () => {
     orbitTug(held.o, 0);
     for (let t = 0; t < 2; t += H) orbitMove(held.o, H, X, Y, R, TOP, () => 0.99);
     expect(Math.abs(held.o.held)).toBeLessThan(0.01);
+  });
+
+  /** In a window 1440 by 800, and in view there. */
+  const RIGHT = 1440, TALL = 800;
+  const seenAt = (o: { z: number }, at: { x: number; y: number }) => o.z > 0 && at.x < RIGHT - 24 && at.y > 24 && at.y < TALL - 24;
+
+  it('says how long the ship stays in view ahead, and it does, the orbit changing or not', () => {
+    const { o } = settledThen(0, 1);
+    // up to an orbit change, so that it swings into a new lie while it is looked along
+    for (let t = 0; t < 40 && o.burn === 0; t += H) orbitMove(o, H, X, Y, R, TOP, () => 0.99);
+    expect(o.burn).toBeGreaterThan(0);
+    let long = 0;
+    for (let n = 0; n < 24; n++) {
+      const says = orbitView(o, R, RIGHT, TALL, 8), ahead = { ...o, v: { ...o.v } };
+      let does = 0;
+      for (; does < 8; does += H) if (!seenAt(ahead, orbitMove(ahead, H, X, Y, R, TOP, () => 0.99))) break;
+      // (coming round to the mark again can pick another lie by chance, which nothing can say ahead of time)
+      if (ahead.pass === o.pass) { expect(Math.abs(says - does)).toBeLessThan(0.35); if (does > 2) long++; }
+      for (let t = 0; t < 0.5; t += H) orbitMove(o, H, X, Y, R, TOP, () => 0.99);
+    }
+    expect(long).toBeGreaterThan(8);
+  });
+
+  it('looks on through the mark where the orbit changes', () => {
+    // a big planet near the top of the window; settled, the next time round is the first orbit change, and what it swings to then is not left to chance
+    const r = 78, top = 120, o = createOrbit(), p = orbitJoin(r), move = () => orbitMove(o, H, X, top, r, TOP, () => 0.99);
+    orbitStart(o, { x: X + p.x, y: top + p.y, vx: p.vx, vy: p.vy }, r);
+    const inView = () => orbitView(o, r, RIGHT, TALL, 8) > 0;
+    for (let t = 0; t < 40 && !(orbitSettled(o) && o.burn === 0); t += H) move();
+    for (let t = 0; t < 40 && inView(); t += H) move();
+    for (let t = 0; t < 40 && !inView(); t += H) move();
+    expect(o.pass).toBe(o.next - 1);
+    const says = orbitView(o, r, RIGHT, TALL, 8), ahead = { ...o, v: { ...o.v } };
+    // too short for the gear here, though the orbit's passes are long enough for it: it waits, the change on the way or not
+    expect(says).toBeLessThan(GEAR_VIEW); expect(orbitSeen(o, r, GEAR_VIEW, RIGHT, TALL, true)).toBe(false);
+    let does = 0;
+    for (; does < 8; does += H) if (!seenAt(ahead, orbitMove(ahead, H, X, top, r, TOP, () => 0.99))) break;
+    expect(ahead.pass).toBe(o.pass + 1); expect(says).toBeGreaterThan(2.5); expect(Math.abs(says - does)).toBeLessThan(0.35);
+  });
+
+  it('holds an event for a pass long enough to see it, and where there is never one goes by the rule of thumb', () => {
+    const { o } = settledThen(0, 1);
+    const until = (ok: (ahead: number) => boolean) => { for (let t = 0; t < 40; t += H) { orbitMove(o, H, X, Y, R, TOP, () => 0.99); if (ok(orbitView(o, R, RIGHT, TALL, 8))) return; } throw new Error('never'); };
+    until((s) => s > 5);
+    expect(orbitSeen(o, R, GEAR_VIEW, RIGHT, TALL, false)).toBe(true);
+    // the end of a pass: wait for the next
+    until((s) => s > 0 && s < 1);
+    expect(orbitSeen(o, R, GEAR_VIEW, RIGHT, TALL, true)).toBe(false);
+    // the window's edge so far left that no pass is ever long enough
+    expect(orbitSeen(o, R, GEAR_VIEW, X - 150, TALL, true)).toBe(true);
+    expect(orbitSeen(o, R, GEAR_VIEW, X - 150, TALL, false)).toBe(false);
   });
 
   it('a flight home marks the tiles while the heat is on them, one flight’s worth at most', () => {

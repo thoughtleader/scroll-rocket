@@ -8,7 +8,7 @@
  * the ship are to the pieces. All cleared when the ship is back on the pad.
  */
 import { scrollTarget } from '../ScrollTarget';
-import { ORBIT_LAP, orbitSettled } from '../core/orbit';
+import { ORBIT_LAP, SATS_VIEW, orbitSeen, orbitSettled } from '../core/orbit';
 import { type Obstacle, type Point, SHIP, ahead, blow, clearSwarm, createSwarm, hunt, launch, stepSwarm, swarmBusy, throwRock, wreck } from '../core/swarm';
 import type { Space3D } from '../planet3d';
 import type { Rig } from './rig';
@@ -127,9 +127,9 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     const x = ship.x + ship.fxNow.ox, y = ship.y + ship.fxNow.oy;
     mark.x = x - p.cx; mark.y = y - p.cy; mark.z = o.z;
     const seenShip = front(mark) && x < world.dims.cw - 12;
-    // Out they come once the ship has been round long enough, has nothing else out, and is coming round in front, where they can be seen leaving it.
+    // Out they come once the ship has been round long enough, has nothing else out, and has enough of its pass in front still ahead for them to be seen leaving it.
     const due = !done && slowAt >= 0 && orbitSettled(o) && t - slowAt >= (trips > 1 ? WAIT_LATER : WAIT);
-    if (left === 0 && there && flying && (forced || (due && !company && !bay.busy && o.z > 0.7 * p.r && x < p.cx + 0.2 * p.r))) {
+    if (left === 0 && there && flying && (forced || (due && !company && !bay.busy && orbitSeen(o, p.r, SATS_VIEW, world.dims.cw, world.dims.vh, o.z > 0.7 * p.r && x < p.cx + 0.2 * p.r)))) {
       left = FEW + Math.floor(rand() * (MANY - FEW + 1)); next = askedAt = t; done = true; forced = false; first = true;
       // their places: evenly round the orbit, the ship's own among them (s behind it, one after the other)
       apart = ORBIT_LAP / (left + 1);

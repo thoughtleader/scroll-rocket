@@ -4,7 +4,7 @@ import { rocketRollArt } from '../RocketArt';
 import { scrollTarget } from '../ScrollTarget';
 import type { Space3D } from '../planet3d';
 import { clamp, easeIO, lerp, smooth, wrap } from '../core/math';
-import { orbitSettled, orbitShade, orbitTall } from '../core/orbit';
+import { GEAR_VIEW, orbitSeen, orbitSettled, orbitShade, orbitTall } from '../core/orbit';
 import { STACK } from '../core/scene';
 import type { Rig } from './rig';
 
@@ -219,7 +219,7 @@ export function createDraw(r: Rig) {
         art.sent = gl3;
         gl3.setRocket({
           // (a launch is looked at from close in, world.zoom: bigger, and that much farther from the pad's foot)
-          x: world.dims.pad.x + (xw - world.dims.pad.x) * world.zoom, y: artY(29.56) + (ship.y + ship.fxNow.oy - artY(29.56)) * world.zoom, u: (size / 24) * ship.sCur * world.zoom, a, roll: art.phi, vx: ship.vx, vy: ship.vy, shade, wear: ship.scorch, park: ship.orbit.on ? orbitSettled(ship.orbit) && !ship.visited : undefined, show: !ship.orbit.on || (ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.5 * scrollTarget.pos.r), dim: ship.orbit.on ? orbitShade(ship.orbit, ship.x, ship.y, scrollTarget.pos.r) : 0,
+          x: world.dims.pad.x + (xw - world.dims.pad.x) * world.zoom, y: artY(29.56) + (ship.y + ship.fxNow.oy - artY(29.56)) * world.zoom, u: (size / 24) * ship.sCur * world.zoom, a, roll: art.phi, vx: ship.vx, vy: ship.vy, shade, wear: ship.scorch, park: ship.orbit.on ? orbitSettled(ship.orbit) && !ship.visited : undefined, show: !ship.orbit.on || (orbitSettled(ship.orbit) && orbitSeen(ship.orbit, scrollTarget.pos.r, GEAR_VIEW, world.dims.cw, world.dims.vh, ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.5 * scrollTarget.pos.r)), dim: ship.orbit.on ? orbitShade(ship.orbit, ship.x, ship.y, scrollTarget.pos.r) : 0,
           fx: sx, fy: sy, fo: flameOp * lit,
           fl3: { len: lenQ, wid: widBase, th, dying, e, brake: ship.fxNow.brake || burn, flick: world.tune.flameFlick, core: world.tune.flameCore, parts: world.tune.flameParts }, puffs: puffQ.splice(0),
           bare: ship.orbit.on, bankOn: world.r3dBankCfg >= 0.5 && !ship.orbit.on, depthOn: world.r3dDepthCfg >= 0.5 && !ship.orbit.on, zf: ship.zf, zN: ship.zN, zr: ship.zR, fade: world.r3dFadeCfg >= 0.5 ? 0.3 * ship.zf : 0, t: t / 1000, tilt: ship.orbit.on ? clamp((Math.atan2(ship.orbit.vz, Math.hypot(ship.vx, ship.vy)) * 180) / Math.PI, -50, 50) * smooth(clamp(ship.orbit.age / 0.6, 0, 1)) * Math.cos(Math.PI * smooth(ship.orbit.flip)) : ship.phase === 'chase' && ship.xf.ph !== 0 ? clamp(ship.angV * 0.06, -38, 38) : 0,

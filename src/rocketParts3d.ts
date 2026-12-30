@@ -17,10 +17,11 @@
  */
 import {
   BoxGeometry, BufferGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, LatheGeometry, Mesh, Quaternion, ShaderMaterial,
-  SphereGeometry, Vector2, Vector3, CircleGeometry,
+  SphereGeometry, Vector2, Vector3, Vector4, CircleGeometry,
 } from 'three';
 import type { IUniform } from 'three';
 import type { Palette, PlanetFrame, RocketFrame } from './planet3d';
+import { SCARS_EACH, SCORCH_MAX, scarSeed, shipScars } from './core/wear';
 
 // ---- tunables (named, so they can be retuned, or the park signals swapped for an explicit flag) ----
 /** Parked = in orbit: slow, near the planet's depth, flat-lit, no turn and no real flame; held DWELL s before the first deploy, REPEAT s between deploys. */
@@ -29,6 +30,10 @@ const V_PARK = 45, ZF_PARK = 0.8, TILT_PARK = 1.2, FO_PARK = 0.3, LOST_DEBOUNCE 
 const T_HATCH_OPEN = 1.3, T_HATCH_CLOSE = 1.1, T_DEPLOY = 2.2, T_RETRACT = 2.0, FAST = 2.6, STOW_AIM = 0.25, STOW_RETRACT = 0.45, STOW_HATCH = 0.3, V_HIDE = 170, T_IRIS = 0.35, T_BLINK = 0.7;
 /** How long each deployable works once it is out (s): the dish tracks; the probe roams; the arm reaches, then taps. */
 const W_ANTENNA = 9, W_PROBE = 11, W_ARM_REACH = 4.2, W_ARM_TAP = 5;
+/** The push the ship gets as the probe leaves: how far on screen (px), and seconds out and back. */
+const KICK_PX = 1.3, KICK_OUT = 0.16, KICK_BACK = 0.85;
+/** The look back after getting away from the visitor, the iris at each moment [s, opening]: it narrows, holds, opens past rest and settles. */
+const GLANCE: readonly [number, number][] = [[0, 0.86], [0.28, 0.42], [0.72, 0.42], [1, 1], [1.45, 0.86]];
 const IRIS_REST = 0.86, HATCH_MAX = (104 * Math.PI) / 180;
 const CUT = 9;                           // the hatch's hinge line (model y); the hull below is a fixed lathe
 const NOSE_TIP = 12.7;                   // the rounded nose's apex (the old point sat at 13.6)
@@ -107,7 +112,7 @@ const STEEL = /* glsl */ `
     vec2 q = abs(a ? h.xy : h.zw);
     return vec3(a ? c.xy : c.zw + 0.5, 0.5 - max(dot(q, s * 0.5), q.x));
   }
-  // What coming home through the air leaves on the tiles (wear 0 to 3): streaks down the hull's length, most of them toward the nose, each ash white
+  // What coming home through the air leaves on the fins' tiles (wear 0 to 3; the hull has its own marks, scars below): streaks down their length, most of them toward the nose, each ash white
   // or grey (no rust: it read as damage, not wear). along is 0 at the nose and 1 at the tail, across round it; returns the colour and how much of it (a).
   vec4 scorch(float along, float across, float wear, vec3 muted, vec3 paper) {
     float w = clamp(wear / 3.0, 0.0, 1.0);
@@ -118,6 +123,25 @@ const STEEL = /* glsl */ `
     return vec4(mix(mix(muted, paper, 0.12), mix(paper, muted, 0.22), smoothstep(0.42, 0.62, pick)), s * mix(0.5, 0.8, w));
   }
 `;
+/**
+ * The hull's marks, the very ones the flat ship paints (core/wear shipScars), in the drawing's units: `p` is (across from the middle, y down) on the
+ * tiled face. `uScarAt` is a mark's (x from the middle, top, bottom, half width), `uScarAs` its (lean, waist, 1 ash or 0 grey, strength).
+ */
+const SCARS = /* glsl */ `
+  uniform vec4 uScarAt[${SCORCH_MAX * SCARS_EACH}], uScarAs[${SCORCH_MAX * SCARS_EACH}];
+  vec3 scars(vec3 col, vec2 p, float aa, float wear, float k, vec3 muted, vec3 paper) {
+    for (int i = 0; i < ${SCORCH_MAX * SCARS_EACH}; i++) {
+      vec4 at = uScarAt[i], as = uScarAs[i];
+      float on = clamp(wear - float(i / ${SCARS_EACH}), 0.0, 1.0), t = (p.y - at.y) / (at.z - at.y);
+      if (on <= 0.0 || t < 0.0 || t > 1.0) continue;
+      float s = 0.45 * as.y;
+      float w = t < s ? mix(0.15, 0.7, t / s) : t < as.y ? mix(0.7, 1.0, (t - s) / (as.y - s)) : mix(1.0, 0.45, (t - as.y) / (1.0 - as.y));
+      float d = abs(p.x - at.x - as.x * (t - 0.5)) - at.w * w;
+      col = mix(col, as.z > 0.5 ? mix(paper, muted, 0.22) : mix(muted, paper, 0.12), (1.0 - smoothstep(-aa, aa, d)) * as.w * on * k);
+    }
+    return col;
+  }
+`;
 const fsFor = (common: string, pivotY: number) => /* glsl */ `
   precision highp float;
   varying vec3 vP; varying vec3 vN; varying vec3 vW;
@@ -125,6 +149,9 @@ const fsFor = (common: string, pivotY: number) => /* glsl */ `
   uniform float uShade, uDecal, uFade, uAlpha, uGlow, uAp, uGlintA, uInner, uSkin, uRoll, uFace, uWear, uLift, uDim;
   ${common}
   ${STEEL}
+  #if KIND == 1
+  ${SCARS}
+  #endif
 
   // the porthole in the window's own plane (units of the 24 x 40 drawing, radius 2.8): bezel, six iris blades with spiral seams, curved glass with a moving glint
   vec3 porthole(vec2 p, float aa) {
@@ -212,11 +239,13 @@ const fsFor = (common: string, pivotY: number) => /* glsl */ `
     col = mix(col, mix(uMuted, uPaper, 0.2), 0.3 * tGap * tk);
     if (uWear > 0.001) {
       #if KIND == 1
-      vec4 heat = scorch(clamp((ys - 2.0) / 24.0, 0.0, 1.0), tp.x * ${TILE.toFixed(1)}, uWear, uMuted, uPaper);
+      // the face the porthole is on, seen flat, as the drawing has it
+      float lx = rd.x * length(vP.xz), la = 0.5 * fwidth(lx) + 1e-3;
+      if (ff && rd.y > 0.0) col = scars(col, vec2(lx, ys), la, uWear, mix(1.0, 0.75 + 0.4 * tTone, tSee) * (1.0 - 0.45 * tGap), uMuted, uPaper);
       #else
       vec4 heat = scorch(clamp((ys - 2.0) / 24.0, 0.0, 1.0), vP.x * 1.3 + 40.0, uWear, uMuted, uPaper);
-      #endif
       col = mix(col, heat.rgb, heat.a * mix(1.0, 0.5 + 0.6 * tTone, tSee) * (1.0 - 0.6 * tGap));
+      #endif
       col = mix(col, mix(uPaper, uMuted, 0.45), 0.85 * tGone);
     }
     #if KIND == 1
@@ -319,6 +348,10 @@ export interface RocketParts {
   /** The hatch is wide open for cargo: then `mouth` and `nose` (above it, the way out) are the world places of its opening. */
   bayOpen(): boolean;
   mouth: Vector3; nose: Vector3;
+  /** The probe's pushes on the ship: how many so far, and the way the last one pushed it on screen (window px, unit). */
+  kick: { n: number; x: number; y: number };
+  /** How often the ship has got away from the visitor: when that goes up, it looks back. */
+  glance(escapes: number): void;
   setPalette(p: Palette): void;
   dispose(): void;
   /** Debug and capture: force a deployable, hold the parked state, or pose the whole thing at given progress. */
@@ -337,7 +370,14 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   const v3 = (c: [number, number, number]) => new Vector3(c[0], c[1], c[2]);
   const pal = { ...env.pal };
   const fs = fsFor(env.common, pivotY);
-  const shared = { uAcc: { value: v3(pal.accent) }, uAp: { value: 1 }, uGlintA: { value: 0 }, uWear: { value: 0 }, uDim: { value: 0 } };
+  const shared = { uAcc: { value: v3(pal.accent) }, uAp: { value: 1 }, uGlintA: { value: 0 }, uWear: { value: 0 }, uDim: { value: 0 },
+    uScarAt: { value: Array.from({ length: SCORCH_MAX * SCARS_EACH }, () => new Vector4()) }, uScarAs: { value: Array.from({ length: SCORCH_MAX * SCARS_EACH }, () => new Vector4()) } };
+  /** The marks the uniforms hold; written again only for another ship's. */
+  let painted = -1;
+  const paint = (seed: number) => {
+    painted = seed;
+    shipScars(seed).forEach((m, i) => { shared.uScarAt.value[i].set(m.x - 12, m.top, m.bottom, m.half); shared.uScarAs.value[i].set(m.lean, m.waist, m.tone === 'ash' ? 1 : 0, m.alpha); });
+  };
   const ownRU = { ...env.RU, uShade: { value: 1 }, uFade: { value: 0 } };
   const baseColors: { m: ShaderMaterial; f: (p: Palette) => Vector3 }[] = [];
   const mats: ShaderMaterial[] = [];
@@ -478,6 +518,9 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   const pP = new Vector3(), pV = new Vector3(), pQ = new Quaternion(), pStart = new Vector3();
   let pT = 0, recallT = 0, leftT = 0, pPh = rand(0, 6.28), pQa = 0;
   let frozen = false, apOverride = -1;
+  // The push from the probe and the look back: how long each has run (s; -1: not on).
+  const kick = { n: 0, x: 0, y: 1 };
+  let kickT = -1, kickPx = 0, glanceT = -1, escapesSeen = -1;
   let reduced = false, mq: MediaQueryList | null = null;
   try { mq = window.matchMedia('(prefers-reduced-motion: reduce)'); reduced = mq.matches; } catch { /* no matchMedia */ }
   const onMq = () => { reduced = !!mq?.matches; };
@@ -587,6 +630,31 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     }
   };
 
+  /** The probe has just left: the ship is pushed back, away from the way its nose points on screen. */
+  const push = (c: PartsCtx) => {
+    tmpB.copy(Y).applyQuaternion(c.quat);
+    const l = Math.hypot(tmpB.x, tmpB.y);
+    kick.x = l > 0.1 ? -tmpB.x / l : 0; kick.y = l > 0.1 ? tmpB.y / l : 1; // (window y runs down)
+    kick.n++; kickT = 0;
+  };
+  /** Set the hull and what is on it that little way off their place (the probe, out in the planet's scene, is not moved). */
+  const applyKick = (c: PartsCtx, dt: number) => {
+    if (kickT < 0) return;
+    kickT += dt;
+    if (kickT >= KICK_OUT + KICK_BACK || !c.rf) kickT = -1;
+    kickPx = kickT < 0 ? 0 : KICK_PX * (kickT < KICK_OUT ? 1 - (1 - kickT / KICK_OUT) ** 2 : 1 - smooth((kickT - KICK_OUT) / KICK_BACK));
+    const d = kickPx / Math.max(1e-6, c.scale * c.fz);
+    attached.position.set(kick.x * d, -kick.y * d, 0).applyQuaternion(qInv.copy(c.quat).invert());
+    spinParts.position.copy(attached.position).applyAxisAngle(Y, -c.spinRoll); // (its parent is rolled)
+  };
+  /** The iris `t` seconds into a look back. */
+  const glanceAp = (t: number) => {
+    let i = 1;
+    while (i < GLANCE.length - 1 && GLANCE[i][0] < t) i++;
+    const [t0, a0] = GLANCE[i - 1], [t1, a1] = GLANCE[i];
+    return lerp(a0, a1, seg(t, t0, t1));
+  };
+
   // ---- applying the poses ----
   const applyHatch = () => {
     // smootherstep: eases in and out at both ends, open and closed alike
@@ -684,6 +752,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     // The draw loop sleeps while nothing is shown: after a long gap nothing from the last visit survives (no half-stowed hatch, no probe left over from the last flight).
     if (!frozen && last >= 0 && now - last > 0.6) {
       stage = 0; hatchK = 0; depK = 0; aimK = 0; kind = 0; fast = false; bay = false; setKindVisible();
+      glanceT = -1; kickT = -1; kickPx = 0; attached.position.set(0, 0, 0); spinParts.position.set(0, 0, 0);
       if (probe !== 'cradle') { probe = 'cradle'; free.visible = false; freeMat.transparent = false; freeMat.uniforms.uAlpha.value = 1; freeLamp.uniforms.uOpacity.value = 1; cradle.grp.visible = true; }
     }
     last = now;
@@ -730,7 +799,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
       if (stage === 1) { hatchK = Math.min(1, hatchK + (dt * k) / T_HATCH_OPEN); if (hatchK >= 1) stage = 2; }
       else if (stage === 2) {
         depK = Math.min(1, depK + (dt * k) / T_DEPLOY);
-        if (depK >= 1) { stage = 3; workT = 0; if (kind === 2) detach(c); }
+        if (depK >= 1) { stage = 3; workT = 0; if (kind === 2) { detach(c); push(c); } }
       } else if (stage === 3) {
         workT += dt;
         if (kind === 1) { aimK = Math.min(1, aimK + dt / 1.6); if (workT > W_ANTENNA) stage = 4; }
@@ -772,12 +841,19 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
         blinkT += dt / T_BLINK;
         if (blinkT >= 1 || wide) { blinkT = -1; nextBlink = rand(3.5, 7.5); }
       }
+      // the look back: its own clock, parked or not (the visitor is still about), and it rests after (no blink on top of it)
+      if (glanceT >= 0) {
+        glanceT += dt; blinkT = -1; nextBlink = Math.max(nextBlink, 3);
+        if (glanceT >= GLANCE[GLANCE.length - 1][0] || wide || reduced) glanceT = -1;
+      }
     }
     let blinkDepth = 0;
     if (blinkT >= 0) { const b = blinkT; blinkDepth = b < 0.31 ? smooth(b / 0.31) : b < 0.42 ? 1 : 1 - smooth((b - 0.42) / 0.58); }
-    shared.uAp.value = apOverride >= 0 ? apOverride : apBase * (1 - 0.93 * blinkDepth);
+    shared.uAp.value = apOverride >= 0 ? apOverride : glanceT >= 0 ? glanceAp(glanceT) : apBase * (1 - 0.93 * blinkDepth);
     shared.uGlintA.value = c.spinRoll;
     shared.uWear.value = c.rf?.wear ?? 0;
+    if (painted !== scarSeed()) paint(scarSeed());
+    applyKick(c, dt);
     shared.uDim.value = c.rf?.dim ?? 0;
     capMat.uniforms.uRoll.value = c.spinRoll; // the cap does not turn with the hull, so its tiles are painted round
 
@@ -821,12 +897,16 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
       }
     },
     rearm() { doneThisPark = false; idleT = 0; parkT = Math.max(parkT, DWELL + 0.1); },
-    state: () => ({ kind, stage, hatchK, depK, aimK, workT, probe, parkT, doneThisPark, reduced, ap: shared.uAp.value, pylonK, wingK, armMode, p: pP.toArray(), freeVisible: free.visible }),
+    state: () => ({ kind, stage, hatchK, depK, aimK, workT, probe, parkT, doneThisPark, reduced, ap: shared.uAp.value, pylonK, wingK, armMode, p: pP.toArray(), freeVisible: free.visible, kickPx, kicks: kick.n, glanceT }),
   };
 
   return {
     spinParts, attached, free, update, debug, deployed: () => stage !== 0 || hatchK > 0.001 || depK > 0.001,
-    bayOpen: () => bay && hatchK >= 1, mouth, nose,
+    bayOpen: () => bay && hatchK >= 1, mouth, nose, kick,
+    glance(escapes) {
+      if (escapesSeen >= 0 && escapes > escapesSeen && !reduced) glanceT = 0;
+      escapesSeen = escapes;
+    },
     setPalette(p) {
       Object.assign(pal, p);
       shared.uAcc.value.set(...pal.accent);

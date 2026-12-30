@@ -7,7 +7,7 @@ import type { Ref, RefObject } from 'react';
 import { BOOSTER_OUTLINE, BoosterBody, RocketFlame } from '../RocketArt';
 import { scrollTarget } from '../ScrollTarget';
 import type { BoosterFrame } from '../booster3d';
-import { type BoosterPath, type PathInput, PIVOT_GAP, REACH, boosterFromShip, catchPose, createBoosterClock, createBoosterPath, cuePuffs, staging } from '../core/boosterPath';
+import { type BoosterPath, type PathInput, PIVOT_GAP, REACH, boosterFromShip, catchPose, createBoosterClock, createBoosterPath, cuePuffs, STAGING, staging, ventPuffs } from '../core/boosterPath';
 import { bargePlan, extrasOn, nearMiss } from '../core/extras';
 import { clamp, lerp, smooth, wrap } from '../core/math';
 import { mustStage, stagingY } from '../core/pad';
@@ -68,6 +68,8 @@ export function createBooster(r: Rig) {
   let fall: null | { from: Omit<PathInput, 'arms' | 'mast'>; z: number; sea: boolean; key: string; path: BoosterPath; clock: ReturnType<typeof createBoosterClock>; puffs: ReturnType<typeof cuePuffs> } = null;
   /** When it is to part (throttling down until then; -1: not yet) and when it did. */
   let partAt = -1, partedAt = -Infinity;
+  /** The shots its ring's vents have blown this time (STAGING.vent). */
+  let vented = 0;
   let look: ShipLook = { a: 0, shade: 0, th: 0, sx: 1, sy: 1, op: 1 };
   /** The planet that has a booster frame of ours, and the frame's time once shown. */
   let space: Space3D | null = null, shownAt = -1;
@@ -86,7 +88,7 @@ export function createBooster(r: Rig) {
     gl?.setBooster(f, later);
   };
   const drop = () => { fall = null; hideAlone(); send(scrollTarget.gl, null); };
-  const reset = () => { partAt = -1; partedAt = -Infinity; ride(false); cam.snap(); drop(); sea.drop(); };
+  const reset = () => { partAt = -1; partedAt = -Infinity; vented = 0; ride(false); cam.snap(); drop(); sea.drop(); };
   /** px per unit of the art at the ship's present size. */
   const unit = () => (world.tune.size / 24) * ship.sCur * ship.zK;
 
@@ -110,6 +112,17 @@ export function createBooster(r: Rig) {
   /** How far the ship's own flame is lit, 0 to 1: it lights against the booster just before they part. */
   const lit = (t: number) => (seq.s.booster ? staging(since(t)).ship : 1);
 
+  /** The vents' shots that are due, `s` seconds from parting: from the ring as the ship is drawn now. */
+  const vent = (t: number, s: number) => {
+    while (vented < STAGING.vent.length && s >= STAGING.vent[vented]) {
+      vented++;
+      // (emit takes the depth on the speed itself)
+      const z = ship.zK;
+      for (const q of ventPuffs({ x: ship.x + ship.fxNow.ox, y: ship.y + ship.fxNow.oy, vx: ship.vx, vy: ship.vy, a: look.a, u: unit() }))
+        r.fx.emit(t, q.x, q.y, q.vx / z, q.vy / z, q.life * 1000, q.s0 / z, q.s1 / z, q.a, r.fx.RCS);
+    }
+  };
+
   /** Draw it for this frame: under the ship while stacked, on its own on the way home. `now`: the ship's look, when the ship was drawn. */
   const show = (t: number, later = false, now?: ShipLook) => {
     if (!seq.s.booster) return;
@@ -118,7 +131,8 @@ export function createBooster(r: Rig) {
     const gl = world.r3dCfg >= 0.5 ? scrollTarget.gl : null;
     if (seq.s.stacked && ship.phase !== 'pad') {
       hideAlone();
-      const st = staging(since(t)), ground = geo.artY(GROUND_Y);
+      const s = since(t), st = staging(s), ground = geo.artY(GROUND_Y);
+      vent(t, s);
       if (gl && ship.r3d) {
         ride(false);
         send(gl, { stacked: true, finFold: 0, finTilt: 0, throttle: clamp(look.th, 0, 1) * st.throttle, spread: st.spread, flash: st.flash, shade: look.shade, t: t / 1000, ground }, later);
@@ -205,7 +219,7 @@ export function createBooster(r: Rig) {
     if (atSea) sea.expect((path.duration * 1000 * world.tune.homePace) / 100);
     const { p0, p1 } = clock.step(0, 1, path.duration);
     fall = { from, z: ship.zN, sea: atSea, key: way.key, path, clock, puffs: path.cuesBetween(p0, p1).flatMap((c) => cuePuffs(c, path.at(clock.p))) };
-    partAt = -1; partedAt = t;
+    partAt = -1; partedAt = t; vented = 0;
     ride(false);
     seq.send({ type: 'staged', to: atSea ? 'barge' : undefined });
     r.fx.burst(t, ship.x, ship.y + (28 - 14.6) * unit(), 8, 90, 16);

@@ -67,6 +67,8 @@ export const createShip = () => ({
   // The small shift of its post round a moon (planAvoid).
   avoid: { x: 0, y: 0, hold: 0, next: 0 }, mAt: { x: 0, y: 0, r: 0 } as Moon,
   stowHoldT: -1, // when a departure from a park began waiting for the bay to stow (stepChase)
+  // The small touches (flight/touches): the probe's kicks answered so far (-1: none read yet), and the phase the drawn ships' marks were last written in ('' : it has none of its own yet).
+  kickSeen: -1, scarsIn: '' as '' | 'pad' | 'chase' | 'land', worn: false,
   scrolledOutT: -1, // when a scroll arrived while the bay was still out: the departure it asks for waits for the stow however long the thumb takes to leave the dead band
   tThumbPrev: 0, coughEnd: 0, coughNext: 0, smokeAcc: 0,
   // How it is drawn, which the flight reads too. r3d: the 3D flier has it. Depth scale: zf is how far into the scene it is (0 on the pad's plane, 1 at the planet's depth),

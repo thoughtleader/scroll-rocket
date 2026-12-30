@@ -297,7 +297,7 @@ export function createBoosterClock() {
  * Hot staging, seconds from separation (negative: still stacked): the booster throttles down to its thin centre flame, the ship lights
  * against its top with a short flash out of the vents, and they part. Before STAGING.throttle[0] the booster is at full cluster.
  */
-export const STAGING = { throttle: [-0.3, -0.08], ship: [-0.12, 0.04], flash: [-0.1, -0.02, 0.18] } as const;
+export const STAGING = { throttle: [-0.3, -0.08], ship: [-0.12, 0.04], flash: [-0.1, -0.02, 0.18], vent: [-0.22, -0.19, -0.16, -0.13] } as const;
 export function staging(t: number) {
   const down = seg(t, ...STAGING.throttle);
   return {
@@ -306,4 +306,22 @@ export function staging(t: number) {
     ship: seg(t, ...STAGING.ship),
     flash: seg(t, STAGING.flash[0], STAGING.flash[1]) * (1 - seg(t, STAGING.flash[1], STAGING.flash[2])),
   };
+}
+
+/**
+ * The staging ring's vents (BoosterBody's, at the booster's top): units down the ship's axis from its pivot and out from it, the gas's own
+ * speed, px/s, and how long a puff of it lasts, s.
+ */
+const VENT = { down: STACK - 14 - SHIP_PIVOT_Y, out: 6, speed: 150, life: 0.24 } as const;
+/**
+ * One shot of the two jets out of the ring's sides just before the parting (at each of STAGING.vent), for the ship there: a pale puff a side,
+ * window px, blown square off the hull and carried along with the ship, so that the climbing stack does not leave them down its own side.
+ */
+export function ventPuffs(ship: { x: number; y: number; vx: number; vy: number; a: number; u: number }) {
+  const s = Math.sin(ship.a * R), c = Math.cos(ship.a * R), x = ship.x - s * VENT.down * ship.u, y = ship.y + c * VENT.down * ship.u;
+  return [-1, 1].map((side) => ({
+    x: x + side * c * VENT.out * ship.u, y: y + side * s * VENT.out * ship.u,
+    vx: ship.vx + side * c * VENT.speed, vy: ship.vy + side * s * VENT.speed,
+    life: VENT.life, s0: 0.4 * ship.u, s1: 1.05 * ship.u, a: 0.95,
+  }));
 }

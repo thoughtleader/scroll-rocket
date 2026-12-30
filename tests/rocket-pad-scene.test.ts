@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type PadEvent, type PadState, initialPad, padStep } from '../src/core/pad';
 import {
-  FEED, GROUND, MAST_FULL, type Pose, SHIP_CATCH, SHIP_SEAT, STACK, TOWER_KEYS, VEHICLE_KEYS, WORK, restPose, towerTween, workPose,
+  BOOSTER_HELD, FEED, GROUND, MAST_FULL, type Pose, SHIP_CATCH, SHIP_SEAT, STACK, TOWER_KEYS, VEHICLE_KEYS, WORK, giveFor, restPose, towerTween, workPose,
 } from '../src/core/scene';
 
 /** The pad's choreography (core/scene.ts): each piece of work starts and ends where the sequencer's state rests, and nothing is left unheld. */
@@ -44,6 +44,24 @@ describe('the pad at work', () => {
     const s = caught(), start = workPose('clear', 0, OFF), rest = restPose(s);
     close({ booster: rest.booster, arms: rest.arms, swing: rest.swing }, start);
     expect(workPose('clear', WORK.clear.ms, OFF)).toMatchObject({ boosterShown: 0, truckShown: 0, deck: 0, mount: 0 });
+  });
+
+  it('the arms give under the caught booster and take it back up before lowering it, the two as one', () => {
+    const T = WORK.clear, give = 6, grip = workPose('clear', 0, OFF, give).arms - BOOSTER_HELD;
+    let most = 0;
+    for (const t of steps(T.lower[0])) {
+      const p = workPose('clear', t, OFF, give);
+      expect(p.arms - p.booster, `grip ${t}`).toBeCloseTo(grip, 6);
+      // never above where it was caught: no bounce, and the carriage is at the top of the mast
+      expect(p.booster, `height ${t}`).toBeGreaterThanOrEqual(BOOSTER_HELD - 1e-9);
+      most = Math.max(most, p.booster - BOOSTER_HELD);
+    }
+    expect(most).toBeCloseTo(give, 1);
+    for (const t of [0, T.settles[1], T.lower[0]]) expect(workPose('clear', t, OFF, give).booster).toBeCloseTo(BOOSTER_HELD, 6);
+    expect(T.settles[1]).toBeLessThanOrEqual(500);
+    // the same few px on the screen as the pad gets smaller with distance, up to a limit for a tiny one
+    expect(giveFor(0.6, 0.6) * 0.6 * 0.6).toBeCloseTo(giveFor(0.6, 1) * 0.6, 6);
+    expect(giveFor(0.6, 0.2) * 0.6).toBeCloseTo(4.5, 6);
   });
 
   it('the restack starts with the ship in the arms and ends as the ready pad', () => {

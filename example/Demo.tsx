@@ -22,6 +22,8 @@ const ON_BOOSTER = { ...BARE, tower: '.rocket-pill__glyph > .pad', icon: '.rocke
 /** `?bare` shows the rocket on the button alone, without the booster and the truck. */
 const BOOSTER = !new URLSearchParams(location.search).has('bare');
 const REDUCED = '(prefers-reduced-motion: reduce)';
+/** `?long` repeats the article ten times, to check what a long page costs. */
+const SECTIONS = new URLSearchParams(location.search).has('long') ? 120 : 12;
 
 export function Demo() {
   const [open, setOpen] = useState(false);
@@ -112,7 +114,7 @@ export function Demo() {
       <main className="page">
         <h1>scroll-rocket</h1>
         <p>Scroll down and the rocket on the button takes off. Stop, then move the pointer toward the button, and it comes in to land.</p>
-        {Array.from({ length: 12 }, (_, i) => (
+        {Array.from({ length: SECTIONS }, (_, i) => (
           <section key={i}>
             <h2>Section {i + 1}</h2>
             <p>This is placeholder text. It is here to make the page long enough to scroll, so that there is somewhere for the rocket to go.</p>

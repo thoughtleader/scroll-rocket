@@ -149,9 +149,9 @@ export interface Space3D {
   /** Size the strip (CSS px) and say where its left edge is in the window. */
   resize(w: number, h: number, left: number): void;
   setPalette(p: Partial<Palette>): void;
-  /** Hand over this frame's planet (or null: hidden) and draw. */
+  /** Hand over this frame's planet (or null: hidden); drawn before the frame is painted. */
   setPlanet(f: PlanetFrame | null): void;
-  /** Hand over this frame's rocket (or null: it is the SVG, or on the pad) and draw. */
+  /** Hand over this frame's rocket (or null: it is the SVG, or on the pad); drawn before the frame is painted. */
   setRocket(f: RocketFrame | null): void;
   /** Hand over this frame's booster (or null: none, or it is the SVG) and draw; `later` when setRocket follows and draws both. */
   setBooster(f: BoosterFrame | null, later?: boolean): void;
@@ -766,34 +766,35 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   dbg.parts = parts.debug;
   // (Not gated on dev: starfield3d reads `rocket` from it for the shade the star field dims by.)
   (window as unknown as { __planet3d?: unknown }).__planet3d = dbg;
-  (dbg as { draw?: () => void }).draw = () => { draw(); paint(); };
+  (dbg as { draw?: () => void }).draw = () => { stale = true; paint(); };
   const tmpW = new Vector3(), tmpP = new Vector3(), tmpE = new Vector3(), tmpN = new Vector3(), tmpA = new Vector3(), Z = new Vector3(0, 0, 1);
   const qb = new Quaternion(), qh = new Quaternion(), ql = new Quaternion();
 
   const BASE_R: RocketFrame = { x: 0, y: 0, u: 1, a: 0, roll: 0, vx: 0, vy: 0, shade: 0, fx: 1, fy: 0.001, fo: 0, bankOn: false, depthOn: false, zf: 0, zN: 0, zr: 0, fade: 0, t: 0 };
 
-  // ---- one render per frame ----
-  // The planet's loop and the rocket's loop each hand in their frame, and `draw` takes it in at once; the picture is rendered once, after
+  // ---- the scene is worked out and rendered once per frame ----
+  // The planet's loop and the rocket's loop each hand in their frame and `mark` the picture as out of date; `draw` works it out and it is rendered once, after
   // both. A ResizeObserver told to look again reports after the frame's rAF callbacks and before the paint, so the canvas never lags
   // the page's own layers, whichever loop ran last (or ran alone).
-  let dirty = false, drawn: RocketFrame | null = null, drawMs = 0;
+  let stale = false, dirty = false, drawn: RocketFrame | null = null;
   const paint = () => {
+    const t0 = performance.now();
+    if (stale) draw();
     if (!dirty) return;
     dirty = false;
-    const t0 = performance.now();
     renderer.autoClear = false;
     renderer.clear();
     renderer.render(scene, camera);
     booster.paint(renderer, { left, cw, ch, camD: curCamD });
     if (drawn) renderer.render(drawn.oneCam ? scene : sceneR, drawn.oneCam ? camera : cameraR);
-    frameMs.push(drawMs + performance.now() - t0);
-    drawMs = 0;
+    frameMs.push(performance.now() - t0);
     if (frameMs.length > 1200) frameMs.splice(0, 600);
   };
   const flush = new ResizeObserver(paint);
+  const mark = () => { stale = true; flush.unobserve(canvas); flush.observe(canvas); };
 
   const draw = () => {
-    const t0 = performance.now();
+    stale = false;
     const pf = planetF;
     let rf = rocketF;
     const pin = dbg.pin;
@@ -805,7 +806,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     const show = !!pf || !!rf || (!!boosterF && !boosterF.stacked);
     if (!show) scrollTarget.stow.busy = false;
     canvas.style.visibility = show ? 'visible' : 'hidden';
-    if (!show || cw === 0) { dirty = false; drawMs = 0; return; }
+    if (!show || cw === 0) { dirty = false; return; }
     // The camera: the view window is shifted so the optical axis passes through the planet (or, with no planet, the rocket).
     const camD = pf?.camD ?? curCamD;
     if (pf) { curCX = pf.cx - left; curCY = pf.cy; curCamD = pf.camD; }
@@ -930,6 +931,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       scrollTarget.stow.busy = parts.deployed();
       const st = scrollTarget.stow;
       st.open = parts.bayOpen();
+      st.kick = parts.kick; parts.glance(st.escapes); // the probe's push, for the thrusters; a ship that has got away looks back
       if (st.open) {
         const a = parts.mouth, b = parts.nose, f = camD / (camD - a.z), g = camD / (camD - b.z);
         st.x = a.x * f + curCX + left; st.y = curCY - a.y * f;
@@ -949,8 +951,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     sats.apply(pf ? satsS : null, pf, { left, cx: curCX, cy: curCY, camD });
     booster.apply(boosterF, rf ? { group: rocket, x: rf.x, y: rf.y, roll: (spin.rotation.y * 180) / Math.PI } : null, camD, flameReduced());
 
-    drawn = rf; dirty = true; drawMs += performance.now() - t0;
-    flush.unobserve(canvas); flush.observe(canvas);
+    drawn = rf; dirty = true;
   };
 
   const api: Space3D = {
@@ -978,7 +979,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       for (const f of flashes) set(f.material as ShaderMaterial, 'uCol', pal.accent);
       set(dustMat, 'uCol', pal.muted);
     },
-    setPlanet(f) { planetF = f; dbg.planet = f; draw(); },
+    setPlanet(f) { planetF = f; dbg.planet = f; mark(); },
     prewarm(n) {
       const shown: Mesh[] = [];
       for (let mo = 0; mo < MOON_SEEDS.length; mo++) {
@@ -1012,16 +1013,16 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
         const target = Math.max(-BANK_MAX, Math.min(BANK_MAX, f.vx * BANK_K));
         bankS += (target - bankS) * (1 - Math.exp(-dt / BANK_TAU));
       } else lastRT = -1;
-      rocketF = f; dbg.rocket = f; draw();
+      rocketF = f; dbg.rocket = f; mark();
     },
     setSaucer(f) { saucerF = f; },
     setSats(s) { satsS = s; },
-    setBooster(f, later) { if (!f && !boosterF) return; boosterF = f; if (!later) draw(); },
+    setBooster(f, later) { if (!f && !boosterF) return; boosterF = f; if (!later) mark(); },
     dispose() {
       const held = window as unknown as { __planet3d?: unknown };
       if (held.__planet3d === dbg) delete held.__planet3d;
       canvas.removeEventListener('webglcontextlost', lost);
-      flush.disconnect(); dirty = false;
+      flush.disconnect(); stale = dirty = false;
       scene.traverse((o) => { const m = o as Mesh; m.geometry?.dispose?.(); });
       sphereMat.dispose(); ringMat.dispose(); lipMat.dispose(); for (const m of moonMats) m.dispose();
       saucer.dispose(); sats.dispose(); booster.dispose(); parts.dispose(); sceneR.traverse((o) => { const m = o as Mesh; m.geometry?.dispose?.(); });

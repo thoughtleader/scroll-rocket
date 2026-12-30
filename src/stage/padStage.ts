@@ -12,7 +12,7 @@ import { PAD_BOX } from '../RocketArt';
 import type { PadAnchors } from '../anchors';
 import type { PadMode, PadState, PadWork } from '../core/pad';
 import { watchWear } from '../core/wear';
-import { MAST_FULL, type Pose, REST, TOWER_KEYS, WORK, restPose, towerTween, workPose } from '../core/scene';
+import { MAST_FULL, type Pose, REST, TOWER_KEYS, WORK, giveFor, restPose, towerTween, workPose } from '../core/scene';
 import { type PadHost, createPadHost } from './padHost';
 
 const FLY = '(min-width: 768px) and (hover: hover)', STILL = '(prefers-reduced-motion: reduce)';
@@ -38,8 +38,8 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
   // The box round the icon, which has no transform of its own: every part's move then runs off the main thread, so the load's busy page never parts them.
   els.ship = pill.querySelector<HTMLElement>(anchors.ship) ?? undefined;
 
-  // This layout's lengths: px per unit, and how far right of the pad the truck is out of sight.
-  let u = 0.589, off = 100;
+  // This layout's lengths: px per unit, how far right of the pad the truck is out of sight, and what the arms give under a caught booster.
+  let u = 0.589, off = 100, give = giveFor(u, 1);
   const measure = () => {
     if (!glyph) return;
     const scale = parseFloat(getComputedStyle(pill).getPropertyValue('--rocket-pad-scale')) || 0.86;
@@ -48,6 +48,7 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
     // seen from high up the whole pad is smaller, so the window's edge is more of its units away
     const far = parseFloat(pill.querySelector<HTMLElement>('.pad')?.style.scale || '1') || 1;
     off = (root.clientWidth - (r.left + r.width / 2) + 18) / (u * far);
+    give = giveFor(u, far);
   };
 
   const move = (dx: number, dy: number, more = '') => `translate(${((dx / PAD_BOX.w) * 100).toFixed(3)}%, ${((dy / PAD_BOX.h) * 100).toFixed(3)}%)${more}`;
@@ -127,7 +128,7 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
     // The delivery leaves the tower to its own channel; the other two are the arms' work as much as the truck's.
     const own = work === 'delivery';
     const at = (ms: number): Partial<Pose> => {
-      const p = workPose(work, ms, off);
+      const p = workPose(work, ms, off, give);
       return own ? omit(p, TOWER_KEYS) : p;
     };
     if (!own) tow = stop(tow);

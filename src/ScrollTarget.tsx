@@ -65,6 +65,10 @@ export const scrollTarget = {
     cargo: 0,
     /** Written by planet3d: the hatch is wide open for them, its mouth (window px) and the way out of it (a unit vector). */
     open: false, x: 0, y: 0, dx: 0, dy: -1,
+    /** Written by planet3d: how often the probe has pushed off, and the way that pushed the ship (window px, unit); flight/touches answers it with its thrusters. */
+    kick: null as null | { n: number; x: number; y: number },
+    /** Written by flight/alien: how often the ship has got away from the visitor's beam; the 3D ship glances back (rocketParts3d). */
+    escapes: 0,
   },
 };
 

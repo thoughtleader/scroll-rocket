@@ -55,6 +55,8 @@ const ENV_ROCKET = 150;
 const EDGE_FADE = 110;
 /** Clearance: mask cell (px), padding round a text line and round a box (px), blur passes, and the mask value where a star is fully gone / fully back. */
 const CELL = 8, PAD_TEXT = 10, PAD_BOX = 8, BLUR = 1, MASK_LO = 0.02, MASK_HI = 0.3;
+/** The regular re-read of the page's rects takes the browser's idle time, at least this much (ms) at a go, and carries on at the next idle moment; with none to be had it finishes at once. */
+const SLICE_MS = 2;
 /** Twinkle: slots at rate 1, a pulse's length (s) and the gap before a slot picks again (s). */
 const SLOTS = 6, SLOTS_MAX = 14, PULSE = [1.8, 3.4], REST = [0.1, 1.6];
 /** A burn brightens stars within this radius (px) of the rocket by up to this much. */
@@ -245,55 +247,64 @@ export function mountStarfield(ignore?: string): Starfield | null {
   let gw = 0, gh = 0, mask = new Float32Array(0), tmpM = new Float32Array(0);
   type Box = { x0: number; y0: number; x1: number; y1: number; pad: number };
   let boxes: Box[] = [];              // x in window px, y in document px
-  let collecting = false;
+  /** A walk of the document in hand: the nodes still to be looked at, the boxes found so far, and its number (a new walk drops the old one). */
+  let todo: Node[] = [], found: Box[] = [], walkNo = 0;
+  const under = (p: Node) => { for (let c = p.lastChild; c; c = c.previousSibling) todo.push(c); };
   const EXCLUDE = ['.scroll-target, .scroll-target__glhost, .rocket-layer, .starfield', ignore].filter(Boolean).join(', '); // `ignore`: the host's own overlays
   /** A picture's frame and what rides on it (the "Watch larger" cue, a PictureLabel): the whole box is media, so a label that swings in on hover never has a star under it. */
   const OVERLAY = '.wframe, .wcard__pic, .picture-label, .cue';
   const MEDIA = new Set(['IMG', 'VIDEO', 'CANVAS', 'SVG', 'IFRAME', 'PICTURE', 'BUTTON', 'INPUT', 'TEXTAREA', 'SELECT']);
-  const collect = () => {
-    if (collecting || dead || W === 0) return;
-    collecting = true;
-    const sy0 = scrollY, zl = vw - W - 40, zr = vw + 40;
-    const out: Box[] = [];
+  type Spare = { didTimeout: boolean; timeRemaining(): number };
+  /** Read the rects the stars keep clear of. With a `slice`, in idle moments of at least that many ms (the boxes change only when it is done); without one, or in a call that waited out its timeout, all at once. */
+  const collect = (slice?: number, idleNow?: Spare) => {
+    if (dead || W === 0 || (slice && todo.length)) return;   // (one is in hand already)
+    const id = ++walkNo, zl = vw - W - 40, zr = vw + 40;
     const range = document.createRange();
-    const walk = (root: Element) => {
-      for (let n = root.firstChild; n; n = n.nextSibling) {
-        if (n.nodeType === 3) {
-          const s = n.nodeValue;
-          if (!s || !s.trim()) continue;
-          range.selectNodeContents(n);
-          const b = range.getBoundingClientRect();
-          if (b.right < zl || b.left > zr || b.width === 0) continue;
-          for (const r of Array.from(range.getClientRects())) {
-            if (r.width < 1 || r.height < 1 || r.right < zl || r.left > zr) continue;
-            out.push({ x0: r.left, y0: r.top + sy0, x1: r.right, y1: r.bottom + sy0, pad: PAD_TEXT });
+    todo = []; found = [];
+    under(document.body);
+    const some = (spare?: Spare) => {
+      if (dead || id !== walkNo) return;
+      const sy0 = scrollY, until = slice && spare && !spare.didTimeout ? performance.now() + Math.max(slice, spare.timeRemaining() - 1) : Infinity;   // (rects are read against the scroll of the moment)
+      try {
+        for (let k = 0; todo.length; k++) {
+          if (k && performance.now() >= until) { idle(some); return; }
+          const n = todo.pop() as Node;
+          if (n.nodeType === 3) {
+            const s = n.nodeValue;
+            if (!s || !s.trim()) continue;
+            range.selectNodeContents(n);
+            const b = range.getBoundingClientRect();
+            if (b.right < zl || b.left > zr || b.width === 0) continue;
+            for (const r of Array.from(range.getClientRects())) {
+              if (r.width < 1 || r.height < 1 || r.right < zl || r.left > zr) continue;
+              found.push({ x0: r.left, y0: r.top + sy0, x1: r.right, y1: r.bottom + sy0, pad: PAD_TEXT });
+            }
+          } else if (n.nodeType === 1) {
+            const el = n as Element;
+            if (el.matches?.(EXCLUDE)) continue;
+            const r = el.getBoundingClientRect();
+            const tag = el.tagName.toUpperCase();
+            if (r.width > 0 && r.height > 0 && (r.right < zl || r.left > zr)) continue;
+            if (el.matches?.(OVERLAY)) {
+              if (r.width > 0 && r.height > 0) found.push({ x0: r.left, y0: r.top + sy0, x1: r.right, y1: r.bottom + sy0, pad: PAD_BOX });
+              continue;
+            }
+            if (MEDIA.has(tag)) {
+              if (r.width > 0 && r.height > 0) found.push({ x0: r.left, y0: r.top + sy0, x1: r.right, y1: r.bottom + sy0, pad: PAD_BOX });
+              if (tag === 'BUTTON') continue;
+              continue;
+            }
+            if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'NOSCRIPT') continue;
+            under(el);
           }
-        } else if (n.nodeType === 1) {
-          const el = n as Element;
-          if (el.matches?.(EXCLUDE)) continue;
-          const r = el.getBoundingClientRect();
-          const tag = el.tagName.toUpperCase();
-          if (r.width > 0 && r.height > 0 && (r.right < zl || r.left > zr)) continue;
-          if (el.matches?.(OVERLAY)) {
-            if (r.width > 0 && r.height > 0) out.push({ x0: r.left, y0: r.top + sy0, x1: r.right, y1: r.bottom + sy0, pad: PAD_BOX });
-            continue;
-          }
-          if (MEDIA.has(tag)) {
-            if (r.width > 0 && r.height > 0) out.push({ x0: r.left, y0: r.top + sy0, x1: r.right, y1: r.bottom + sy0, pad: PAD_BOX });
-            if (tag === 'BUTTON') continue;
-            continue;
-          }
-          if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'NOSCRIPT') continue;
-          walk(el);
         }
-      }
+      } catch { todo = []; return; /* keep the old boxes */ }
+      if (found.length) boxes = found;
+      maskDirty = true;
     };
-    try { walk(document.body); } catch { /* keep the old boxes */ }
-    if (out.length) boxes = out;
-    collecting = false;
-    maskDirty = true;
+    some(idleNow);
   };
-  const idle = (fn: () => void) => ((window as unknown as { requestIdleCallback?: (f: () => void, o?: object) => void }).requestIdleCallback ?? ((f: () => void) => setTimeout(f, 60)))(fn, { timeout: 800 });
+  const idle = (fn: (spare?: Spare) => void) => ((window as unknown as { requestIdleCallback?: (f: (spare?: Spare) => void, o?: object) => void }).requestIdleCallback ?? ((f: () => void) => setTimeout(f, 60)))(fn, { timeout: 800 });
 
   const buildMask = () => {
     mask.fill(0);
@@ -335,7 +346,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
       maskDirty = true;
     }
     pmat.uniforms.uPx.value = dpr;
-    idle(collect);
+    idle(() => collect());
   };
 
   /* ---- config from CSS custom properties (read a few times a second) ---- */
@@ -493,7 +504,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
     if (document.hidden) return;
     readCfg();
     if (canvas.style.visibility === 'hidden' || reduceMQ.matches) wake();
-    if (wP > 0 || wR > 0) idle(collect);
+    if (wP > 0 || wR > 0) idle((spare) => collect(SLICE_MS, spare));
   }, 1500);
   const quick = setInterval(() => { if (!raf && !dead && !document.hidden && scrollTarget.flying) wake(); }, 250);
 
