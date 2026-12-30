@@ -94,28 +94,36 @@ describe.each(SEPARATIONS)('the booster home from %s', (_, input) => {
 describe('the booster’s phases and clock', () => {
   const path = createBoosterPath(from(520, -40));
 
-  it('takes about 7.5 s from high up and less from low down', () => {
-    expect(path.duration).toBeGreaterThan(7.3);
-    expect(path.duration).toBeLessThan(7.6);
-    expect(createBoosterPath(from(70)).duration).toBeLessThan(6.5);
+  it('takes about 5.6 s from high up and less from low down', () => {
+    expect(path.duration).toBeGreaterThan(5.2);
+    expect(path.duration).toBeLessThan(5.9);
+    expect(createBoosterPath(from(70)).duration).toBeLessThan(3.5);
   });
 
-  it('flips toward the pad, brakes with a burn, and visibly slows', () => {
+  it('is blown off the ship: it stops climbing at once and falls flat on its belly', () => {
+    const T = path.duration, y0 = path.at(0).y;
+    const highest = Math.min(...Array.from({ length: 200 }, (_, i) => path.at(i / 200).y));
+    expect(y0 - highest).toBeLessThan(25);
+    expect(path.at(0.6 / T).y).toBeGreaterThan(y0);
+    expect(path.at(1.2 / T).a).toBeCloseTo(-90, 0);
+  });
+
+  it('turns upright late, brakes with a burn, and visibly slows', () => {
     const phases: string[] = [];
-    let peak = 0, peakAt = 0, atBurn = 0, prev = path.at(0);
+    let peak = 0, atBurn = 0, prev = path.at(0);
     for (let k = 1, n = Math.ceil(path.duration / 0.005); k <= n; k++) {
       const t = Math.min(path.duration, k * 0.005), s = path.at(t / path.duration);
       if (phases[phases.length - 1] !== s.phase) phases.push(s.phase);
       const v = (s.y - prev.y) / 0.005;
-      if (v > peak) { peak = v; peakAt = t; }
+      if (v > peak) peak = v;
       if (!atBurn && s.phase === 'burn') atBurn = v;
       prev = s;
     }
-    expect(phases).toEqual(['part', 'flip', 'boostback', 'fall', 'burn', 'settle', 'caught']);
-    expect(path.at(0.4).a).toBeGreaterThan(70);
-    // the burn lights as the fall reaches its fastest, and from there it only slows
-    expect(path.at((peakAt - 0.35) / path.duration).throttle).toBeLessThan(0.2);
-    expect(path.at((peakAt + 0.35) / path.duration).throttle).toBeGreaterThan(0.75);
+    expect(phases).toEqual(['part', 'flop', 'fall', 'burn', 'settle', 'caught']);
+    expect(path.at(0.4).a).toBeLessThan(-70);
+    // no engines in the fall; the burn is lit well before the arms
+    expect(path.at(0.4).throttle).toBeLessThan(0.05);
+    expect(path.at(0.7).throttle).toBeGreaterThan(0.75);
     expect(atBurn).toBeGreaterThan(peak * 0.7);
   });
 

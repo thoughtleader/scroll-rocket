@@ -12,22 +12,25 @@ const px = (v: number) => v / ((20 / 29.2) * 0.86);
 /** Booster translate y with its engine bells on the button. */
 export const GROUND = 1.36;
 /** The ship sits this far above the booster under it. */
-export const STACK = 33.8;
-const BED = px(4.8), MOUNT_UP = px(8.8), HOLD = px(9);
-export const MAST_FULL = px(44), MAST_SMALL = px(17);
+export const STACK = 42.8;
+const BED = px(4.8), MOUNT_UP = px(7);
+/** The mast: it stands at its full height whenever there is a pad; only its arms move. */
+export const MAST_FULL = px(44);
 /** Ship translate y: seated on a booster that stands on the button, and hanging in the arms. */
-export const SHIP_SEAT = GROUND - STACK, SHIP_CATCH = -49.93;
+export const SHIP_SEAT = GROUND - STACK, SHIP_CATCH = -53.9;
 /** Where today's icon rests in this frame: a px above the bells-on-button line (the stylesheet seats it by its optical middle). */
 export const REST = -1.72;
 /** How far each height is above today's seat on the bare button (units): what the flight adds to its launch and catch points. */
 export const SEAT_LIFT = REST - SHIP_SEAT, CATCH_LIFT = REST - SHIP_CATCH;
 /** Carriage translate y that puts the arms under a booster's fins, and under the ship. */
-const armsOnBooster = (boosterY: number) => boosterY - 26.56;
+const armsOnBooster = (boosterY: number) => boosterY - 35.56;
 const armsOnShip = (shipY: number) => shipY - 22.08;
-export const BOOSTER_HELD = GROUND - HOLD;
+/** Caught at the top of the tower: the arms take the booster at the height they take the ship. */
+export const BOOSTER_HELD = armsOnShip(SHIP_CATCH) + 35.56;
+const HOLD = GROUND - BOOSTER_HELD;
 /** The top of the arms' beam while they wait for or hold a booster. */
 export const ARMS_CATCH_Y = 31.26 + armsOnBooster(BOOSTER_HELD);
-const ARMS_LOW = armsOnBooster(GROUND), ARMS_FOLDED = -1.7 - (MAST_SMALL - px(5));
+const ARMS_LOW = armsOnBooster(GROUND);
 /** Swing of the arms: 0 folded into the mast, OPEN waiting for a catch, 1 closed. */
 const OPEN = 0.3;
 
@@ -41,7 +44,7 @@ export type Pose = {
   mount: number;
   /** The truck's road, 0 away to 1 out. */
   deck: number;
-  /** Mast height above the button (0: no tower). */
+  /** Mast height above the button (0: no pad here). */
   mast: number;
   arms: number; swing: number;
   /** 1 while the arms hold the ship alone. */
@@ -58,12 +61,12 @@ const EMPTY: Pose = { shipX: 0, ship: SHIP_SEAT, boosterX: 0, booster: GROUND, b
 
 /** The pose a state stands in when no work is running. */
 export function restPose(s: PadState): Pose {
-  const up = s.tower !== 'off', folded = s.mast === 'folded';
+  const up = s.tower !== 'off', folded = s.mast === 'folded', standing = s.booster && s.mode !== 'compact';
   const boosterHere = s.boosterAt === 'pad' || s.boosterAt === 'arms';
   const shipHeld = s.ship === 'arms' || (s.ship === 'landing' && s.tower === 'caught') || (s.ship === 'pad' && s.tower === 'caught' && !s.stacked);
   const swing = !up || folded ? 0 : s.tower === 'open' ? OPEN : 1;
   // Where the carriage waits: round the stack on the pad, at the booster's catch while one is out, at the ship's otherwise.
-  const arms = up && folded ? ARMS_FOLDED
+  const arms = up && folded ? armsOnShip(SHIP_CATCH)
     : s.boosterAt === 'arms' || (s.ship === 'flight' && s.boosterAt === 'flight') ? armsOnBooster(BOOSTER_HELD)
       : s.ship === 'landing' || s.ship === 'arms' || shipHeld ? armsOnShip(SHIP_CATCH) : ARMS_LOW;
   return {
@@ -71,7 +74,7 @@ export function restPose(s: PadState): Pose {
     ship: s.ship === 'arms' || shipHeld ? SHIP_CATCH : SHIP_SEAT,
     booster: s.boosterAt === 'arms' ? BOOSTER_HELD : GROUND,
     boosterShown: boosterHere ? 1 : 0,
-    mast: !up ? 0 : folded ? MAST_SMALL : MAST_FULL,
+    mast: standing ? MAST_FULL : 0,
     arms, swing, shipHeld: up && shipHeld ? 1 : 0,
     boosterHeld: up && swing === 1 && boosterHere && !shipHeld ? 1 : 0,
   };
@@ -89,7 +92,7 @@ const road = (t: number, out: Span, back: Span) => ease(t, out) * (1 - ease(t, b
 /** The one table. Each piece of work: its whole length, when the load changes hands, and the windows of its moves (ms). */
 export const WORK = {
   delivery: { ms: 1290, hand: 710, roadOut: [0, 220], drive: [30, 570], mountUp: [450, 710], leave: [700, 1060], mountDown: [960, 1240], roadIn: [1070, 1290] },
-  clear: { ms: 1560, hand: 920, roadOut: [40, 240], drive: [100, 620], lower: [620, 920], release: [920, 1140], leave: [1060, 1500], roadIn: [1360, 1560] },
+  clear: { ms: 1960, hand: 1320, roadOut: [40, 240], drive: [100, 620], lower: [560, 1320], release: [1320, 1540], leave: [1460, 1900], roadIn: [1760, 1960] },
   restack: { ms: 1430, hand: 960, roadOut: [80, 260], drive: [100, 580], mountUp: [420, 680], leave: [670, 1040], lower: [680, 960], release: [960, 1130], mountDown: [1110, 1430], roadIn: [1180, 1380] },
 } as const satisfies Record<PadWork, { ms: number; hand: number } & Record<string, number | Span>>;
 
@@ -126,7 +129,7 @@ export function workPose(work: PadWork, ms: number, off: number): Pose {
 }
 
 const outCubic = (p: number) => 1 - (1 - p) ** 3;
-/** The tower going from one rest to another: up it stands first and then swings its arms out; down the arms fold first. */
+/** The tower going from one rest to another. The mast only comes or goes with the pad itself: up it stands first and then swings its arms out; down the arms fold first. */
 export function towerTween(from: Pose, to: Pose): { ms: number; at: (ms: number) => Pick<Pose, (typeof TOWER_KEYS)[number]> } {
   const rise = to.mast > from.mast + 0.5, fold = to.mast < from.mast - 0.5;
   const spans: Record<'mast' | 'swing' | 'arms', Span> = rise ? { mast: [0, 260], swing: [220, 410], arms: from.mast ? [0, 600] : [0, 1] }

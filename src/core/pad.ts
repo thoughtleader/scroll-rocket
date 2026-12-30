@@ -41,6 +41,7 @@ export type PadState = {
   truck: Truck;
   /** The piers that hold the booster off the button while the truck is under it. */
   mount: boolean;
+  /** 'folded': nothing is due, so the arms lie against the mast (which always stands). */
   mast: 'up' | 'folded';
   /** Playback rate of the pad work and the booster's flight. */
   rate: number;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type PadEvent, type PadState, initialPad, padStep } from '../src/core/pad';
 import {
-  GROUND, MAST_FULL, MAST_SMALL, type Pose, SHIP_CATCH, SHIP_SEAT, STACK, TOWER_KEYS, VEHICLE_KEYS, WORK, restPose, towerTween, workPose,
+  GROUND, MAST_FULL, type Pose, SHIP_CATCH, SHIP_SEAT, STACK, TOWER_KEYS, VEHICLE_KEYS, WORK, restPose, towerTween, workPose,
 } from '../src/core/scene';
 
 /** The pad's choreography (core/scene.ts): each piece of work starts and ends where the sequencer's state rests, and nothing is left unheld. */
@@ -17,8 +17,8 @@ const close = (a: object, b: object) => {
 };
 
 describe('the pad at rest', () => {
-  it('ready: the ship on a booster standing on the button, no truck, mount or tower', () => {
-    expect(restPose(on())).toMatchObject({ ship: SHIP_SEAT, booster: GROUND, boosterShown: 1, truckShown: 0, mount: 0, deck: 0, mast: 0, boosterHeld: 0 });
+  it('ready: the ship on a booster standing on the button, no truck or mount, the tower standing with its arms in', () => {
+    expect(restPose(on())).toMatchObject({ ship: SHIP_SEAT, booster: GROUND, boosterShown: 1, truckShown: 0, mount: 0, deck: 0, mast: MAST_FULL, swing: 0, boosterHeld: 0 });
     expect(SHIP_SEAT).toBeCloseTo(GROUND - STACK);
   });
 
@@ -26,9 +26,9 @@ describe('the pad at rest', () => {
     expect(restPose(initialPad({ booster: true, mode: 'compact' })).boosterShown).toBe(0);
   });
 
-  it('the pad cleared folds the mast; a landing stands it up again with the arms at the ship', () => {
+  it('the tower never shrinks: the pad cleared only folds the arms, and a landing swings them out', () => {
     const gone = run(caught(), { type: 'handover' }, { type: 'workDone' });
-    expect(restPose(gone)).toMatchObject({ mast: MAST_SMALL, boosterShown: 0, swing: 0 });
+    expect(restPose(gone)).toMatchObject({ mast: MAST_FULL, boosterShown: 0, swing: 0 });
     expect(restPose(run(gone, { type: 'landBegin' })).mast).toBe(MAST_FULL);
   });
 });
@@ -78,14 +78,14 @@ describe('the pad at work', () => {
     }
   });
 
-  it('the tower rises before its arms swing out, and folds them before it sinks', () => {
+  it('the arms swing out and fold against a mast that stands still', () => {
     const none = restPose(on()), up = restPose(run(on(), { type: 'preStart', t: 0, beat: 450, scrollY: 0 }));
     const rise = towerTween(none, up);
-    expect(rise.at(200).swing).toBe(0);
+    expect(rise.at(0)).toMatchObject({ mast: MAST_FULL, swing: 0 });
     expect(rise.at(rise.ms)).toMatchObject({ mast: MAST_FULL, swing: 1, boosterHeld: 1 });
     const fold = towerTween(up, none);
     expect(fold.at(180).mast).toBe(MAST_FULL);
-    expect(fold.at(fold.ms)).toMatchObject({ mast: 0, swing: 0, boosterHeld: 0 });
+    expect(fold.at(fold.ms)).toMatchObject({ mast: MAST_FULL, swing: 0, boosterHeld: 0 });
     expect(towerTween(up, up).ms).toBe(0);
     expect(TOWER_KEYS.filter((k) => (VEHICLE_KEYS as readonly string[]).includes(k))).toEqual([]);
   });

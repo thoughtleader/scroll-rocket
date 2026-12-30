@@ -369,20 +369,20 @@ const Part = ({ name, children }: { name: string; children: ReactNode }) => (
 );
 
 const BOOSTER_ENGINES = 'M6.1 25.8h2.6l0.5 2.4h-3.6z M10.7 25.8h2.6l0.5 2.4h-3.6z M15.3 25.8h2.6l0.5 2.4h-3.6z';
-const BOOSTER_HULL = 'M6 -7.3 Q6 -7.8 6.5 -7.8 H17.5 Q18 -7.8 18 -7.3 V20.5 L19.1 25.4 V25.8 H4.9 V25.4 L6 20.5 Z';
+const BOOSTER_HULL = 'M6 -16.3 Q6 -16.8 6.5 -16.8 H17.5 Q18 -16.8 18 -16.3 V20.5 L19.1 25.4 V25.8 H4.9 V25.4 L6 20.5 Z';
 /** The booster's paper outline: hull, fins and bells as one shape. */
-export const BOOSTER_OUTLINE = `${BOOSTER_HULL} M6 -1.8H1.2V3H6Z M18 -1.8H22.8V3H18Z ${BOOSTER_ENGINES}`;
+export const BOOSTER_OUTLINE = `${BOOSTER_HULL} M6 -10.8H1.2V-6H6Z M18 -10.8H22.8V-6H18Z ${BOOSTER_ENGINES}`;
 /** The booster, its bells at the ship's nozzle line (y 28.2). */
 export function BoosterBody() {
   return (
     <>
       <path className="pad__muted" d={BOOSTER_ENGINES} />
       <path className="pad__ink" d={BOOSTER_HULL} />
-      <path className="pad__paper" d="M7.35 -6.4h2.2v2.8h-2.2z M10.9 -6.4h2.2v2.8h-2.2z M14.45 -6.4h2.2v2.8h-2.2z" />
+      <path className="pad__paper" d="M7.35 -15.4h2.2v2.8h-2.2z M10.9 -15.4h2.2v2.8h-2.2z M14.45 -15.4h2.2v2.8h-2.2z" />
       <BoosterWear />
       <g className="rocket__bfins">
-        <path className="pad__ink" d="M6 -1.8H1.2V3H6Z M18 -1.8H22.8V3H18Z" />
-        <path className="pad__paper" d="M2.3 -.7H4.9V1.9H2.3Z M19.1 -.7H21.7V1.9H19.1Z" />
+        <path className="pad__ink" d="M6 -10.8H1.2V-6H6Z M18 -10.8H22.8V-6H18Z" />
+        <path className="pad__paper" d="M2.3 -9.7H4.9V-7.1H2.3Z M19.1 -9.7H21.7V-7.1H19.1Z" />
       </g>
     </>
   );
@@ -399,7 +399,7 @@ const REAR_BEAM = 'M8.3 31.26H25.59V33.81H8.3Z M18.78 33.81H21.18L25.58 38.21V40
 /** The one arm in front of a held booster, its grip hooking the far side; the grid fins rest on it. */
 const FRONT_ARM = 'M.12 30.3H2.4V31.26H25.59V33.81H2.4V34.9H.12Z';
 
-/** Behind the vehicles: the road, the mast, the arms' carriage, the mount and the truck. */
+/** Behind the vehicles: the road, the mast, the arms' carriage, the mount and the truck (it backs in: the cab stays clear of the stack). */
 export function PadBack() {
   return (
     <>
@@ -430,10 +430,10 @@ export function PadBack() {
       <Part name="carriage"><path className="pad__ink" d="M23.2 30.58H25.59V36.36H23.2Z" /></Part>
       <Part name="mount"><path className="pad__ink pad__edge" d="M2.7 23.79H21.3L23 29.56V38.73H18.75V29.56L17.05 25.83H6.95L5.25 29.56V38.73H1V29.56Z" /></Part>
       <Part name="truck">
-        <path className="pad__outline" d="M-6.54 21.41H23.88V24.47H-6.54ZM-15.06 24.47V18Q-15.06 15.2 -12.26 15.2H-6.54V24.47Z" />
-        <path className="pad__ink" d="M-6.54 21.41H23.88V24.47H-6.54Z M-15.06 24.47V18Q-15.06 15.2 -12.26 15.2H-6.54V24.47Z" />
-        <path className="pad__paper" d="M-13.36 16.9H-8.24V21.41H-13.36Z" />
-        {[-10.8, -2, 5.2, 14, 21.2].map((cx) => <circle className="pad__ink" key={cx} cx={cx} cy="26.93" r="2.63" />)}
+        <path className="pad__outline" d="M30.54 21.41H.12V24.47H30.54ZM39.06 24.47V18Q39.06 15.2 36.26 15.2H30.54V24.47Z" />
+        <path className="pad__ink" d="M30.54 21.41H.12V24.47H30.54Z M39.06 24.47V18Q39.06 15.2 36.26 15.2H30.54V24.47Z" />
+        <path className="pad__paper" d="M37.36 16.9H32.24V21.41H37.36Z" />
+        {[2.8, 10, 18.8, 26, 34.8].map((cx) => <circle className="pad__ink" key={cx} cx={cx} cy="26.93" r="2.63" />)}
       </Part>
     </span>
     </>
@@ -446,7 +446,7 @@ export function PadUnder() {
     <span className="pad pad--clip" aria-hidden="true">
       <Part name="halo"><path className="pad__outline pad__outline--wide" d={BOOSTER_OUTLINE} /></Part>
       <Part name="lintel"><path className="pad__ink" d="M2.7 23.79H21.3L21.9 25.83H2.1Z" /></Part>
-      <Part name="bed"><path className="pad__ink" d="M-6.54 21.41H23.88V24.47H-6.54Z" /></Part>
+      <Part name="bed"><path className="pad__ink" d="M30.54 21.41H.12V24.47H30.54Z" /></Part>
     </span>
   );
 }

@@ -30,9 +30,9 @@ const smooth = (k: number) => { const t = clamp(k, 0, 1); return t * t * (3 - 2 
 /** Seconds for the difference between stacked and path pose to die away after parting. */
 const CARRY = 0.3;
 
-// ---- geometry, in model units: x across, y toward the nose, the booster's middle at the origin (art y = 10.2 - y) ----
-const R_HULL = 6, R_FLARE = 7.1, Y_TAIL = -15.6, Y_DECK = 13, Y_TOP = 18;
-const FIN = 4.8, FIN_Y = 9.6, BELLS_AT: [number, number][] = [[0, 0], [4.6, 0], [-4.6, 0], [0, 4.6], [0, -4.6]];
+// ---- geometry, in model units: x across, y toward the nose, the booster's middle at the origin (art y = 5.7 - y) ----
+const R_HULL = 6, R_FLARE = 7.1, Y_TAIL = -20.1, Y_DECK = 17.5, Y_TOP = 22.5;
+const FIN = 4.8, FIN_Y = 14.1, BELLS_AT: [number, number][] = [[0, 0], [4.6, 0], [-4.6, 0], [0, 4.6], [0, -4.6]];
 
 const shell = (top: number, bottom: number, y0: number, y1: number, seg = 48, from = 0, arc = Math.PI * 2) =>
   new CylinderGeometry(top, bottom, y1 - y0, seg, 1, true, from, arc).translate(0, (y0 + y1) / 2, 0);
@@ -49,18 +49,18 @@ function merged(parts: BufferGeometry[]) {
 function hullGeometry() {
   const parts: BufferGeometry[] = [
     new CircleGeometry(R_FLARE, 48).rotateX(Math.PI / 2).translate(0, Y_TAIL, 0),
-    shell(R_FLARE, R_FLARE, Y_TAIL, -15.2),
-    shell(R_HULL, R_FLARE, -15.2, -10.3),
-    shell(R_HULL, R_HULL, -10.3, Y_DECK),
+    shell(R_FLARE, R_FLARE, Y_TAIL, -19.7),
+    shell(R_HULL, R_FLARE, -19.7, -14.8),
+    shell(R_HULL, R_HULL, -14.8, Y_DECK),
     // the deck under the ship's nozzle
     new CircleGeometry(R_HULL, 48).rotateX(-Math.PI / 2).translate(0, Y_DECK, 0),
     // the ring: a band, ten posts, a band and the chamfered rim; open above, where the ship's nozzle sits
-    shell(R_HULL, R_HULL, Y_DECK, 13.8),
-    shell(R_HULL, R_HULL, 16.6, 17.4),
-    shell(5.7, R_HULL, 17.4, Y_TOP),
+    shell(R_HULL, R_HULL, Y_DECK, 18.3),
+    shell(R_HULL, R_HULL, 21.1, 21.9),
+    shell(5.7, R_HULL, 21.9, Y_TOP),
   ];
   // ten openings, one dead ahead and one dead astern, so that daylight shows straight through
-  for (let k = 0; k < 10; k++) parts.push(shell(R_HULL, R_HULL, 13.8, 16.6, 3, (k * 36 + 11) * D2R, 14 * D2R));
+  for (let k = 0; k < 10; k++) parts.push(shell(R_HULL, R_HULL, 18.3, 21.1, 3, (k * 36 + 11) * D2R, 14 * D2R));
   return merged(parts);
 }
 
@@ -87,7 +87,7 @@ function latticeGeometry() {
 /** The flat silhouette grown by 1 unit (the drawing's paper stroke): hull and bells first, the fins last so a folded set can be left out. */
 function haloGeometry() {
   const hull = new Shape();
-  const side: [number, number][] = [[R_FLARE, Y_TAIL], [R_FLARE, -15.2], [R_HULL, -10.3], [R_HULL, 17.4], [5.7, Y_TOP]];
+  const side: [number, number][] = [[R_FLARE, Y_TAIL], [R_FLARE, -19.7], [R_HULL, -14.8], [R_HULL, 21.9], [5.7, Y_TOP]];
   hull.moveTo(-R_FLARE, Y_TAIL);
   for (const [x, y] of side) hull.lineTo(x, y);
   for (const [x, y] of side.slice().reverse()) hull.lineTo(-x, y);
@@ -238,7 +238,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
   const soot = createSoot3D(env.pal.paper, uFade);
   rolling.add(hull, bells, finMesh, soot.mesh);
   const flash = new Mesh(flashGeometry(), flashMat);
-  flash.position.y = 15.2; flash.renderOrder = 5; flash.visible = false; flash.frustumCulled = false;
+  flash.position.y = 19.7; flash.renderOrder = 5; flash.visible = false; flash.frustumCulled = false;
   const flame = createFlame3D(env.pal);
   root.add(halo, rolling, flame.group, flash);
   root.visible = false;

@@ -166,7 +166,7 @@ export function createDraw(r: Rig) {
     } else splashEl.style.opacity = '0';
     if (splashEl.hasAttribute('data-bells') !== stacked) splashEl.toggleAttribute('data-bells', stacked);
     // The fan never crosses the tower: the clip stops at its footing while it stands.
-    const ins = seq.s.tower !== 'off' && pl.ok ? `inset(0 ${Math.max(0, pl.r - world.dims.towerL).toFixed(1)}px 0 0)` : '';
+    const ins = (seq.s.booster || seq.s.tower !== 'off') && pl.ok ? `inset(0 ${Math.max(0, pl.r - world.dims.towerL).toFixed(1)}px 0 0)` : '';
     if (clipEl.style.clipPath !== ins) clipEl.style.clipPath = ins;
     const flameOp = lerp(0.45, 1, e) * clamp(0.4 + 0.8 * th, 0, 1);
     // The ship's own engine is dark while it rides a booster, and lights just before they part (1 with no booster).

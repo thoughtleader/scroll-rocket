@@ -17,7 +17,7 @@ import { createBoosterCam } from './boosterCam';
 import type { Rig } from './rig';
 
 /** Units of the art from the ship's reference point (y 14.6) down to the booster's bells, and the booster's own length. */
-const BELLS = 28.2 + STACK - 14.6, LENGTH = 36;
+const BELLS = 28.2 + STACK - 14.6, LENGTH = 45;
 /** The ship holds this far (px) above the lowest height it may part at. */
 const HOLD_PX = 24;
 const UNDER = `translate(0 ${STACK})`;
@@ -169,13 +169,13 @@ export function createBooster(r: Rig) {
     r.page.measurePad();
     const at = boosterFromShip({ x: ship.x + ship.fxNow.ox, y: ship.y + ship.fxNow.oy, vx: ship.vx, vy: ship.vy, a: wrap(look.a), va: ship.angV, u: unit() });
     // It never coasts up past where the ship is heading: in a short window it would otherwise fly over the ship and hide it.
-    // (19u is the path's own headroom under `top`.)
+    // (23.5u is the path's own headroom under `top`.)
     const rise = Math.max(24 * at.u, ship.y - ship.ctl.ty - 4 * at.u);
     const from = {
       ...at,
       roll: r.draw.art.phi, shade: look.shade, z: ship.zR,
       miss: extrasOn() ? nearMiss(world.tune.nearMiss) : (0 as const),
-      bounds: { left: scrollTarget.glLeft, right: docEl.clientWidth, top: Math.max(0, at.y - 19 * at.u - rise), bottom: innerHeight },
+      bounds: { left: scrollTarget.glLeft, right: docEl.clientWidth, top: Math.max(0, at.y - 23.5 * at.u - rise), bottom: innerHeight },
     };
     const way = pathTo(from, ship.zN), path = way.make(), clock = createBoosterClock();
     const { p0, p1 } = clock.step(0, 1, path.duration);

@@ -44,7 +44,7 @@ export function createParticles(r: Rig) {
   };
   const burst = (t: number, px: number, py: number, n: number, speed: number, rise: number) => {
     // With the tower up beside the pad the dust all blows the open way (left), away from it.
-    const walled = seq.s.tower !== 'off';
+    const walled = seq.s.booster || seq.s.tower !== 'off';
     for (let i = 0; i < n; i++) {
       const side = walled ? -1 : i % 2 ? 1 : -1;
       emit(t, px + side * (2 + Math.random() * 6), py, side * (speed * (0.35 + Math.random() * 0.65)), rise * Math.random() - 8, 800 + Math.random() * 300, 0.9, 2.5 + Math.random(), 0.6);

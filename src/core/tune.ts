@@ -11,7 +11,7 @@ export const DEFAULTS = {
   elegance: 0.7, flipT: 850, thrRamp: 200, flameDecay: 550, orbSpd: 0.9,
   flameFlick: 1, flameCore: 0.62, flameParts: 1,
   // the booster: when it parts after liftoff (ms; above about 1180 the ship's first turn waits for it), the throttle-down before (ms), and its flight home (% of the scripted time)
-  stageAt: 1150, stageLead: 300, homePace: 100,
+  stageAt: 2100, stageLead: 300, homePace: 100,
   // the booster's extras: catches until a clean one (0: never marked), how many flights in 100 nearly miss, and the extra turn on a click (1/0)
   reuse: 5, nearMiss: 20, boosterFlip: 1,
   // the porthole beside the falling booster (flight/boosterCam): 1 opens on the pointer, 0 off (off for now: the fall leaves little time to watch it)
