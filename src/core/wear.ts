@@ -51,6 +51,11 @@ export function wearStep(n: number, limit: number, s: PadState, was: PadState) {
 export const SCORCH_MAX = 3;
 /** One flight home on the tiles: `plasma` (0 to 1) is the heat on them now, over `dt` seconds; the marks come in while it burns, up to `to`. */
 export const scorchStep = (now: number, to: number, plasma: number, dt: number) => Math.min(to, now + 0.75 * plasma * dt);
+/**
+ * A flight home leaves its whole mark however short it was: `done` of the way through its flip and catch (0 to 1, 1 once it is home) the mark is at least that
+ * far in. Never past `to`, which is one flight's worth more than it had, and never back.
+ */
+export const scorchLand = (now: number, to: number, done: number) => Math.min(to, Math.max(now, to - 1 + done));
 
 /**
  * One pale mark on the ship's tiled side, in the rocket art's units: it runs from `top` to `bottom`, its middle at `x` leaning `lean` sideways over that
@@ -71,8 +76,9 @@ function numbers(a: number) {
 }
 /**
  * What a ship's flights home leave on it, all of them, for one `seed`: every flight's own scar in its own place, of its own length and shape. The first
- * is much the biggest, beside the porthole, so it can be made out on the small ship on the pad; the second is on the other side and lower, the third at
- * the nose or low down. Little enough in all that the black side still reads black.
+ * is much the biggest, beside the porthole, so it can be made out on the small ship on the pad; the second is on the other side, low, and the third on
+ * that side too but up at the shoulder, the porthole's height of bare tiles between them, so each is a mark of its own even there. Little enough in all
+ * that the black side still reads black.
  */
 export function shipScars(seed: number): Scar[] {
   const out: Scar[] = [];
@@ -87,9 +93,8 @@ export function shipScars(seed: number): Scar[] {
       add('ash', 0.85, x, top, length, span(1.35, 1.7), lean);
       add('ash', 0.6, x + first * span(-0.2, 0.7), top + length * span(0.4, 0.65), span(4, 6), span(0.55, 0.8), first * span(0.4, 1.4));
       streaks = 2;
-    } else if (k === 1) add('ash', 0.65, 12 - first * span(3.2, 4.3), span(13, 16.5), span(5.5, 7.5), span(0.8, 1.1), span(-1.2, 1.2));
-    else if (rnd() < 0.5) add('ash', 0.6, 12 + span(-1.6, 1.6), span(2.6, 4), span(3.8, 5.2), span(0.8, 1.1), span(-0.8, 0.8));
-    else add('ash', 0.6, 12 + first * span(1.5, 4), span(17.5, 19.5), span(4.5, 6), span(0.8, 1.05), span(-1, 1));
+    } else if (k === 1) add('ash', 0.65, 12 - first * span(3.4, 4.2), span(16.5, 18), span(5, 6), span(0.95, 1.2), span(-0.8, 0.8));
+    else add('ash', 0.65, 12 - first * span(1.9, 2.6), span(4, 5.2), span(4.6, 5.4), span(0.9, 1.1), span(-0.6, 0.6));
     // the thin streaks: either side, most of them toward the nose
     for (let i = 0; i < streaks; i++) {
       const side = (i + k) % 2 ? 1 : -1;

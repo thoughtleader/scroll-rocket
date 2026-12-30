@@ -23,6 +23,17 @@ describe('the marks a ship’s flights home leave', () => {
     }
   });
 
+  it('keep the second and third well apart along the hull, on the side the big one is not, so each reads on the small parked ship', () => {
+    for (const seed of [...SEEDS, 11, 4242, 987654]) {
+      const all = shipScars(seed), big = all[0], second = all[SCARS_EACH], third = all[2 * SCARS_EACH], side = Math.sign(big.x - 12);
+      expect([second.tone, third.tone]).toEqual(['ash', 'ash']);
+      expect(Math.sign(second.x - 12)).toBe(-side); expect(Math.sign(third.x - 12)).toBe(-side);
+      // the third ends, then more than five units of bare tiles (three pixels on the pad), then the second begins
+      expect(second.top - third.bottom).toBeGreaterThan(5);
+      expect(third.bottom - third.top).toBeGreaterThan(4); expect(second.bottom - second.top).toBeGreaterThan(4.5);
+    }
+  });
+
   it('never take the black side over: under a third of it after every flight there is', () => {
     let side = 0;
     for (let y = 2; y < 26; y += 0.25) side += 0.25 * 2 * hullR(y);

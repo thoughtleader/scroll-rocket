@@ -14,6 +14,14 @@ export const CENTRE_Y = 5.7, HALF_LEN = 22.5;
 const SHIP_PIVOT_Y = 14.6;
 /** Units from the ship's pivot back along its axis to the middle of the booster under it. */
 export const PIVOT_GAP = CENTRE_Y + STACK - SHIP_PIVOT_Y;
+/** Units from the ship's pivot down to the booster's bells, and how far (px) the ship holds above the lowest height it may part at. */
+export const BELLS = 28.2 + STACK - SHIP_PIVOT_Y, HOLD_PX = 24;
+/**
+ * Whether a window has the height for a launch. The stack parts with its bells a booster length above the arms (window y `armsY`), and the
+ * ship holds a little above that: its pivot has to get there, at `u` px per unit (its size at the parting), without passing `top`, the
+ * highest it may fly. Where it cannot, the stack stays on the pad.
+ */
+export const stageFits = (armsY: number, u: number, top: number) => armsY - (2 * HALF_LEN + BELLS) * u - HOLD_PX >= top;
 /** The outline's corners, (across, toward the nose) from the middle: ring, grid fins, flare, bells. One side; the other mirrors it. */
 const CORNERS: readonly (readonly [number, number])[] = [[6, 22.5], [10.8, 16.5], [10.8, 11.7], [7.1, -20.1], [6.4, -22.5]];
 /** The farthest corner from the middle. */
@@ -273,6 +281,40 @@ export function cuePuffs(cue: Cue, s: Pick<BoosterState, 'x' | 'y' | 'a' | 'u'>,
   }));
 }
 
+/** The fastest a gap carried over a change of plan is closed, px/s, and the share of what is left of the way that it is closed over. */
+const CARRY_SPEED = 140, CARRY_OVER = 0.8;
+/** How far back along the clock the second pose of each pair given to `carryOver` is. */
+export const CARRY_STEP = 0.002;
+type Posed = { x: number; y: number; a: number; u: number; z: number };
+/** What is left of the old plan: the gap at clock `p0` and how fast it was changing (per unit of the clock), gone by `p1`, and `cap` (see carryCap). */
+export type Carry = { p0: number; p1: number; x: number; y: number; a: number; u: number; z: number; vx: number; vy: number; va: number; cap: number };
+/**
+ * A change of plan part way: the window changed size, so the deck or the arms are somewhere else and the rest of the way is a new path.
+ * The booster does not jump onto it. The gap between where it is and where the new path has it at the same clock `p` is carried over, with
+ * the rate it was changing at, and eased away over most of what is left: it goes on from its own place, attitude, size and speed, and ends
+ * on the new path. `was` and `now` are the booster as shown and the new path at `p`, `wasBack` and `nowBack` the same CARRY_STEP earlier;
+ * `slow` is the new path's duration over the old one's (the clock runs that much slower on it).
+ */
+export function carryOver(p: number, was: Posed, wasBack: Posed, now: Posed, nowBack: Posed, slow = 1): Carry {
+  const p0 = unit(p), p1 = lerp(p0, 1, CARRY_OVER), x = was.x - now.x, y = was.y - now.y, far = Math.hypot(x, y);
+  const rate = (w1: number, w0: number, n1: number, n0: number) => ((w1 - w0) * slow - (n1 - n0)) / CARRY_STEP;
+  return {
+    p0, p1, x, y, a: was.a - now.a, u: was.u - now.u, z: was.z - now.z,
+    vx: rate(was.x, wasBack.x, now.x, nowBack.x), vy: rate(was.y, wasBack.y, now.y, nowBack.y), va: rate(was.a, wasBack.a, now.a, nowBack.a),
+    // (a quintic ease is at most 1.875 times its mean speed)
+    cap: far > 0.5 ? (CARRY_SPEED * (p1 - p0)) / (1.875 * far) : Number.POSITIVE_INFINITY,
+  };
+}
+/** The path's pose `b` at clock `p` with what is left of the carry laid over it. It changes `b` itself (a path's `at` makes a new one each time). */
+export function carried<T extends Posed>(b: T, c: Carry | null, p: number): T {
+  if (!c || p >= c.p1) return b;
+  const d = Math.max(0, p - c.p0), k = 1 - s5(unit(d / Math.max(1e-9, c.p1 - c.p0)));
+  b.x += (c.x + c.vx * d) * k; b.y += (c.y + c.vy * d) * k; b.a += (c.a + c.va * d) * k; b.u += c.u * k; b.z += c.z * k;
+  return b;
+}
+/** The fastest the clock may run (as `step`'s `cap`) while a carry is eased away on a path of `duration` s: the gap closes at a natural speed, however late the plan changed. */
+export const carryCap = (c: Carry | null, p: number, duration: number) => (c && p < c.p1 ? c.cap * duration : Number.POSITIVE_INFINITY);
+
 /**
  * The booster's clock. It always starts at the plain rate, so that it leaves the ship at the ship's own speed, and eases to whatever rate
  * the pad asks for (2.5 to hurry).
@@ -282,11 +324,11 @@ export function createBoosterClock() {
   return {
     get p() { return p; },
     get rate() { return rate; },
-    /** `dt` seconds on: returns the stretch of the path covered, (p0, p1]. */
-    step(dt: number, target: number, duration: number) {
+    /** `dt` seconds on: returns the stretch of the path covered, (p0, p1]. It never runs faster than `cap` (carryCap), whatever its rate. */
+    step(dt: number, target: number, duration: number, cap = Number.POSITIVE_INFINITY) {
       const p0 = seen;
       rate += (target - rate) * (1 - Math.exp(-dt / 0.14));
-      p = Math.min(1, p + (dt * rate) / duration);
+      p = Math.min(1, p + (dt * Math.min(rate, cap)) / duration);
       seen = p;
       return { p0, p1: p };
     },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { GEAR_VIEW, createOrbit, orbitJoin, orbitLeaves, orbitMove, orbitPoint, orbitSeen, orbitSettled, orbitStart, orbitTall, orbitTug, orbitView } from '../src/core/orbit';
-import { SCORCH_MAX, scorchStep } from '../src/core/wear';
+import { GEAR_VIEW, HOME_ROOM, HOME_WAIT, createOrbit, homeRoom, orbitJoin, orbitLeaves, orbitMove, orbitPoint, orbitSeen, orbitSettled, orbitShade, orbitStart, orbitTall, orbitTug, orbitView } from '../src/core/orbit';
+import { SCORCH_MAX, scorchLand, scorchStep } from '../src/core/wear';
 
 const X = 1449, Y = 300, R = 46, H = 1 / 240, TOP = 210;
 /** Joined at the planet, exactly on the orbit. */
@@ -187,6 +187,98 @@ describe('the ship round the planet', () => {
     expect(n).toBeGreaterThan(0.2); expect(n).toBeLessThan(0.5);
     for (let t = 0; t < 3; t += 1 / 60) n = scorchStep(n, 1, 0.8, 1 / 60);
     expect(n).toBe(1); expect(scorchStep(n, 1, 0, 1)).toBe(1); expect(SCORCH_MAX).toBe(3);
+  });
+
+  it('a short flight home still leaves its whole mark, through the flip and the catch, and never more than one', () => {
+    // short of heat: 0.09 of a mark burnt in by the flip
+    let n = 0.09;
+    const seen: number[] = [];
+    for (const done of [0, 0.25, 0.5, 0.75, 1]) seen.push((n = scorchLand(n, 1, done)));
+    expect(seen).toEqual([0.09, 0.25, 0.5, 0.75, 1]);
+    // the heat had done more than the flip has yet: it does not go back; and a ship as marked as it gets stays there
+    expect(scorchLand(0.8, 1, 0.3)).toBe(0.8); expect(scorchLand(2, 3, 1)).toBe(3); expect(scorchLand(SCORCH_MAX, SCORCH_MAX, 1)).toBe(SCORCH_MAX);
+    // (home with nothing asked of it: nothing added)
+    expect(scorchLand(1, 1, 1)).toBe(1);
+  });
+
+  it('flies after a planet that jumped away without going round nothing: in view, no faster than the orbit itself moves, and dark behind no planet', () => {
+    // late in the way up the page jumped to its foot: the orbit starts where the ship is, the planet 560 px below
+    const o = createOrbit(), p = orbitJoin(R), foot = 699;
+    orbitStart(o, { x: X + p.x, y: 140 + p.y, vx: p.vx, vy: p.vy + 150 }, R, TOP);
+    let fast = 0, out = 0, shade = 0, last = { x: X + p.x, y: 140 + p.y };
+    for (let t = 0; t < 30; t += H) {
+      const s = orbitMove(o, H, X, foot, R, TOP, () => 0.99, t < 1.5 ? 3.4 : 1), far = Math.hypot(o.cx - X, o.cy - foot) > 2 * R;
+      if (far) { fast = Math.max(fast, Math.hypot(s.x - last.x, s.y - last.y) / H); shade = Math.max(shade, orbitShade(o, s.x, s.y, R)); if (s.x > 1440) out += H; }
+      last = s;
+    }
+    expect(out).toBe(0); expect(fast).toBeLessThan(1.05 * TOP); expect(shade).toBeLessThan(0.05);
+    // there, it goes round as ever and slows on two passes
+    expect(Math.hypot(o.cx - X, o.cy - foot)).toBeLessThan(1); expect(o.lag).toBe(0); expect(orbitSettled(o)).toBe(true);
+  });
+
+  it('is not pushed much past its own speed by a hard scroll, and still brakes in two burns with a dark turn between', () => {
+    const run = (whirl: number) => {
+      const o = joined(), burns: number[] = [];
+      let fast = 0, lit = 0, last = { x: X + orbitJoin(R).x, y: Y + orbitJoin(R).y };
+      for (let t = 0; t < 30 && !orbitSettled(o); t += H) {
+        const s = orbitMove(o, H, X, Y, R, TOP, () => 0.99, whirl);
+        if (!hidden(o.z, s)) fast = Math.max(fast, Math.hypot(s.x - last.x, s.y - last.y) / H);
+        last = s;
+        // a braking burn: tail first with the engine lit, from its first light to the flame out
+        if (o.flip > 0.5 && o.thrust > 0) lit += H;
+        else if (lit > 0) { burns.push(lit); lit = 0; }
+      }
+      return { fast, burns, o };
+    };
+    const still = run(1), spun = run(3.4);
+    expect(still.burns).toHaveLength(2); expect(spun.burns).toHaveLength(2);
+    // each burn as long as on a still page: the two have not run into one
+    for (const b of spun.burns) expect(b).toBeLessThan(Math.max(...still.burns) + 0.05);
+    expect(spun.fast).toBeLessThan(1.25 * Math.max(TOP, still.fast)); expect(spun.o.cue).toBe(2);
+  });
+
+  it('begins its second braking cue only at a pass that finds the first over', () => {
+    // brought round to the mark again while still tail first from the first cue: that pass is not the second cue
+    const o = joined();
+    for (let t = 0; t < 30 && o.pass < 1; t += H) orbitMove(o, H, X, Y, R, TOP, () => 0.99);
+    for (let t = 0; t < 30 && o.flip < 1; t += H) orbitMove(o, H, X, Y, R, TOP, () => 0.99);
+    expect(o.cue).toBe(1);
+    const far = Math.atan2(Math.sin(o.inc * Math.PI / 180) * Math.sin(o.ax * Math.PI / 180), -Math.cos(o.ax * Math.PI / 180));
+    o.th = far - 0.96;
+    for (let i = 0; i < 24 && o.pass < 2; i++) orbitMove(o, H, X, Y, R, TOP, () => 0.99);
+    expect(o.pass).toBe(2); expect(o.cue).toBe(1); expect(o.pace).toBeGreaterThan(1);
+    // the next pass, the first long over, is
+    for (let t = 0; t < 30 && o.pass < 3; t += H) orbitMove(o, H, X, Y, R, TOP, () => 0.99);
+    expect(o.cue).toBe(2);
+    for (let t = 0; t < 10 && !orbitSettled(o); t += H) orbitMove(o, H, X, Y, R, TOP, () => 0.99);
+    expect(orbitSettled(o)).toBe(true);
+  });
+
+  it('wants more height to go home from the further to the side of the pad it is, and lets a low place go by for a better one', () => {
+    expect(homeRoom(0)).toBeGreaterThan(HOME_ROOM); expect(homeRoom(87)).toBeGreaterThan(homeRoom(0) + 40); expect(homeRoom(-87)).toBe(homeRoom(87));
+    expect(homeRoom(2000)).toBe(homeRoom(400));
+    // a planet low by the pad, the ship in its slow orbit over the poles, the arms 112 px under the planet's middle and 50 px left of it
+    const o = joined(), low = Y + 112, pad = X - 50, RIGHT = 1440;
+    for (let t = 0; t < 120 && !(orbitSettled(o) && o.ax > 80 && Math.abs(o.v.ax) < 0.05); t += H) orbitMove(o, H, X, Y, R, TOP, () => 0.5);
+    expect(o.ax).toBeGreaterThan(80);
+    // with no home told it, any place in view will do, as before
+    const free = { ...o };
+    expect(free.room).toBe(Number.POSITIVE_INFINITY);
+    o.hx = pad; o.hy = low; o.hurry = true;
+    let left: { x: number; y: number } | null = null, passed = 0, most = -1e9;
+    for (let t = 0; t < 2 * HOME_WAIT && !left; t += H) {
+      const s = orbitMove(o, H, X, Y, R, TOP, () => 0.5), seen = (o.z > 0 || s.x < o.cx - 1.4 * R) && s.x < RIGHT - 24;
+      if (seen) most = Math.max(most, o.room);
+      if (orbitLeaves(o, s.x, R, RIGHT)) left = s;
+      // the old rule alone (in view, 110 px up) would have gone from here
+      else if (seen && s.y <= low - HOME_ROOM) passed += H;
+    }
+    expect(left).not.toBeNull(); expect(passed).toBeGreaterThan(0.2); expect(o.asked).toBeLessThan(HOME_WAIT);
+    // where it leaves from is as good a place as this orbit has (within 20 px), with a good deal more height than the old least
+    expect(o.room).toBeGreaterThan(most - 21); expect(low - left!.y).toBeGreaterThan(HOME_ROOM + 25);
+    // and waited out, it goes from wherever it is in view
+    const late = { ...o, room: -80, asked: HOME_WAIT, z: 10 };
+    expect(orbitLeaves(late, X - 100, R, RIGHT)).toBe(true); expect(orbitLeaves({ ...late, asked: 0 }, X + 20, R, 1400)).toBe(false);
   });
 
   it('is a little bigger than it was, and no giant at the foot of the page', () => {

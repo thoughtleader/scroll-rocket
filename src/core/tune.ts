@@ -22,6 +22,10 @@ export const DEFAULTS = {
   cam: 0,
   // the extras: the pad crew's chance of a visit per parked spell and the saucer's per flight (%, 0 = off)
   crew: 50, alien: 0,
+  // the water that floods the pad from just before the engines light until the stack has left (0: none; the steam of the launch is thinner without it)
+  deluge: 1,
+  // the frost a stack sheds as it leaves the pad (0: none; under 1 fewer flakes, over 1 bigger ones)
+  frost: 1,
 };
 export type Tune = typeof DEFAULTS;
 
@@ -51,6 +55,7 @@ export function readTune(n: (name: string, d: number) => number, world: Tuned) {
     reuse: clamp(n('--rocket-reuse', D.reuse), 0, 8), nearMiss: clamp(n('--rocket-nearmiss', D.nearMiss), 0, 100), barge: clamp(n('--rocket-barge', D.barge), 0, 100), boosterFlip: n('--rocket-booster-flip', D.boosterFlip), launchZoom: clamp(n('--rocket-launch-zoom', D.launchZoom), 1, 3),
     cam: n('--rocket-cam', D.cam),
     crew: clamp(n('--rocket-crew', D.crew), 0, 100), alien: clamp(n('--rocket-alien', D.alien), 0, 100),
+    deluge: clamp(n('--rocket-deluge', D.deluge), 0, 2), frost: clamp(n('--rocket-frost', D.frost), 0, 2),
     flameFlick: clamp(n('--rocket-flame-flick', D.flameFlick), 0, 4), flameCore: clamp(n('--rocket-flame-core', D.flameCore), 0.15, 0.95), flameParts: clamp(n('--rocket-flame-parts', D.flameParts), 0, 3),
   };
   world.r3dCfg = n('--rocket-3d', 1); world.r3dBankCfg = n('--rocket-3d-bank', 1); world.r3dDepthCfg = n('--rocket-3d-depth', 1);

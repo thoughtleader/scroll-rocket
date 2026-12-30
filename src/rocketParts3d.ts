@@ -34,12 +34,29 @@ const W_ANTENNA = 9, W_PROBE = 11, W_ARM_REACH = 4.2, W_ARM_TAP = 5;
 const KICK_PX = 1.3, KICK_OUT = 0.16, KICK_BACK = 0.85;
 /** The look back after getting away from the visitor, the iris at each moment [s, opening]: it narrows, holds, opens past rest and settles. */
 const GLANCE: readonly [number, number][] = [[0, 0.86], [0.28, 0.42], [0.72, 0.42], [1, 1], [1.45, 0.86]];
+/** It looks back once the ship is in clear view again, and not at all if that takes longer than this, s (a lap and some). */
+const GLANCE_WAIT = 20;
 const IRIS_REST = 0.86, HATCH_MAX = (104 * Math.PI) / 180;
 const CUT = 9;                           // the hatch's hinge line (model y); the hull below is a fixed lathe
 const NOSE_TIP = 12.7;                   // the rounded nose's apex (the old point sat at 13.6)
 const BAY_FLOOR = CUT - 4.5;
 /** The parked rocket is tiny on screen, so what it unfolds is drawn larger than the hull's own scale, and the freed probe larger still. */
 const DEP_SCALE = 1.5, PROBE_SCALE = 4;
+/**
+ * The freed probe's wings: how far they spread while it is still over the ship (0 to 1) and the share of its full span it has by then, the reach of a spread
+ * wing from its middle (model units), and seconds after which the rest opens wherever it is.
+ */
+const WING_HELD = 0.55, WING_HELD_SPAN = 0.58, WING_REACH = 4, WING_WAIT = 4;
+/** The ship's outline about its pivot, in its drawing's units: the nose, the fins' tips, the barrel's radius. */
+const HULL_NOSE = 12.7, HULL_TAIL = 12.9, HULL_R = 6;
+/**
+ * How far the freed probe's wings may be spread (0 to 1) where it is: `along` the hull from the ship's pivot (nose +) and `across` it, on screen, with `half`
+ * its full span there, all in the ship's drawing units. The last part of the spread comes as its tips come clear of the ship's outline, or it would open across the hull.
+ */
+export function wingRoom(along: number, across: number, half: number) {
+  const gap = Math.hypot(Math.max(0, Math.abs(across) - HULL_R), Math.max(0, along - HULL_NOSE, -HULL_TAIL - along));
+  return WING_HELD + (1 - WING_HELD) * clamp((gap / Math.max(half, 1e-6) - WING_HELD_SPAN) / (1 - WING_HELD_SPAN), 0, 1);
+}
 
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 const smooth = (k: number) => { const t = clamp(k, 0, 1); return t * t * (3 - 2 * t); };
@@ -520,7 +537,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   let frozen = false, apOverride = -1;
   // The push from the probe and the look back: how long each has run (s; -1: not on).
   const kick = { n: 0, x: 0, y: 1 };
-  let kickT = -1, kickPx = 0, glanceT = -1, escapesSeen = -1;
+  let kickT = -1, kickPx = 0, glanceT = -1, glanceDue = -1, escapesSeen = -1;
   let reduced = false, mq: MediaQueryList | null = null;
   try { mq = window.matchMedia('(prefers-reduced-motion: reduce)'); reduced = mq.matches; } catch { /* no matchMedia */ }
   const onMq = () => { reduced = !!mq?.matches; };
@@ -624,7 +641,15 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
       tmpQ.setFromAxisAngle(Y, 0.55 * Math.cos(0.41 * pQa + pPh));
       tmpQ2.setFromAxisAngle(tmpA.set(0, 0, 1), 0.5 * pQa * 0.4 + 0.3 * Math.sin(0.3 * pQa));
       pQ.slerp(tmpQ2.multiply(tmpQ), 1 - Math.exp(-dt / 1.5));
-      wingK = Math.min(1, wingK + dt / 1.3);
+      // the last of the spread waits for the probe to be clear of the ship on screen (wingRoom), though not for ever, and not once the ship has gone
+      let most = 1;
+      if (wingK < 1 && probe === 'free' && c.rf && pT < WING_WAIT) {
+        // (the ship's drawing unit on screen, px, is its model's scale at its depth: not the frame's `u`, which is its size on the pad's plane)
+        const rf = c.rf, f = c.camD / (c.camD - pP.z), w = c.toWorld(rf.x, rf.y, pP.z), a = (rf.a * Math.PI) / 180, px = Math.max(1e-6, c.scale * c.fz);
+        const dx = ((pP.x - w.x) * f) / px, dy = (-(pP.y - w.y) * f) / px;
+        most = wingRoom(dx * Math.sin(a) - dy * Math.cos(a), dx * Math.cos(a) + dy * Math.sin(a), (WING_REACH * PROBE_SCALE * freeBase * f) / px);
+      }
+      wingK = Math.min(Math.max(wingK, most), wingK + dt / 1.3);
       // left behind: it keeps orbiting for a beat, then fades out over a few seconds
       if (probe === 'left') { leftT += dt; const a = 1 - smooth((leftT - 1.5) / 3); freeMat.uniforms.uAlpha.value = a; freeLamp.uniforms.uOpacity.value = a; freeMat.transparent = true; if (leftT >= 4.5) { free.visible = false; probe = 'cradle'; cradle.grp.visible = true; freeMat.transparent = false; } }
     }
@@ -752,7 +777,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     // The draw loop sleeps while nothing is shown: after a long gap nothing from the last visit survives (no half-stowed hatch, no probe left over from the last flight).
     if (!frozen && last >= 0 && now - last > 0.6) {
       stage = 0; hatchK = 0; depK = 0; aimK = 0; kind = 0; fast = false; bay = false; setKindVisible();
-      glanceT = -1; kickT = -1; kickPx = 0; attached.position.set(0, 0, 0); spinParts.position.set(0, 0, 0);
+      glanceT = glanceDue = -1; kickT = -1; kickPx = 0; attached.position.set(0, 0, 0); spinParts.position.set(0, 0, 0);
       if (probe !== 'cradle') { probe = 'cradle'; free.visible = false; freeMat.transparent = false; freeMat.uniforms.uAlpha.value = 1; freeLamp.uniforms.uOpacity.value = 1; cradle.grp.visible = true; }
     }
     last = now;
@@ -782,7 +807,8 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
           if (!want && hatchK <= 0) { bay = false; parkT = 0; }
         }
       }
-      if (stage === 0 && !bay && !c.cargo && !reduced && !c.stowReq && parkT > DWELL && (!doneThisPark || idleT > REPEAT) && debug.force !== -1 && readDeploy() < 4 && (rf?.show ?? true)) {
+      // (it opens on the same clear view the look back waits for, and its hatch would open the iris wide and cut the look short: the look goes first)
+      if (stage === 0 && !bay && !c.cargo && !reduced && !c.stowReq && parkT > DWELL && (!doneThisPark || idleT > REPEAT) && debug.force !== -1 && readDeploy() < 4 && (rf?.show ?? true) && glanceDue < 0 && glanceT < 0) {
         kind = pick(); stage = 1; setKindVisible(); fast = false; idleT = 0; workT = 0; aimK = 0; probe = 'cradle'; pylonK = 0; wingK = 0;
         cradle.grp.visible = true; aimSm.set(0, 1, 0);
         aimAt(c, -1, aimDir); setCapSide(aimDir.x > 0 ? -1 : 1);   // the door swings away from the planet
@@ -841,7 +867,13 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
         blinkT += dt / T_BLINK;
         if (blinkT >= 1 || wide) { blinkT = -1; nextBlink = rand(3.5, 7.5); }
       }
-      // the look back: its own clock, parked or not (the visitor is still about), and it rests after (no blink on top of it)
+      // the look back waits until the ship is in clear view again (the frame's `show`: core/orbit orbitSeen) with nothing of its own open, so that all of it is
+      // seen; once for each escape. Then its own clock, parked or not (the visitor is still about), and it rests after (no blink on top of it)
+      if (glanceDue >= 0) {
+        glanceDue += dt;
+        if (reduced || !rf || glanceDue > GLANCE_WAIT) glanceDue = -1;
+        else if (!wide && (rf.show ?? true)) { glanceT = 0; glanceDue = -1; }
+      }
       if (glanceT >= 0) {
         glanceT += dt; blinkT = -1; nextBlink = Math.max(nextBlink, 3);
         if (glanceT >= GLANCE[GLANCE.length - 1][0] || wide || reduced) glanceT = -1;
@@ -904,7 +936,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     spinParts, attached, free, update, debug, deployed: () => stage !== 0 || hatchK > 0.001 || depK > 0.001,
     bayOpen: () => bay && hatchK >= 1, mouth, nose, kick,
     glance(escapes) {
-      if (escapesSeen >= 0 && escapes > escapesSeen && !reduced) glanceT = 0;
+      if (escapesSeen >= 0 && escapes > escapesSeen && !reduced) glanceDue = 0;
       escapesSeen = escapes;
     },
     setPalette(p) {

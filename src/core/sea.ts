@@ -44,6 +44,17 @@ export function seaRoom(windowWidth: number, stripLeft: number, pillLeft: number
   return width >= NARROWEST ? { left: Math.ceil(left), width } : null;
 }
 
+/**
+ * The same from the page's text as it was read earlier: `boxes` in page coordinates, `foot` the page y of the window's bottom now. Only the
+ * text that is where the sea would be, along the foot of the window, is in its way.
+ */
+export function seaRoomAt(windowWidth: number, stripLeft: number, pillLeft: number, boxes: readonly { t: number; b: number; r: number }[], foot: number): SeaPlace | null {
+  let left = Math.max(stripLeft, windowWidth - WIDEST);
+  for (const q of boxes) if (q.b > foot - BOX - 8 && q.t < foot) left = Math.max(left, q.r + TEXT_GAP);
+  const width = Math.floor(pillLeft - PILL_GAP - left);
+  return width >= NARROWEST ? { left: Math.ceil(left), width } : null;
+}
+
 export const PERIOD = 150;
 
 export type WaveLine = {

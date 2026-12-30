@@ -1,4 +1,5 @@
 import { type ReactNode, useId } from 'react';
+import { umbilical } from './assets/pad-details';
 import { BoosterWear } from './BoosterWear';
 import { type Scar, scarRows, shipScars } from './core/wear';
 
@@ -518,11 +519,21 @@ export function PadBooster() {
   );
 }
 
-/** In front of a booster the arms hold. */
+/**
+ * In front of a booster the arms hold; and the service hose from the mast's near rail to the ship (assets/pad-details), drawn about its pin
+ * and over the ship's paper outline, which would part it from the hull. The pad's stage turns and folds it (core/scene hoseAt).
+ */
 export function PadFront() {
   return (
     <span className="pad pad--front" aria-hidden="true">
       <Part name="front"><path className="pad__ink pad__edge" d={FRONT_ARM} /></Part>
+      <Part name="umbilical">
+        <g transform={`translate(${umbilical.pin[0]} ${umbilical.pin[1]})`}>
+          <path className="pad__hose" d={umbilical.hose} />
+          <path className="pad__ink" d={umbilical.ferrule} />
+          <path className="pad__accent" d={umbilical.band} />
+        </g>
+      </Part>
     </span>
   );
 }

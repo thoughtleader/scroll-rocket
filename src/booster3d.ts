@@ -13,7 +13,7 @@
  */
 import {
   BoxGeometry, BufferGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh,
-  PerspectiveCamera, Quaternion, Scene, Shape, ShapeGeometry, ShaderMaterial, Vector3, type WebGLRenderer,
+  type Object3D, PerspectiveCamera, Quaternion, Scene, Shape, ShapeGeometry, ShaderMaterial, Vector3, type WebGLRenderer,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createFlame3D, FLAME_LEN, type Flame3, type Puff3 } from './flame3d';
@@ -191,8 +191,8 @@ export interface Booster3D {
   paint(renderer: WebGLRenderer, view: BoosterView): void;
   /** After the ship's parts have taken the palette. */
   setPalette(p: Palette): void;
-  /** Compile its programs. */
-  warm(renderer: WebGLRenderer): void;
+  /** Everything of its own that is drawn, wherever it hangs, for the planet's warm-up. */
+  roots(): Object3D[];
   dispose(): void;
 }
 
@@ -400,14 +400,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
       flame.setPalette(p);
       soot.setInk(p.ink);
     },
-    warm(renderer) {
-      if (root.parent && root.parent !== scene) return;   // stacked: the ship's own compile covers it
-      scene.add(root, flame.puffs);
-      const was = root.visible;
-      root.visible = flash.visible = true; flame.warm();
-      try { renderer.compile(scene, camera); } catch { /* a lost context */ }
-      root.visible = was; flash.visible = false;
-    },
+    roots: () => [root, flame.puffs],
     dispose() {
       root.removeFromParent(); flame.puffs.removeFromParent(); soot.dispose();
       haloG.geo.dispose(); hull.geometry.dispose(); bells.geometry.dispose(); lattice.dispose(); finGeo.dispose(); flash.geometry.dispose();

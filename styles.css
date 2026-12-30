@@ -178,6 +178,8 @@ html[data-tower-snap] :is(.rocket-pill, .rocket-pill__glyph, .tower__mast, .towe
 .pad--clip { clip-path: inset(-100% -100% 0 -100%); }
 .pad__part { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .pad__beam, .pad__front { transform-origin: 26.81% 0; }
+/* The service hose turns about its pin on the mast's near rail (x 26.43, y -27.65 of the pad's box). */
+.pad__umbilical { transform-origin: 27.312% 30.705%; }
 .pad--front { z-index: 1; }
 .rocket-pill__stack { grid-area: 1 / 1; position: relative; z-index: 1; display: grid; width: 100%; height: 100%; }
 /* The pad's stage moves this box, never the icon: with its own scale and translate, the icon's move would run on the main thread, and a
@@ -198,6 +200,7 @@ html[data-tower-snap] :is(.rocket-pill, .rocket-pill__glyph, .tower__mast, .towe
 .pad__truss-halo { fill: none; stroke: var(--paper); stroke-width: 2.2; }
 .pad__truss { fill: none; stroke: var(--ink); stroke-width: 0.7; }
 .pad__brace { fill: none; stroke: var(--ink); stroke-width: 0.9; }
+.pad__hose { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-linecap: round; }
 html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 1.6s steps(1) infinite; }
 /* The arms hold the ship alone: its paper outline would cover the arm that carries it. */
 .rocket-pill[data-pad-held] .rocket-pill__icon .rocket__halo { display: none; }

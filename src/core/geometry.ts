@@ -9,6 +9,26 @@ const BAND_MIN = 64;
 /** Space is the band this far either side of the scrollbar thumb; the air thickens from its edge toward the pad. */
 const SPACE_BAND = 60;
 
+/**
+ * Does this pointer move call the ship home? `pd`, `prev`: how far the pointer is from the button's own rect and how far it was (0: on it).
+ * Coming onto the button always does, whatever is near. Short of that it must be heading for it, within `reach`, and not there for the
+ * planet (`orbiting`: on it or among what goes round it) nor held off since a countdown launch (`held`).
+ */
+export const callsHome = (pd: number, prev: number, reach: number, orbiting: boolean, held: boolean) =>
+  (pd <= 0 ? prev > 0 : !orbiting && !held && pd < reach && pd < prev - 0.5);
+
+/** Where something was last drawn, window px; `on`: it was there to be seen and pressed. */
+export type Seen = { x: number; y: number; on: boolean };
+/** The nearest of the drawn things within `reach` of (x, y) that `may` be pressed (-1: none). */
+export const drawnUnder = (seen: readonly Seen[], x: number, y: number, reach: number, may: (i: number) => boolean) => {
+  let best = -1, near = reach;
+  for (let i = 0; i < seen.length; i++) {
+    const s = seen[i], d = Math.hypot(x - s.x, y - s.y);
+    if (s.on && d <= near && may(i)) { best = i; near = d; }
+  }
+  return best;
+};
+
 export function createGeometry({ ship, world, sky, booster = () => false, stacked = () => false }: {
   ship: Ship; world: World; sky: Sky;
   /** The two are joined: what leaves the engines leaves the booster's. */
@@ -66,8 +86,7 @@ export function createGeometry({ ship, world, sky, booster = () => false, stacke
   /** Distance from a point to the pill's rect (0 inside it). */
   const pillDist = (mx: number, my: number) => {
     if (!world.dims.pill.ok) return Infinity;
-    const b = world.dims.pad.y + (world.dims.pad.y - world.dims.pill.t);
-    return Math.hypot(Math.max(world.dims.pill.l - mx, 0, mx - world.dims.pill.r), Math.max(world.dims.pill.t - my, 0, my - b));
+    return Math.hypot(Math.max(world.dims.pill.l - mx, 0, mx - world.dims.pill.r), Math.max(world.dims.pill.t - my, 0, my - world.dims.pill.b));
   };
   return { gx, bodyHalf, sPad, xBand, pillBlocks, earthOf, headVec, nozzle, groundY, shipSeatY, parkY, catchY, offPad, padCentreY, landY, artY, farY, farX, padUnit, pillDist };
 }

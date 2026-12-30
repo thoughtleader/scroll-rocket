@@ -159,9 +159,27 @@ export interface Space3D {
   setSaucer(f: SaucerFrame | null): void;
   /** Hand over the satellites and their pieces (or null); the next planet or rocket frame draws them as they are then. */
   setSats(s: Swarm | null): void;
-  /** At idle: build the break-up's shards for `n` fragments, create their meshes and materials, and draw them once (zero size) so the shader programs are compiled and the buffers are on the GPU before the first click. */
+  /**
+   * At idle: build the break-up's shards for `n` fragments, then, in short slices, make every shader program the scene will need and draw each thing
+   * once where it cannot be seen, so that neither the planet's arrival, a satellite, debris nor the first click on a moon stops to compile.
+   */
   prewarm(n: number): void;
   dispose(): void;
+}
+
+/** A step of the warm-up; false: not ready yet, ask again in the next slice. */
+export type WarmStep = () => boolean | void;
+/** Runs `steps` in order in slices of about `budget` ms (one step at least), each handed to `later`; `after` ends every slice. Stops for good once `go` says no. */
+export function inSlices(steps: WarmStep[], later: (f: () => void) => void, go: () => boolean, after: () => void = () => {}, budget = 5, now = () => performance.now()) {
+  let i = 0;
+  const slice = () => {
+    if (!go()) return;
+    const t0 = now();
+    while (i < steps.length && steps[i]() !== false) { i++; if (now() - t0 >= budget) break; }
+    after();
+    if (i < steps.length) later(slice);
+  };
+  later(slice);
 }
 
 const GLSL_COMMON = /* glsl */ `
@@ -579,7 +597,9 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   canvas.className = 'scroll-target__gl';
   canvas.setAttribute('aria-hidden', 'true');
   host.appendChild(canvas);
-  const lost = (e: Event) => { e.preventDefault(); onLost(); };
+  /** Which warm-up is the current one: a newer one, a lost context and `dispose` each end the one before. */
+  let warmRun = 0;
+  const lost = (e: Event) => { e.preventDefault(); warmRun++; onLost(); };
   canvas.addEventListener('webglcontextlost', lost);
 
   const scene = new Scene();
@@ -954,6 +974,52 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     drawn = rf; dirty = true;
   };
 
+  // ---- warming ----
+  // compile() starts the programs (with KHR_parallel_shader_compile, off the main thread). Once all have linked, each thing is drawn once into one
+  // corner pixel of the canvas itself (another target would want other programs): that draw is where their logs and uniforms are read and the
+  // geometry goes to the GPU. Not compileAsync: it waits only for the last side of a two-sided see-through material, and on a lost context never stops asking.
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  let warming = false, drew = false;
+  const later = (f: () => void) => setTimeout(() => { if (window.requestIdleCallback) window.requestIdleCallback(f, { timeout: 200 }); else f(); }, 16);
+  const speck = (o: Mesh) => () => {
+    const many = o as Mesh & { count?: number }, { visible, frustumCulled } = o, count = many.count;
+    o.visible = true; o.frustumCulled = false;
+    if (count === 0) many.count = 1;
+    renderer.autoClear = false;
+    renderer.setScissor(0, 0, 1, 1); renderer.setScissorTest(true);
+    try { renderer.render(o, camera); } catch { /* a lost context */ }
+    renderer.setScissorTest(false);
+    o.visible = visible; o.frustumCulled = frustumCulled;
+    if (count === 0) many.count = 0;
+    drew = true;
+  };
+  const warm = () => {
+    const run = ++warmRun, things: Mesh[] = [], seen = new Set<string>();
+    // the flier's first, then the booster's, then the planet's: the order they are first seen in, should a flight start at once
+    for (const root of [sceneR, ...booster.roots(), scene]) root.traverse((o) => {
+      const m = o as Mesh;
+      if (!m.material) return;
+      const key = `${(m.material as ShaderMaterial).uuid}:${m.geometry.uuid}`;
+      if (!seen.has(key)) { seen.add(key); things.push(m); }
+    });
+    const linked = () => (renderer.info.programs ?? []).every((p) => (p as unknown as { isReady(): boolean }).isReady());
+    warming = true;
+    inSlices(
+      [...things.map((o) => () => { try { renderer.compile(o, camera, scene); } catch { /* a lost context */ } }), linked, ...things.map(speck), () => { warming = false; }],
+      later,
+      () => run === warmRun && !gl.isContextLost() && !calm.matches,
+      () => {
+        if (!drew) return;
+        drew = false;
+        // the specks are in the buffer that is shown next: draw the picture again over them, or wipe them
+        if (canvas.style.visibility === 'visible') { dirty = true; paint(); } else renderer.clear();
+      },
+    );
+  };
+  // Switched to reduced motion half way: it stops where it is, and starts over if motion comes back.
+  const onCalm = () => { if (!calm.matches && warming) warm(); };
+  calm.addEventListener('change', onCalm);
+
   const api: Space3D = {
     canvas,
     resize(w, h, leftEdge) {
@@ -981,29 +1047,11 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     },
     setPlanet(f) { planetF = f; dbg.planet = f; mark(); },
     prewarm(n) {
-      const shown: Mesh[] = [];
       for (let mo = 0; mo < MOON_SEEDS.length; mo++) {
         const plan = shardPlan(MOON_SEEDS[mo], n);
-        for (let k = 0; k < plan.geos.length; k++) {
-          const it = shardOf(mo, k);
-          it.mesh.geometry = plan.geos[k];
-          it.mesh.scale.setScalar(1e-4); it.mesh.position.set(0, 0, 0); it.mat.uniforms.uAlpha.value = 0;
-          it.mesh.visible = true; shown.push(it.mesh);
-        }
+        for (let k = 0; k < plan.geos.length; k++) shardOf(mo, k).mesh.geometry = plan.geos[k];
       }
-      for (const f of flashes) { f.scale.setScalar(1e-4); (f.material as ShaderMaterial).uniforms.uOpacity.value = 0; f.visible = true; shown.push(f); }
-      dustPos.fill(0); dustA.fill(0);
-      (dustGeo.getAttribute('position') as BufferAttribute).needsUpdate = true;
-      (dustGeo.getAttribute('aA') as BufferAttribute).needsUpdate = true;
-      dustGeo.setDrawRange(0, 1); dust.visible = true; shown.push(dust as unknown as Mesh);
-      // the flame's and the puffs' programs (they live in the rocket's scene): compile them with the rocket shown, so the first liftoff does not hitch
-      const rv = rocket.visible; rocket.visible = true; flame3.warm();
-      try { renderer.compile(sceneR, cameraR); } catch { /* a lost context */ }
-      rocket.visible = rv;
-      booster.warm(renderer);
-      try { renderer.render(scene, camera); } catch { /* a lost context: nothing to warm */ }
-      for (const m of shown) m.visible = false;
-      for (const f of flashes) f.scale.setScalar(1);
+      warm();
     },
     setRocket(f) {
       if (f) {
@@ -1022,6 +1070,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       const held = window as unknown as { __planet3d?: unknown };
       if (held.__planet3d === dbg) delete held.__planet3d;
       canvas.removeEventListener('webglcontextlost', lost);
+      calm.removeEventListener('change', onCalm); warmRun++;
       flush.disconnect(); stale = dirty = false;
       scene.traverse((o) => { const m = o as Mesh; m.geometry?.dispose?.(); });
       sphereMat.dispose(); ringMat.dispose(); lipMat.dispose(); for (const m of moonMats) m.dispose();

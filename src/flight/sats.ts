@@ -8,6 +8,7 @@
  * the ship are to the pieces. All cleared when the ship is back on the pad.
  */
 import { scrollTarget } from '../ScrollTarget';
+import { drawnUnder } from '../core/geometry';
 import { ORBIT_LAP, SATS_VIEW, orbitSeen, orbitSettled } from '../core/orbit';
 import { type Obstacle, type Point, SHIP, ahead, blow, clearSwarm, createSwarm, hunt, launch, stepSwarm, swarmBusy, throwRock, wreck } from '../core/swarm';
 import type { Space3D } from '../planet3d';
@@ -181,14 +182,11 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   // A press on a satellite is taken here, before the planet's grab or anything else sees it, and the click that follows it is swallowed. Any other press goes by.
   const onDown = (e: PointerEvent) => {
     swallowUntil = 0;
-    if (e.pointerType !== 'mouse' || e.button !== 0 || !scrollTarget.gl || !scrollTarget.shown || scrollTarget.dragging) return;
+    // Only while the planet may be grabbed too, and the ship is whole and staying: what is leaving, or gone, takes no press.
+    if (e.pointerType !== 'mouse' || e.button !== 0 || !scrollTarget.gl || !scrollTarget.ready || scrollTarget.dragging || ship.phase !== 'chase' || ship.lostT >= 0) return;
     if ((e.target as Element | null)?.closest?.(`a, button, input, textarea, select, summary, label, [role="button"], [role="dialog"], .rocket, ${r.at.current.pill}`)) return;
-    const p = scrollTarget.pos;
-    let best = -1, near = REACH;
-    for (let i = 0; i < sw.sats.length; i++) {
-      const b = sw.sats[i], d = Math.hypot(e.clientX - p.cx - b.x, e.clientY - p.cy - b.y);
-      if (b.live && front(b) && d <= near) { best = i; near = d; }
-    }
+    // Where they are drawn; `live` again here, since nothing redraws the places of one that has gone while the canvas is idle.
+    const best = drawnUnder(scrollTarget.satsSeen, e.clientX, e.clientY, REACH, (i) => sw.sats[i]?.live === true);
     if (best < 0 || !pop(best)) return;
     e.preventDefault(); e.stopImmediatePropagation();
     swallowUntil = performance.now() + 700;

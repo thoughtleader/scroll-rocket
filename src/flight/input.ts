@@ -1,5 +1,6 @@
 /** The visitor: scroll, pointer, keys, links, blur and the tab, the engagement clocks they re-arm, and what each asks of the flight. */
 import { scrollTarget } from '../ScrollTarget';
+import { callsHome } from '../core/geometry';
 import { goAround } from '../core/pad';
 import { type Man, NO_FX } from '../core/state';
 import type { Rig } from './rig';
@@ -49,12 +50,18 @@ export function createInput(r: Rig) {
       if (!seq.askLaunch()) { start(); return; }
       if (seq.s.tower === 'off' && world.tune.towerPre > 0 && towerShown()) preStart(t); else liftoff(t);
     } else if (ship.phase === 'land') {
-      if (ship.homing || (mind.mouse && pillDist(mind.mouse.x, mind.mouse.y) < world.tune.home && !scrollTarget.dragging)) return; // heading home for the button: a scroll does not turn it round
-      // A new scroll mid-landing aborts it: the engine relights and it climbs back out (from the pad, as a fresh liftoff).
+      // Once the arms have it (they close just before it touches down) a booster-equipped pad is committed, homing or not (core/pad goAround).
+      const down = seq.s.tower === 'caught', committed = down && seq.s.booster;
+      if ((ship.homing && !committed) || (mind.mouse && pillDist(mind.mouse.x, mind.mouse.y) < world.tune.home && !scrollTarget.dragging)) return; // heading home for the button: a scroll does not turn it round
+      // A new scroll mid-landing aborts it: the engine relights and it climbs back out (from the pad, as a fresh liftoff). Once committed
+      // the scroll is only remembered: it settles, the booster is brought in, and the queued launch sends the stack off.
       measure(t);
       if (!world.eligible) return;
-      const q = nozzle(10);
-      if (goAround(seq.s, Math.hypot(ship.x - world.dims.pad.x, ship.y - catchY())) === 'liftoff') { ship.phase = 'pad'; liftoff(t); } else {
+      const q = nozzle(10), how = goAround(seq.s, Math.hypot(ship.x - world.dims.pad.x, ship.y - catchY()), down);
+      if (how === 'wait') {
+        if (!seq.s.launchHeld) logEv(t, 'scrolled after touchdown: launches once restacked');
+        seq.askLaunch();
+      } else if (how === 'liftoff') { ship.phase = 'pad'; liftoff(t); } else {
         ship.goAround = ship.stage === 'flip'; ship.bAy.m = 0;
         ship.phase = 'chase'; ship.rising = true; ship.inLane = false; ship.launchT = -1e9; ship.touched = false; ship.tThumbPrev = thumb(); ship.acc = 0; ship.plasmaCur = 0; mind.engageT = t; mind.stayFrom = t; mind.maxScroll = scrollY;
         logEv(t, 'relight (scrolled mid-landing)');
@@ -158,9 +165,9 @@ export function createInput(r: Rig) {
     // c) The cursor heads for the pill and comes within reach: it hurries home so the button is whole when they get there.
     const pd = pillDist(mind.mouse.x, mind.mouse.y);
     if (mind.hoverHold && pd >= world.tune.home) mind.hoverHold = false;
-    // (not when the pointer is on the planet or among its moons: it is there for them, to drag or to press, and has not come for the button)
+    // (on the button itself always; short of it, not when the pointer is on the planet or among its moons: it is there for them, to drag or to press, and has not come for the button)
     const orbiting = scrollTarget.shown && scrollTarget.pos.r > 1 && Math.hypot(mind.mouse.x - scrollTarget.pos.cx, mind.mouse.y - scrollTarget.pos.cy) < 2.3 * scrollTarget.pos.r + 12;
-    if (ship.phase === 'chase' && world.tune.home > 0 && !mind.hoverHold && !orbiting && pd < world.tune.home && pd < mind.prevPillD - 0.5 && !scrollTarget.dragging) {
+    if (ship.phase === 'chase' && world.tune.home > 0 && !scrollTarget.dragging && callsHome(pd, mind.prevPillD, world.tune.home, orbiting, mind.hoverHold)) {
       ship.landWhy = 'cursor to Chat'; ship.landQuick = true; ship.homing = true; ship.landWanted = true; ship.man = null; ship.fxNow = NO_FX;
       start();
     }
@@ -176,7 +183,7 @@ export function createInput(r: Rig) {
       if (ship.phase === 'chase') start();
     }
   };
-  const onLeave = () => { mind.mouse = null; ship.near = 0; mind.hoverHold = false; if (mind.hoverPill) { mind.hoverPill = false; cnt.cdBlock = false; start(); } };
+  const onLeave = () => { if (mind.prevPillD <= 0) mind.prevPillD = 1; /* off the window from the button itself: coming back onto it is entering it again */ mind.mouse = null; ship.near = 0; mind.hoverHold = false; if (mind.hoverPill) { mind.hoverPill = false; cnt.cdBlock = false; start(); } };
   // Clicking the rocket in flight: a manoeuvre, rotating through the set.
   const onRocketClick = () => {
     if (ship.man || ship.arc.s < 1 || seq.s.stacked && ship.phase !== 'pad' || (ship.phase !== 'chase' && !(ship.phase === 'land' && ship.stage === 'flop'))) return;

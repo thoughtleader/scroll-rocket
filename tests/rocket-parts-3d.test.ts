@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { noseProfile } from '../src/rocketParts3d';
+import { noseProfile, wingRoom } from '../src/rocketParts3d';
 
 describe('the 3D rocket’s rounded nose', () => {
   const p = noseProfile();
@@ -23,5 +23,27 @@ describe('the 3D rocket’s rounded nose', () => {
   it('is rounded at the apex: the outline leaves it flat, not at a point', () => {
     // a point would have the first step as steep as the old ogive (dx 0.3 over dy 0.4); the blunted nose steps out wider than it drops
     expect(p[1].x).toBeGreaterThan(p[0].y - p[1].y);
+  });
+});
+
+describe('the freed probe’s wings', () => {
+  // the probe's full half span on screen, in the ship's drawing units
+  const HALF = 16;
+
+  it('spread only part of the way while the probe is still over the ship', () => {
+    const held = wingRoom(8, 0, HALF);
+    expect(held).toBeGreaterThan(0.4); expect(held).toBeLessThan(0.7);
+    // on the nose, beside the barrel, just off the tail: its tips would still reach the hull
+    for (const [along, across] of [[12.7, 0], [14, 2], [0, 9], [-14, -3]]) expect(wingRoom(along, across, HALF)).toBe(held);
+  });
+
+  it('open the rest as its tips come clear of the outline, all of it once they are', () => {
+    const held = wingRoom(8, 0, HALF);
+    let last = held;
+    for (let d = 0; d <= 40; d += 2) { const k = wingRoom(12.7 + d, 0, HALF); expect(k).toBeGreaterThanOrEqual(last); last = k; }
+    expect(wingRoom(12.7 + HALF, 0, HALF)).toBe(1); expect(wingRoom(12.7 + HALF - 3, 0, HALF)).toBeLessThan(1);
+    // clear to the side counts from the barrel, and a bigger probe (nearer the eye) needs more
+    expect(wingRoom(0, 6 + HALF, HALF)).toBe(1); expect(wingRoom(0, -(6 + HALF), HALF)).toBe(1);
+    expect(wingRoom(0, 6 + HALF, 1.5 * HALF)).toBeLessThan(1); expect(wingRoom(12.7 + 12, 0, HALF)).toBeGreaterThan(held);
   });
 });

@@ -26,7 +26,7 @@ export type Sky = {
 export type Dims = {
   vh: number; cw: number; sh: number; arrow: number; room: number;
   pad: { x: number; y: number; g: number; ok: boolean };
-  pill: { l: number; t: number; r: number; ok: boolean };
+  pill: { l: number; t: number; r: number; b: number; ok: boolean };
   towerL: number;
 };
 
@@ -37,7 +37,7 @@ export const createWorld = (vh: number, cw: number, sh: number): World => ({
   tune: { ...DEFAULTS } as Tune, r3dCfg: 1, r3dBankCfg: 1, r3dDepthCfg: 1, r3dScaleCfg: 1, r3dPark: 0.55, r3dFloor: 12, r3dFadeCfg: 0,
   /** How far off the pad looks: its size as a share of its size close by (flight/padDepth). */
   far: 1, zoom: 1,
-  dims: { vh, cw, sh, arrow: 0, room: 0, pad: { x: 0, y: 0, g: 20, ok: false }, pill: { l: 0, t: 0, r: 0, ok: false }, towerL: 0 },
+  dims: { vh, cw, sh, arrow: 0, room: 0, pad: { x: 0, y: 0, g: 20, ok: false }, pill: { l: 0, t: 0, r: 0, b: 0, ok: false }, towerL: 0 },
   eligible: false, lastMeasure: -1e9,
 });
 
@@ -77,7 +77,8 @@ export const createShip = () => ({
   r3d: false, zf: 0, zN: 0, zR: 0, zK: 1,
   // The way up with a booster (core/arc): how far along (1: over, or none), when the booster parted (clock ms, -1 not yet), how long the rest takes (s) and the share of that gone by.
   orbit: createOrbit(), shown: 1, homeSize: 1, // round the planet (core/orbit); its size as last drawn, whatever its depth, and as it was when it left for home
-  arc: { s: 1, t0: -1, T: 0, q: 0, up: 0, out: 0, low: 0 },
+  // (`from`: how far along it was when the booster parted, where that was short of the usual place: the rest of the way starts there)
+  arc: { s: 1, t0: -1, T: 0, q: 0, up: 0, out: 0, low: 0, from: 0 },
 });
 export type Ship = ReturnType<typeof createShip>;
 

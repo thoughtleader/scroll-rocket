@@ -1,6 +1,7 @@
 'use client';
 
 import { LEAVE_GATHER, planetLeave, planetSize, planetWay } from './core/arc';
+import type { Seen } from './core/geometry';
 import { useEffect, useRef } from 'react';
 import { TargetMoon, TargetPlanet } from './RocketArt';
 import type { Space3D, FrameMoon } from './planet3d';
@@ -37,6 +38,10 @@ export const TARGET_MQ = '(min-width: 768px) and (prefers-reduced-motion: no-pre
  */
 export const scrollTarget = {
   on: false, shown: false, y: 0, left: 0, dragging: false, flying: false,
+  /** The planet is on show and staying, not on its way in or out: its grab circle is live, and so is a press on a satellite (flight/sats). */
+  ready: false,
+  /** Where each satellite was last drawn (written by sats3d): a press is tested against this, not the plain orbit place. */
+  satsSeen: [] as Seen[],
   /** How far the planet has come up on a launch (Rocket, core/arc): 0 out of sight, 1 where it stays. A planet already on show stays as it is. */
   near: 1,
   /** How far up the rocket is, px: the star field sinks past it. */
@@ -443,7 +448,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       scrollTarget.on = mq.matches;
       const can = mq.matches && docEl.scrollHeight > innerHeight + 4;
       scrollTarget.shown = can;
-      if (!mq.matches) { node.dataset.show = '0'; aim = -1; cursor.hide(); return; }
+      if (!mq.matches) { scrollTarget.ready = false; node.dataset.show = '0'; aim = -1; cursor.hide(); return; }
 
       // Follow: a critically damped spring after the scroll position (tighter in the hand), substepped so a long frame cannot overshoot.
       const target = goal();
@@ -535,7 +540,8 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       glHost.dataset.gl = glOn ? '1' : '0';
       node.dataset.show = shown ? '1' : '0';
       // The grab zone is live only while the planet is on show and not heading out (the stylesheet's .target__hit takes pointer-events from this).
-      node.dataset.grab = shown && slideTo === 1 && nearK === 1 ? '1' : '0';
+      scrollTarget.ready = shown && slideTo === 1 && nearK === 1;
+      node.dataset.grab = scrollTarget.ready ? '1' : '0';
       // The rocket chases the planet as drawn: its height, and a lane just short of its limb.
       scrollTarget.y = cy + CHASE_DY * geo.r * sc;
       scrollTarget.left = geo.cx + dx - geo.r * sc - GAP + 4;
@@ -716,7 +722,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       delete (window as unknown as { __moon?: unknown }).__moon;
       stars?.dispose(); stars = null;
       gl?.dispose(); gl = null; scrollTarget.gl = null;
-      scrollTarget.on = false; scrollTarget.shown = false; scrollTarget.dragging = false; scrollTarget.moonN = 0;
+      scrollTarget.on = false; scrollTarget.shown = false; scrollTarget.ready = false; scrollTarget.dragging = false; scrollTarget.moonN = 0;
       ro.disconnect();
       bodyMo.disconnect(); pillMo.disconnect(); pillRo.disconnect();
       pillEl?.removeEventListener('transitionend', onPillGlide); pillEl?.removeEventListener('transitioncancel', onPillGlide);

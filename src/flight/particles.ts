@@ -1,4 +1,5 @@
 /** The particle pool (a span each): smoke, RCS puffs, dust; and how each moves. */
+import { driftX, fallY, frost } from '../assets/pad-details';
 import type { Puff3 } from '../flame3d';
 import { lerp } from '../core/math';
 import type { Rig } from './rig';
@@ -6,6 +7,12 @@ import type { Rig } from './rig';
 export const PUFFS = 100;
 export const SMOKE = 'color-mix(in oklab, var(--ink) 32%, var(--paper))';
 const RCS = 'color-mix(in oklab, var(--ink) 14%, var(--paper))';
+/** What a booster's engines blow off a flooded pad. */
+const STEAM = 'color-mix(in oklab, var(--ink) 17%, var(--paper))';
+/** A flake of frost off the steel: white, with a grey rim so that it shows on the paper as well as on the hull. */
+const FROST = 'radial-gradient(circle, #fff 42%, color-mix(in oklab, var(--muted) 72%, var(--paper)) 64%)';
+/** A flake's width as a share of a puff's (7 px), and how long it lasts for each ms the drawing gives it (a puff fades all its life, so it is gone to the eye well before its end). */
+const FLAKE = 0.3, FLAKE_LAST = 1.4;
 
 // Smoke moves in straight lines; vapor (vap) is integrated instead: heavier than air, it sinks (g), slows (k), and on the floor it spreads and rolls.
 export type Puff = { el: HTMLSpanElement; t0: number; life: number; x: number; y: number; vx: number; vy: number; s0: number; s1: number; a: number; live: boolean; vap: boolean; g: number; k: number; floor: number; cx: number };
@@ -45,12 +52,34 @@ export function createParticles(r: Rig) {
   const burst = (t: number, px: number, py: number, n: number, speed: number, rise: number) => {
     // With the tower up beside the pad the dust all blows the open way (left), away from it.
     const walled = seq.s.booster || seq.s.tower !== 'off';
+    // The pad a booster lights on is flooded (the deluge): what its engines blow off it at ignition is steam, pale, not dry dust.
+    const color = seq.s.booster && t === ship.launchT && world.tune.deluge > 0 ? STEAM : SMOKE;
     for (let i = 0; i < n; i++) {
       const side = walled ? -1 : i % 2 ? 1 : -1;
-      emit(t, px + side * (2 + Math.random() * 6), py, side * (speed * (0.35 + Math.random() * 0.65)), rise * Math.random() - 8, 800 + Math.random() * 300, 0.9, 2.5 + Math.random(), 0.6);
+      emit(t, px + side * (2 + Math.random() * 6), py, side * (speed * (0.35 + Math.random() * 0.65)), rise * Math.random() - 8, 800 + Math.random() * 300, 0.9, 2.5 + Math.random(), 0.6, color);
     }
   };
+  // Frost: the steel is cold with propellant, and the first moments of the climb shake a few flakes of ice off it. Each is one puff from the pool
+  // above, let go at its own moment from its own place on the hull (assets/pad-details), and falls clear along the way the drawing gives it;
+  // nothing is rolled and nothing is made. `shed` is how many have gone since `frostT`; --rocket-frost under 1 lets fewer go, over 1 makes them bigger.
+  let frostT = -1, shed = 0, lift = -1;
+  const frostFall = (t: number) => {
+    // (liftT is set once a launch has left the pad: a stack's own launch sheds, a ship alone has no cold steel)
+    if (ship.liftT !== lift) { lift = ship.liftT; if (lift >= 0 && seq.s.booster && seq.s.stacked) { frostT = lift; shed = 0; } }
+    if (frostT < 0) return;
+    const amount = world.tune.frost, n = Math.min(frost.drops.length, Math.round(frost.drops.length * amount));
+    while (shed < n && t - frostT >= frost.drops[shed][0]) {
+      const [, , ax, ay, vx, vy, life, , , size] = frost.drops[shed++];
+      const h = headVec(), u = (world.tune.size / 24) * ship.sCur * ship.zK, s = FLAKE * size * Math.max(1, amount);
+      emit(t, ship.x + ship.fxNow.ox + (h.rx * (ax - 12) - h.nx * (ay - 14.6)) * u, ship.y + ship.fxNow.oy + (h.ry * (ax - 12) - h.ny * (ay - 14.6)) * u,
+        (driftX(life, vx) / life) * 1000, (fallY(life, vy) / life) * 1000, life * FLAKE_LAST, s, s * 0.8, 0.95, FROST);
+    }
+    if (shed >= n) frostT = -1;
+  };
+  // Dev checks: shed the flakes now, from wherever the ship flies (false on the pad: there is no climb to shake them off).
+  if (process.env.NODE_ENV !== 'production') (window as unknown as { __frost?: () => boolean }).__frost = () => { if (ship.phase === 'pad') return false; frostT = r.now(); shed = 0; return true; };
   const renderPuffs = (t: number, dt: number) => {
+    frostFall(t);
     for (const p of puffs) {
       if (!p.live) continue;
       const k = (t - p.t0) / p.life;

@@ -1,10 +1,13 @@
 /**
- * The air over the pad: a few thin clouds that are always on their way across it, the smoke that rolls out from under the stack and stands round
- * the tower at a launch, and the pulses of its engines, shimmers that run out through the smoke and the clouds and push them aside as they pass.
+ * The air over the pad: a few thin clouds that are always on their way across it, the water that floods the pad just before a launch, the smoke
+ * that is thrown out from under the stack to both sides and stands up in two banks with the stack in the clear between them, and the pulses of
+ * its engines, shimmers that run out through the smoke and the clouds and push them aside as they pass.
  * One small canvas over the strip by the pad. The clouds are there before anything happens and drift the whole time; a launch climbs through them,
  * a landing comes down through them. While the rocket is up and away, nothing is drawn at all.
  */
 import { clamp, lerp, smooth } from '../core/math';
+import { mayLaunch } from '../core/pad';
+import { PLUME, delugeOn, plumeGap } from '../core/scene';
 import { CLOUDS, CLOUD_SWEEP, cloudsLeft, padShift, seen, type View } from '../core/view';
 import type { Rig } from './rig';
 
@@ -19,12 +22,19 @@ const SKY = { few: 5, many: 7, pace: [7, 13], back: 0.6, front: 1.2 } as const;
 const IDLE_MS = 90, NEW_SKY = 4;
 /** The most the view may move a cloud sideways from its own place, px: the ones far out to the side are not flung about as the rocket goes by. */
 const SIDE = 26;
-/** The most smoke at once. */
-const MOST = 170;
+/** The most smoke at once, the most streaks of the deluge's water, and how many heads each bank of smoke stands up in. */
+const MOST = 210, WET = 72, HEADS = 4;
 /** The pulses: seconds after ignition for those on the pad, and the share of the climb to the parting at which each of the rest leaves the rocket. */
 const THUMPS = [0.2, 0.9, 1.7], BOOMS = [0.3, 0.5];
 
-type Billow = { x: number; y: number; vx: number; vy: number; r0: number; r1: number; t: number; life: number; tone: number };
+/**
+ * A puff of smoke, at the pad's own size. `side` is the bank it belongs to (-1 left, 1 right; 0: the column under the flame, which the channel
+ * does not hold off), `out` the drift it slows to (px a second) at the rate `drag`, `lift` how fast it comes to rise (at the rate `ease`),
+ * `flat` how low it lies (1: round).
+ */
+type Billow = { x: number; y: number; vx: number; vy: number; r0: number; r1: number; t: number; life: number; tone: number; side: number; out: number; drag: number; lift: number; ease: number; flat: number };
+/** A streak of the deluge's water: thrown out low, it falls back onto the pad and lies there as mist. `w` is half its width, `fly` the share of its life it is a streak for. */
+type Spray = { x: number; y: number; vx: number; vy: number; t: number; life: number; w: number; fly: number };
 /** `h` its height and `across` its place, as from the ground; x, y and k as seen now. */
 type Pulse = { across: number; h: number; k: number; x: number; y: number; t: number; flat: number; max: number; life: number; a: number };
 /** A puff of a cloud: its place in it, its size, where it is in its slow swell, and how far a pulse has pushed it. */
@@ -32,14 +42,44 @@ type Bit = { x: number; y: number; r: number; ph: number; dx: number; dy: number
 /** `x` across from the pad as from the ground, `share` its height (of the climb to the parting), `w` its half width, `deep` how much farther back or nearer than the rest it goes. */
 type Cloud = { x: number; share: number; w: number; near: number; deep: number; v: number; bits: Bit[]; ax: number; ay: number; k: number };
 
+/**
+ * `tick` every `ms`, with no timer at all while the tab is hidden or motion is reduced: the two events bring it back. `onMotion` hears each change
+ * of the motion setting, before the timer starts or after it stops. Returns what ends it for good.
+ */
+export function quietTicker(tick: () => void, ms: number, doc: Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'>, calm: Pick<MediaQueryList, 'matches' | 'addEventListener' | 'removeEventListener'>, onMotion: (reduced: boolean) => void) {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const set = () => {
+    const rest = doc.hidden || calm.matches;
+    if (rest && timer !== undefined) { clearInterval(timer); timer = undefined; }
+    else if (!rest && timer === undefined) timer = setInterval(tick, ms);
+  };
+  const motion = () => { onMotion(calm.matches); set(); };
+  doc.addEventListener('visibilitychange', set);
+  calm.addEventListener('change', motion);
+  set();
+  return () => { doc.removeEventListener('visibilitychange', set); calm.removeEventListener('change', motion); clearInterval(timer); timer = undefined; };
+}
+
 export function createAtmos(r: Rig) {
-  const { ship, world, seq, geo } = r;
+  const { ship, world, seq, geo, cnt, time } = r;
   const { layerEl } = r.els;
   let canvas: HTMLCanvasElement | null = null, g: CanvasRenderingContext2D | null = null, dpr = 1, W = 0, H = 0, left = 0, top = 0;
   let on = false, clear = 1, age = 1e9, owed = 0, thumps = 0, booms = 0, seenLaunch = -1e9, zoomed = 1;
   let lx = NaN, lf = NaN, lw = NaN, drawnAt = -1e9, sky: Cloud[] = [], stale = false, swell = 0, eye = NaN, blank = true;
   let ink = [28, 27, 25], paper = [252, 251, 247];
-  let smoke: Billow[] = [], pulses: Pulse[] = [];
+  let pulses: Pulse[] = [];
+  // The smoke and the water are two fixed pools, the live ones first (`nS`, `nW` of them) and the smoke oldest first: nothing is made while it flies.
+  const smoke: Billow[] = Array.from({ length: MOST }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r0: 0, r1: 0, t: 0, life: 1, tone: 0, side: 0, out: 0, drag: 0, lift: 0, ease: 0, flat: 1 }));
+  const spray: Spray[] = Array.from({ length: WET }, () => ({ x: 0, y: 0, vx: 0, vy: 0, t: 0, life: 1, w: 1, fly: 0.5 }));
+  /** `flow`: how hard the water runs (0 to 1); `wake`: how high the stack's bells were a moment ago; `white` and `haze`: the water's two shades. */
+  let nS = 0, nW = 0, flow = 0, wet = 0, wake = 0, white = -0.04, haze = 0.13, pX = 0, pY = 0;
+  /** The heads of the two banks, left then right: how far out each stands and how high it goes (0 to 1). New at every launch, so no two plumes are alike. */
+  const headFar = new Float32Array(HEADS * 2), headHigh = new Float32Array(HEADS * 2);
+  const heads = () => {
+    for (let i = 0; i < HEADS * 2; i++) { headFar[i] = ((i % HEADS) + Math.random()) / HEADS; headHigh[i] = 0.35 + 0.5 * Math.random(); }
+    // (one on each side is the tall one)
+    for (const at of [0, HEADS]) headHigh[at + Math.floor(Math.random() * HEADS)] = 0.9 + 0.1 * Math.random();
+  };
 
   const rgb = (css: string, d: number[]) => {
     const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
@@ -66,8 +106,8 @@ export function createAtmos(r: Rig) {
     if (!g || a < 0.004) return;
     g.globalAlpha = Math.min(1, a); g.drawImage(puff(shade), x - rx, y - ry, rx * 2, ry * 2);
   };
-  /** Ink over paper at a strength, as a solid colour. */
-  const tone = (k: number, a: number) => `rgba(${ink.map((v, i) => Math.round(lerp(paper[i], v, k))).join(',')},${a.toFixed(3)})`;
+  /** Ink over paper at a strength, as a solid colour (under 0: whiter than the paper). */
+  const tone = (k: number, a: number) => `rgba(${ink.map((v, i) => clamp(Math.round(lerp(paper[i], v, k)), 0, 255)).join(',')},${a.toFixed(3)})`;
 
   /** The canvas over the strip, laid out afresh whenever the pad has moved. */
   const layout = () => {
@@ -77,6 +117,9 @@ export function createAtmos(r: Rig) {
       const cs = getComputedStyle(r.docEl);
       ink = rgb(cs.getPropertyValue('--ink') || '#1c1b19', ink); paper = rgb(cs.getPropertyValue('--paper') || '#fcfbf7', paper);
       puffs.clear();
+      // (water is the brightest thing here: whiter than a light page; on a dark one it is the ink's side that is bright)
+      const day = paper[0] + paper[1] + paper[2] > ink[0] + ink[1] + ink[2];
+      white = day ? -0.04 : 0.84; haze = day ? 0.24 : 0.5;
     }
     const pad = world.dims.pad, foot = geo.artY(29.56);
     lx = pad.x; lf = foot; lw = world.dims.cw;
@@ -88,7 +131,7 @@ export function createAtmos(r: Rig) {
     canvas.style.cssText = `left:${left}px;top:${top}px;width:${W}px;height:${H}px;display:none;visibility:visible`; zoomed = 1; blank = true;
   };
   const show = (yes: boolean) => { if (canvas && blank === yes) { blank = !yes; canvas.style.display = yes ? 'block' : 'none'; } };
-  const end = () => { on = false; smoke = []; pulses = []; show(false); };
+  const end = () => { on = false; nS = nW = 0; flow = wet = 0; pulses = []; show(false); };
 
   /** The ends of a cloud's way, across from the pad as from the ground: in from beyond the window's right edge, out past the strip's left. */
   const way = () => ({ inn: world.dims.cw - world.dims.pad.x + 40 + SIDE, out: -(LEFT + 40 + SIDE) });
@@ -115,25 +158,28 @@ export function createAtmos(r: Rig) {
   /** How far along its way a cloud is: 0 at the back (coming in), 1 at the front (leaving). */
   const along = (c: Cloud, inn: number, out: number) => clamp((inn - c.x) / (inn - out) + c.deep, 0, 1);
 
-  const billow = (x: number, y: number, vx: number, vy: number, r0: number, r1: number, life: number) => {
-    if (smoke.length < MOST) smoke.push({ x, y, vx, vy, r0, r1, t: 0, life, tone: 0.1 + Math.random() * 0.17 });
+  /** A new puff of smoke, if there is room for one. Left to itself (the column under the flame) it only slows; a bank's is thrown out, slows to a drift and rises. */
+  const billow = (x: number, y: number, vx: number, vy: number, r0: number, r1: number, life: number, side = 0, out = 0, drag = 0.95, lift = 0, ease = 0.35, flat = 1, tone = 0.1 + Math.random() * 0.17) => {
+    if (nS >= MOST) return;
+    const b = smoke[nS++];
+    b.x = x; b.y = y; b.vx = vx; b.vy = vy; b.r0 = r0; b.r1 = r1; b.t = 0; b.life = life; b.tone = tone; b.side = side; b.out = out; b.drag = drag; b.lift = lift; b.ease = ease; b.flat = flat;
   };
-  /** How hard a pulse pushes a point outward now, px: only as its front goes by. */
-  const shove = (x: number, y: number) => {
-    let px = 0, py = 0;
+  /** How hard a pulse pushes a point outward now, px (into `pX`, `pY`): only as its front goes by. */
+  const push = (x: number, y: number) => {
+    pX = pY = 0;
     for (const p of pulses) {
       const k = p.t / p.life, R = p.max * p.k * (1 - (1 - k) ** 2), dx = x - p.x, dy = (y - p.y) / p.flat, d = Math.hypot(dx, dy) || 1;
       const f = 7 * p.a * (1 - k) * Math.exp(-(((d - R) / 11) ** 2));
-      px += (dx / d) * f; py += (dy / d) * f * 0.7;
+      pX += (dx / d) * f; pY += (dy / d) * f * 0.7;
     }
-    return [px, py] as const;
   };
+  const shove = (x: number, y: number) => { push(x, y); return [pX, pY] as const; };
 
   /** Each frame, after the ship has moved (and now and then while nothing moves: the sky goes on drifting). */
   const frame = (dt: number) => {
     drawnAt = performance.now();
     const launched = ship.phase === 'chase' && seq.s.booster && ship.launchT > -1e8;
-    if (launched && ship.launchT !== seenLaunch) { seenLaunch = ship.launchT; age = 0; owed = 0; thumps = booms = 0; }
+    if (launched && ship.launchT !== seenLaunch) { seenLaunch = ship.launchT; age = 0; owed = 0; thumps = booms = 0; wake = 0; heads(); }
     if (!seq.s.booster || seq.s.mode !== 'fly' || world.tune.atmos <= 0 || !world.dims.pad.ok || r.openRef.current) { if (on) end(); return; }
     if (!canvas || Math.abs(world.dims.pad.x - lx) > 0.5 || Math.abs(geo.artY(29.56) - lf) > 0.5 || world.dims.cw !== lw) layout();
     if (!g) return;
@@ -145,16 +191,46 @@ export function createAtmos(r: Rig) {
     eye = home && eye === eye ? eye + (geo.parkY() - eye) * (1 - Math.exp(-dt / 0.7)) : home ? geo.parkY() : ship.y;
     const up = geo.parkY() - eye, rise = up / world.tune.stageUp, f = world.far, go = padShift(f), axis = pad.x + go.x, base = foot + go.y;
     const view: View = { far: f, size: home ? 1 : (ship.sCur * ship.zK) / geo.sPad(), up: foot - eye };
-    // the engines on the pad: smoke rolls out both ways along the button and stands up round the tower; higher up, a column under the flame
+    // The deluge: the water comes on a moment before the engines light (the pad knows when: the beat before a scroll launch, the end of the
+    // count), bursts out low and wide to both sides, runs on through ignition and goes off once the stack has left.
+    const due = seq.s.pre ? seq.s.pre.go - time.clock : cnt.cd === 'count' ? cnt.cd0 + 3 * world.tune.countT - time.clock : Infinity;
+    const water = world.tune.deluge > 0 && (stacked || (home && mayLaunch(seq.s))) && delugeOn(due, stacked ? age : -1, up / f);
+    flow += ((water ? 1 : 0) - flow) * (1 - Math.exp(-dt / (water ? 0.1 : 0.35)));
+    if (flow > 0.02) {
+      // (once the engines are lit it is blown out harder and flatter)
+      const hot = stacked ? smooth(clamp(age / 0.5, 0, 1)) : 0, reach = 0.85 + 0.15 * world.tune.deluge;
+      wet += dt * 130 * flow * Math.min(1.5, world.tune.deluge) * Math.min(1, k);
+      while (wet >= 1) {
+        wet -= 1;
+        if (nW >= WET) continue;
+        const s = spray[nW++], side = Math.random() < 0.5 ? -1 : 1, u = Math.random(), v = (80 + 90 * Math.random()) * (1 + 0.4 * hot) * reach, tilt = (0.06 + 0.75 * u * u) * (1 - 0.45 * hot);
+        s.x = pad.x + side * (2 + 3 * Math.random()); s.y = foot - 1 - 3 * Math.random(); s.vx = side * v * Math.cos(tilt); s.vy = -v * Math.sin(tilt);
+        s.t = 0; s.life = 0.5 + 0.4 * Math.random(); s.w = 1.4 + 1.2 * Math.random(); s.fly = lerp(0.55, 0.3, hot);
+      }
+    } else wet = 0;
+    // The engines on the pad. First a flat skirt of steam, fast along the button to both sides (whiter the more water there is); then the smoke,
+    // thrown out along it, which slows, stands up and goes on rising in a bank on each side, the bigger heads the higher. None of it stays in
+    // front of the stack. Once the stack is up, a column under the flame, and a little that curls back in to where it stood and hangs there.
     if (stacked && up < 150) {
-      const n = geo.nozzle(2), low = clamp(1 - up / 70, 0, 1);
-      owed += dt * k * (low > 0 ? 70 : 26);
+      const n = geo.nozzle(2), low = clamp(1 - (up / f - 24) / 60, 0, 1), full = smooth(clamp((age - 0.1) / 0.6, 0, 1)), steam = flow * Math.min(1, world.tune.deluge);
+      // (a pad close to the window's edge has little room on that side: less goes that way, not as far, in smaller heads)
+      const tight = clamp((world.dims.cw - pad.x) / 90, 0.5, 1);
+      owed += dt * k * (low > 0 ? 34 + 60 * full : 26);
       while (owed >= 1) {
         owed -= 1;
-        if (Math.random() < low) {
-          const side = Math.random() < 0.56 ? -1 : 1, far = Math.random();
-          billow(pad.x + side * (3 + far * 14), foot - 2 - Math.random() * 5, side * (16 + far * 48), -(8 + Math.random() * 38), 4.5, 12 + Math.random() * 11, 2.4 + Math.random() * 1.9);
-        } else billow(pad.x + (n.x - axis) / f + (Math.random() - 0.5) * 7, foot + (n.y - base) / f + 5 + Math.random() * 9, (Math.random() - 0.5) * 16, 6 + Math.random() * 12, 2.5, 8 + Math.random() * 6, 1.5 + Math.random() * 1.1);
+        const side = Math.random() < (tight < 1 ? 0.6 : 0.5) ? -1 : 1, room = side > 0 ? tight : 1;
+        if (Math.random() >= low) {
+          if (up / f > 26 && Math.random() < 0.3) billow(pad.x + PLUME.mid + side * (plumeGap(12) + 9 + 14 * Math.random()), foot - 4 - 10 * Math.random(), -side * (10 + 12 * Math.random()), 0, 5, 11 + 6 * Math.random(), 4.5 + 2.5 * Math.random(), side, 0, 1.2, 3 + 5 * Math.random(), 1.2, 0.75, 0.05 + 0.06 * Math.random());
+          else billow(pad.x + (n.x - axis) / f + (Math.random() - 0.5) * 7, foot + (n.y - base) / f + 5 + Math.random() * 9, (Math.random() - 0.5) * 16, 6 + Math.random() * 12, 2.5, 8 + Math.random() * 6, 1.5 + Math.random() * 1.1);
+        } else if (Math.random() < lerp(0.8, 0.3, full)) {
+          billow(pad.x + side * (3 + 4 * Math.random()), foot - 1.5 - 2.5 * Math.random(), side * (130 + 100 * Math.random()) * room, -6 * Math.random(), 2.5, 6 + 4 * Math.random(), 0.8 + 0.7 * Math.random(), side, side * (6 + 8 * Math.random()), 2.8, 2 + 5 * Math.random(), 1.2, 0.5, lerp(0.14, 0.03, steam) + 0.05 * Math.random());
+        } else {
+          // most of it goes to one head or another of its bank, the rest anywhere between them
+          const at = Math.random() < 0.75 ? (side > 0 ? HEADS : 0) + Math.floor(Math.random() * HEADS) : -1;
+          const far = at < 0 ? Math.random() : clamp(headFar[at] + (Math.random() - 0.5) * 0.16, 0, 1), high = at < 0 ? Math.random() * 0.7 : headHigh[at] * (0.5 + 0.5 * Math.random());
+          // (the first of it is smaller and stays lower: the banks build as the engines come up)
+          billow(pad.x + side * (4 + 5 * Math.random()), foot - 2 - 4 * Math.random(), side * (70 + 75 * far) * room, -(2 + 8 * Math.random()), 4, (9 + 11 * high + 5 * Math.random()) * lerp(0.75, 1, full) * lerp(1, room, 0.7), 3.4 + 2.6 * Math.random(), side, side * (2 + 4 * Math.random() + 3 * high), 2.3, (8 + 38 * high) * lerp(0.6, 1, full), 1.2, 1, 0.1 + 0.11 * Math.random() + 0.07 * far);
+        }
       }
     } else owed = 0;
     while (stacked && thumps < THUMPS.length && age > THUMPS[thumps]) { thumps++; pulses.push({ across: 0, h: 4, k: 1, x: pad.x, y: foot - 4, t: 0, flat: 0.85, max: 330, life: 1.5, a: 0.9 }); }
@@ -180,7 +256,7 @@ export function createAtmos(r: Rig) {
     const thin = clear * cloudsLeft(rise) * Math.min(1, k);
     if (thin <= 0.004) {
       stale = true;
-      if (!smoke.length && !pulses.length) { show(false); return; }
+      if (!nS && !nW && !pulses.length) { show(false); return; }
     } else if (stale) { stale = false; seed(); }
     show(true);
     g.setTransform(dpr, 0, 0, dpr, -left * dpr, -top * dpr);
@@ -206,18 +282,58 @@ export function createAtmos(r: Rig) {
         else stamp(0.24 + 0.2 * lit, 0.42 * thin * edge, x + b.dx, y + b.dy, r * 1.7, r * 0.72);
       }
     }
-    // the smoke, older under newer: a dark edge below, pale on top. It belongs to the pad: it fills out in its first second and from
-    // then on is as big as the tower looks
-    for (const b of smoke) {
+    // the smoke, older under newer: a dark edge below, pale on top. It belongs to the pad: it fills out in its first second, goes on swelling
+    // slowly, and is as big as the tower looks. What stands in a bank keeps out of the channel round the stack (eased out of it as it grows,
+    // never jumped), until the stack has gone by and the channel shuts behind it.
+    wake += (Math.max(0, up) / f - wake) * (1 - Math.exp(-dt / PLUME.curl));
+    const cool = Math.exp(-dt * 0.22), give = 1 - Math.exp(-dt / 0.12), mid = pad.x + PLUME.mid;
+    let kept = 0;
+    for (let i = 0; i < nS; i++) {
+      const b = smoke[i];
       b.t += dt;
-      const slow = Math.exp(-dt * 0.95); b.vx *= slow; b.vy *= Math.exp(-dt * 0.35); b.x += b.vx * dt; b.y += b.vy * dt;
+      if (b.t >= b.life) continue;
+      b.vx += (b.out - b.vx) * (1 - Math.exp(-dt * b.drag)); b.vy += (-b.lift - b.vy) * (1 - Math.exp(-dt * b.ease)); b.lift *= cool; b.x += b.vx * dt; b.y += b.vy * dt;
+      if (kept !== i) { smoke[i] = smoke[kept]; smoke[kept] = b; }
+      kept++;
     }
-    smoke = smoke.filter((b) => b.t < b.life);
-    for (const b of smoke) {
-      const q = b.t / b.life, R = lerp(b.r0, b.r1, 1 - (1 - Math.min(1, b.t / 0.9)) ** 3) * f, [sx, sy] = shove(axis + (b.x - pad.x) * f, base + (b.y - foot) * f);
-      const x = axis + (b.x - pad.x) * f + sx, y = Math.min(base + (b.y - foot) * f + sy, foot - R * 1.3), a = Math.min(1, b.t / 0.12) * (1 - q) ** 1.1;
-      stamp(b.tone + 0.2, 0.8 * a, x, y, R * 1.3);
-      stamp(b.tone * 0.5, 0.72 * a, x - R * 0.2, y - R * 0.3, R * 0.98);
+    nS = kept;
+    // (the flame lights what is near it: paler, and from the flame's side)
+    const glow = stacked ? smooth(clamp(age / 0.6, 0, 1)) : 0, bells = Math.max(0, up) / f;
+    for (let i = 0; i < nS; i++) {
+      const b = smoke[i], q = b.t / b.life, Rp = lerp(b.r0, b.r1, 1 - (1 - Math.min(1, b.t / (b.side ? 0.5 + b.r1 * 0.07 : 0.9))) ** 3) * (1 + 0.06 * b.t), R = Rp * f;
+      if (b.side) {
+        const edge = mid + b.side * (plumeGap(Math.max(foot - b.y, Rp * 1.3 * b.flat), wake) + Rp * 1.05);
+        if ((b.x - edge) * b.side < 0) b.x += (edge - b.x) * give;
+      }
+      push(axis + (b.x - pad.x) * f, base + (b.y - foot) * f);
+      const x = axis + (b.x - pad.x) * f + pX, y = Math.min(base + (b.y - foot) * f + pY, foot - R * 1.3 * b.flat), a = Math.min(1, b.t / 0.12) * (1 - q) ** 1.1;
+      const lit = glow * clamp(1 - Math.hypot(b.x - pad.x, foot - b.y - bells) / 60, 0, 1), to = b.side || (b.x < pad.x ? -1 : 1);
+      stamp(b.tone + 0.22 - 0.13 * lit, 0.8 * a, x, y, R * 1.3, R * 1.3 * b.flat);
+      stamp(b.tone * 0.5 * (1 - 0.6 * lit), 0.76 * a, x + R * lerp(-0.26, -0.24 * to, lit), y - R * lerp(0.36, 0.14, lit) * b.flat, R * 0.86, R * 0.86 * b.flat);
+    }
+    // the water over it: each streak along its own way, long and thin while it flies, a low round of mist once it has slowed
+    if (nW) {
+      const air = Math.exp(-dt * 2.2), ground = Math.exp(-dt * 4);
+      kept = 0;
+      for (let i = 0; i < nW; i++) {
+        const s = spray[i];
+        s.t += dt;
+        if (s.t >= s.life) continue;
+        if (s.y < foot - 1 || s.vy < 0) { s.vx *= air; s.vy += 260 * dt; s.x += s.vx * dt; s.y = Math.min(foot - 1, s.y + s.vy * dt); if (s.y >= foot - 1) s.vy = 0; }
+        else { s.vx *= ground; s.x += s.vx * dt; }
+        if (kept !== i) { spray[i] = spray[kept]; spray[kept] = s; }
+        kept++;
+        const q = s.t / s.life, v = Math.hypot(s.vx, s.vy) || 1, fly = 1 - smooth(clamp(q / s.fly, 0, 1)), mist = 3.5 + 8 * q;
+        const len = lerp(mist, 3 + v * 0.06, fly) * f, wid = lerp(mist * 0.62, s.w, fly) * f, a = Math.min(1, s.t / 0.04) * (1 - q) ** 1.3 * Math.min(1, k);
+        if (a < 0.004) continue;
+        const x = axis + (s.x - pad.x) * f, y = Math.min(base + (s.y - foot) * f, foot - wid), c = s.vx / v, n = s.vy / v;
+        g.setTransform(c * dpr, n * dpr, -n * dpr, c * dpr, (x - left) * dpr, (y - top) * dpr);
+        // (its shade lies under it, whichever way it flies)
+        g.globalAlpha = 0.8 * a; g.drawImage(puff(haze), n * wid * 0.7 - len * 1.35, c * wid * 0.7 - wid * 1.5, len * 2.7, wid * 3);
+        g.globalAlpha = a; g.drawImage(puff(white), -len, -wid, len * 2, wid * 2);
+      }
+      nW = kept;
+      g.setTransform(dpr, 0, 0, dpr, -left * dpr, -top * dpr);
     }
     // the pulses: nothing in clear air; where there is cloud or smoke a band of light and shade ripples out through it
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-atop';
@@ -232,15 +348,15 @@ export function createAtmos(r: Rig) {
     g.globalCompositeOperation = 'source-over';
   };
   // While nothing else moves the page's own loop is asleep: the sky is drawn from here, a few times a second (its drift is slow), and not at all in a
-  // hidden tab or where the rocket does not fly. After a long gap it is a new sky.
-  const idle = setInterval(() => {
+  // hidden tab, with motion reduced (no timer runs then) or where the rocket does not fly. After a long gap it is a new sky, but not after reduced motion.
+  const quiet = quietTicker(() => {
     const t = performance.now(), gap = (t - drawnAt) / 1000;
-    if (gap < 0.06 || document.hidden) return;
+    if (gap < 0.06) return;
     if (r.blocked()) { if (on) end(); drawnAt = t; return; }
     if (gap > NEW_SKY) stale = true;
     frame(Math.min(gap, 0.25));
-  }, IDLE_MS);
+  }, IDLE_MS, document, matchMedia('(prefers-reduced-motion: reduce)'), (reduced) => { if (reduced && on) end(); drawnAt = performance.now(); });
   if (process.env.NODE_ENV !== 'production') (window as unknown as { __air?: () => unknown }).__air = () => ({ far: world.far, eye, y: ship.y, size: (ship.sCur * ship.zK) / geo.sPad(), sky: sky.map((c) => [c.ax, c.ay, c.k]) });
   /** Smoke or a pulse still in the air (the sky alone keeps nothing awake). */
-  return { frame, end, busy: () => smoke.length > 0 || pulses.length > 0, dispose: () => { clearInterval(idle); end(); canvas?.remove(); canvas = null; delete (window as unknown as { __air?: unknown }).__air; } };
+  return { frame, end, busy: () => nS > 0 || nW > 0 || pulses.length > 0, dispose: () => { quiet(); end(); canvas?.remove(); canvas = null; delete (window as unknown as { __air?: unknown }).__air; } };
 }

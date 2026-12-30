@@ -187,7 +187,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       if (ship.phase === 'pad' && !anyPuff() && !atmos.busy() && !fueling(t) && cnt.cd === 'idle' && !seq.s.pre && !seq.s.launchQueued && !booster.busy()) { layerEl.dataset.show = '0'; setShiver(false); drop3d(); alien.reset(); sats.reset(); return; }
       // Staying out for good (idle 0) and drifting to a stop: nothing left to animate.
       if (ship.phase === 'chase' && world.tune.idle <= 0 && ship.ctl.station && Math.abs(ship.vy) < 3 && Math.abs(ship.vx) < 3 && world.tune.orbit <= 0 && !anyPuff() && !ship.man && !seq.s.stacked && !booster.busy() && !alien.busy() && !sats.busy()) return;
-      loop.raf = requestAnimationFrame(frame);
+      if (!loop.raf) loop.raf = requestAnimationFrame(frame); // (a launch queued during this frame has started the loop again already)
     };
     const start = () => {
       if (loop.raf) return;

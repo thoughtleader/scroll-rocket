@@ -1,5 +1,5 @@
 /** Drawing the ship each frame: the SVG hull's transform, flame, splash and heat, the roll program, and the frame handed to the 3D flier. */
-import { arcRoll, arcSize, rollRate, rollStep } from '../core/arc';
+import { PART_AT, arcRoll, arcSize, rollRate, rollStep } from '../core/arc';
 import { rocketRollArt } from '../RocketArt';
 import { scrollTarget } from '../ScrollTarget';
 import type { Space3D } from '../planet3d';
@@ -34,8 +34,9 @@ export function createDraw(r: Rig) {
   // What its flights home have left on the tiles (RocketArt ShipWear reads --ship-wear): on the flier, and on the pill's own rocket, which is the one seen parked.
   const wearEl = hullEl.querySelector<SVGGElement>('.rocket__wear');
   let wearShown = 0;
-  const drawWear = () => {
-    if (Math.abs(ship.scorch - wearShown) < 0.04) return;
+  /** `now`: written whatever it was (a new ship's none, or the host may have drawn its icon anew). A whole mark is always written, so the parked ship shows it right in. */
+  const drawWear = (now = false) => {
+    if (!now && (ship.scorch === wearShown || (Math.abs(ship.scorch - wearShown) < 0.04 && ship.scorch % 1 !== 0))) return;
     wearShown = ship.scorch;
     for (const el of [rocketEl, document.querySelector<HTMLElement>(at.current.icon)]) el?.style.setProperty('--ship-wear', wearShown.toFixed(2));
   };
@@ -237,6 +238,11 @@ export function createDraw(r: Rig) {
     const hit = !stacked && !(ship.orbit.on && ship.orbit.z < 0) && (ship.phase === 'chase' || (ship.phase === 'land' && ship.stage === 'flop')) && dp > 40;
     if ((rocketEl.dataset.hit === '1') !== hit) rocketEl.dataset.hit = hit ? '1' : '0';
   };
-  return { art, streaksLive, drawRoll, rollHome, drop3d, render };
+  /** px per unit of the art at the parting, as far as can be told from the pad: the ship's size there is the arc's (see `render`), and the stack needs the height for it (flight/page). */
+  const stagedUnit = () => {
+    const size = world.tune.size, sp3 = scrollTarget.pos, orbits = world.r3dCfg >= 0.5 && !!scrollTarget.gl && sp3.r > 1;
+    return (size / 24) * arcSize(PART_AT, sPad(), orbits ? orbitTall(sp3.r) / (27.2 * (size / 24)) : 1, (world.tune.swell * 24) / size);
+  };
+  return { art, streaksLive, drawRoll, rollHome, drop3d, render, stagedUnit, wear: drawWear };
 }
 export type Draw = ReturnType<typeof createDraw>;

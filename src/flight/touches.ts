@@ -5,14 +5,22 @@
  */
 import { paintScars } from '../RocketArt';
 import { scrollTarget } from '../ScrollTarget';
-import { newScarSeed, scarSeed } from '../core/wear';
+import { extrasOn } from '../core/extras';
+import { clamp } from '../core/math';
+import { newScarSeed, scarSeed, scorchLand } from '../core/wear';
 import type { Rig } from './rig';
 
-export function stepTouches({ ship, fx }: Rig, t: number) {
+export function stepTouches({ ship, fx, draw, geo }: Rig, t: number) {
   // A new ship (the first, or one brought after a hit) gets new marks. They are written again at each change of phase: the host may have drawn its icon anew.
   if (!ship.scarsIn || (ship.worn && ship.scorch === 0)) { newScarSeed(); ship.worn = false; ship.scarsIn = ''; }
   if (ship.scorch > 0) ship.worn = true;
-  if (ship.scarsIn !== ship.phase) { ship.scarsIn = ship.phase; paintScars(scarSeed()); }
+  // A flight home that was short of heat still leaves its whole mark: what the heat did not burn in comes in through the flip and the catch, and is all there once it is home.
+  if (ship.phase !== 'chase' && ship.scorch < ship.scorchTo && extrasOn()) {
+    const done = ship.phase === 'pad' || ship.stage === 'bounce' ? 1 : ship.stage === 'flop' ? 0 : clamp((ship.y - ship.yFlip) / Math.max(1, geo.landY() - ship.yFlip), 0, 1);
+    ship.scorch = scorchLand(ship.scorch, ship.scorchTo, done);
+  }
+  // (the wear is written with the marks, to the flier and to the parked ship: a new ship's none, or it would stand on the pad with the last one's until it flew)
+  if (ship.scarsIn !== ship.phase) { ship.scarsIn = ship.phase; paintScars(scarSeed()); draw.wear(true); }
   const k = scrollTarget.stow.kick;
   if (!k || k.n === ship.kickSeen) return;
   // (a count that has not gone up is a first reading, or a scene built anew)

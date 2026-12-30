@@ -1,6 +1,8 @@
 /** What is read from the page: the tune, the window, the pad and the pill, the scrollbar's thumb. */
 import { scrollTarget } from '../ScrollTarget';
+import { stageFits } from '../core/boosterPath';
 import { clamp } from '../core/math';
+import { ARMS_CATCH_Y } from '../core/scene';
 import { readTune as readTuneInto } from '../core/tune';
 import type { Rig } from './rig';
 
@@ -24,7 +26,9 @@ export function createPage(r: Rig) {
     const cols = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').map(parseFloat).filter(Number.isFinite) : [];
     world.dims.room = cols.length ? cols[cols.length - 1] : 0;
     measurePad();
-    world.eligible = world.dims.pad.ok && arrivedRef.current && !blocked() && !openRef.current && innerWidth >= world.tune.minW;
+    // (with a booster, only in a window with the height for the stack to climb to where it parts: in a shorter one it stays on the pad, or is called home)
+    world.eligible = world.dims.pad.ok && arrivedRef.current && !blocked() && !openRef.current && innerWidth >= world.tune.minW
+      && (!r.seq.s.booster || stageFits(r.geo.artY(ARMS_CATCH_Y), r.draw.stagedUnit(), r.geo.bodyHalf() + 2));
     if (!world.eligible && ship.phase === 'chase') { ship.landWanted = true; ship.landWhy = 'ineligible'; }
   };
   /** The pad (the launcher's glyph box) and the pill round it, read live: the pill widens as the catch tower comes and goes. */
@@ -38,7 +42,7 @@ export function createPage(r: Rig) {
     if (pill) {
       const r = pill.getBoundingClientRect();
       // Before the pill has grown there is no pill to bump into, fuel on, race to or land the plume on: the rocket is on its own.
-      world.dims.pill = { l: r.left, t: r.top, r: r.right, ok: r.width > 0 && pillRef.current };
+      world.dims.pill = { l: r.left, t: r.top, r: r.right, b: r.bottom, ok: r.width > 0 && pillRef.current };
       if (world.dims.pill.ok) Object.assign(clipEl!.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, borderRadius: `${r.height / 2}px` });
     }
   }

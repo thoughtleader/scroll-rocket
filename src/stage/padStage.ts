@@ -12,14 +12,15 @@ import { PAD_BOX } from '../RocketArt';
 import type { PadAnchors } from '../anchors';
 import type { PadMode, PadState, PadWork } from '../core/pad';
 import { watchWear } from '../core/wear';
-import { MAST_FULL, type Pose, REST, TOWER_KEYS, WORK, giveFor, restPose, towerTween, workPose } from '../core/scene';
+import { MAST_FULL, type Pose, REST, TOWER_KEYS, UMBILICAL, WORK, countLeft, giveFor, hoseAt, restPose, towerTween, workPose } from '../core/scene';
+import { DEFAULTS } from '../core/tune';
 import { type PadHost, createPadHost } from './padHost';
 
 const FLY = '(min-width: 768px) and (hover: hover)', STILL = '(prefers-reduced-motion: reduce)';
 /** 'fly' lifts off; 'static' shows the stack; 'compact' (the plain pill) the ship alone, as with no pad at all. */
 const padMode = (): PadMode => (!matchMedia(FLY).matches ? 'compact' : matchMedia(STILL).matches ? 'static' : 'fly');
 
-const TOWER_PARTS = ['mast', 'footing', 'carriage', 'beam', 'front'] as const;
+const TOWER_PARTS = ['mast', 'footing', 'carriage', 'beam', 'front', 'umbilical'] as const;
 const VEHICLE_PARTS = ['deck', 'mount', 'lintel', 'truck', 'bed', 'booster', 'halo', 'ship'] as const;
 type Part = (typeof TOWER_PARTS)[number] | (typeof VEHICLE_PARTS)[number];
 
@@ -62,6 +63,8 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
       case 'carriage': return { transform: move(0, Math.max(p.arms, -1.02 - p.mast)), opacity: up };
       case 'beam': return { transform: move(0, p.arms, ` scaleX(${p.swing.toFixed(3)})`), opacity: p.mast > 0.5 && p.swing > 0.01 ? '1' : '0' };
       case 'front': return { transform: move(0, p.arms, ` scaleX(${p.swing.toFixed(3)})`), opacity: p.boosterHeld.toFixed(3) };
+      // the hose turns and folds about its pin on the mast (the stylesheet puts the origin there)
+      case 'umbilical': { const h = hoseAt(p.hose); return { transform: move(0, MAST_FULL - p.mast, ` rotate(${h.deg.toFixed(2)}deg) scale(${h.sx.toFixed(3)}, ${h.sy.toFixed(3)})`), opacity: up }; }
       case 'mount':
       case 'lintel': return { transform: move(0, 5.77 - p.mount), opacity: p.mount > 0 ? '1' : '0' };
       case 'truck':
@@ -73,6 +76,12 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
   };
 
   let veh: Run | null = null, tow: Run | null = null, timers: number[] = [], handed = false;
+  /**
+   * The hose lets go a moment before the engines light. The sequencer does not say when that is, so the stage times it from what it is told:
+   * the pre-launch beat's own end, or the count's (core/scene countLeft). `letGo` holds from then until the launch has gone or is called off.
+   */
+  let letGo = false, hoseTimer = 0, preWall = 0;
+  const rest = (s: PadState): Pose => { const p = restPose(s); return letGo ? { ...p, hose: 1 } : p; };
   /** Where the tower's channel is going (or stands). */
   let goal = restPose(host.s);
   let delivery: { delay: number; ms: number } = { delay: 0, ms: WORK.delivery.ms };
@@ -132,6 +141,8 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
       return own ? omit(p, TOWER_KEYS) : p;
     };
     if (!own) tow = stop(tow);
+    // A stack is on its way in where none stands: the hose is folded already, not seen letting go of nothing.
+    if (own && goal.hose !== 1) { goal = { ...goal, hose: 1 }; paint(['umbilical'], pose()); }
     const delay = own ? delivery.delay : 0;
     workBase = own ? WORK.delivery.ms / delivery.ms : 1;
     handed = false;
@@ -154,9 +165,40 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
     tow = run;
   };
 
+  /** The tower's channel goes to what the state (and the hose's own clock) now asks, unless a piece of work is driving it. */
+  const retarget = (s: PadState) => {
+    if (s.work && s.work !== 'delivery') return;
+    const to = rest(s);
+    if (TOWER_KEYS.some((k) => Math.abs(to[k] - goal[k]) > 0.01)) startTower(to);
+  };
+  const hoseOff = () => { if (hoseTimer) { clearTimeout(hoseTimer); hoseTimer = 0; } };
+  const hoseGo = (inMs: number) => {
+    hoseOff();
+    if (letGo) return;
+    const go = () => { hoseTimer = 0; letGo = true; retarget(host.s); };
+    if (inMs <= 0) letGo = true; // (the caller retargets)
+    else if (Number.isFinite(inMs)) hoseTimer = window.setTimeout(go, inMs);
+  };
+  const tuned = (name: string, d: number) => { const v = parseFloat(getComputedStyle(root).getPropertyValue(name)); return Number.isFinite(v) ? v : d; };
+  /** A launch is on its way to a stack that stands whole: when must the hose let go? */
+  const hoseWatch = (s: PadState, was: PadState) => {
+    const due = s.ship === 'pad' && s.stacked && s.work === null && (!!s.pre || s.tower === 'ready');
+    if (!due) { hoseOff(); letGo = false; return; }
+    const now = performance.now(), k = host.timeScale;
+    if (s.pre && s.pre !== was.pre) {
+      // the beat: its end is known, and only ever comes sooner (fast scrolling)
+      if (!was.pre) preWall = now;
+      hoseGo(preWall + (s.pre.go - s.pre.t0 - UMBILICAL.lead) / k - now);
+    } else if (!s.pre && was.tower === 'off') {
+      // the count: this is the frame the tower was stood up under the numbers
+      hoseGo((countLeft(Math.max(100, tuned('--rocket-count-t', DEFAULTS.countT)), tuned('--rocket-tower-dur', DEFAULTS.towerDur)) - UMBILICAL.lead - UMBILICAL.frame) / k);
+    }
+  };
+
   /** Everything where the state says, at once. */
   const settle = () => {
     stopTimers();
+    hoseOff(); letGo = false;
     veh = stop(veh);
     tow = stop(tow);
     const s = host.s, p = restPose(s);
@@ -173,6 +215,7 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
 
   const unwatch = host.watch((s, was) => {
     if (s.mode === 'compact' || s.snaps !== was.snaps || s.mode !== was.mode) { settle(); return; }
+    hoseWatch(s, was);
     if (s.work !== was.work) {
       if (s.work) startWork(s.work);
       else {
@@ -195,10 +238,7 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
       tow.clock = progress(tow); tow.t0 = performance.now(); tow.speed = speed(1);
       for (const a of tow.anims) a.updatePlaybackRate(tow.speed);
     }
-    if (!s.work || s.work === 'delivery') {
-      const to = restPose(s);
-      if (TOWER_KEYS.some((k) => Math.abs(to[k] - goal[k]) > 0.01)) startTower(to);
-    }
+    retarget(s);
     if (!s.work) vehicles(s);
   });
 
@@ -216,6 +256,10 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
   document.addEventListener('visibilitychange', onHidden);
   watchWear(host, root);
   settle();
+  // Dev checks: let the hose go (or put it back) by hand, and read where it is.
+  if (process.env.NODE_ENV !== 'production') (window as unknown as { __umbilical?: unknown }).__umbilical = {
+    go: () => { hoseOff(); letGo = true; retarget(host.s); }, back: () => { hoseOff(); letGo = false; retarget(host.s); }, at: () => pose().hose,
+  };
 
   return {
     host,
@@ -234,6 +278,8 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
       removeEventListener('scroll', onScroll);
       document.removeEventListener('visibilitychange', onHidden);
       stopTimers();
+      hoseOff();
+      delete (window as unknown as { __umbilical?: unknown }).__umbilical;
       veh = stop(veh);
       tow = stop(tow);
       for (const el of Object.values(els)) el?.removeAttribute('style');

@@ -172,8 +172,6 @@ export interface Flame3D {
   update(f: Flame3, opts: { t: number; opacity: number; reduced: boolean; base: number }): void;
   /** Step the puffs once per new rocket frame, then write them (window px -> the rocket's scene). */
   tick(o: { t: number; f: Flame3; opacity: number; reduced: boolean; fz: number; rx: number; ry: number; ppu: number; rocket: Object3D; base: number; puffsIn?: Puff3[]; hide: boolean }): void;
-  /** Compile the programs (call with the rocket visible). */
-  warm(): void;
   dispose(): void;
 }
 
@@ -300,7 +298,6 @@ export function createFlame3D(pal: Palette): Flame3D {
       mesh.count = n; mesh.visible = n > 0;
       if (n > 0) { mesh.instanceMatrix.needsUpdate = true; aA.needsUpdate = true; aC.needsUpdate = true; }
     },
-    warm() { mesh.visible = true; mesh.count = 1; group.visible = true; },
     dispose() { geo.dispose(); pg.dispose(); outerMat.dispose(); coreMat.dispose(); puffMat.dispose(); mesh.dispose(); },
   };
   return api;

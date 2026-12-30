@@ -20,6 +20,13 @@ export const BELLY = -90;
 const POISE_S = 1.7;
 const S5 = (p: number) => p * p * p * (p * (6 * p - 15) + 10);
 const S5d = (p: number) => 30 * p * p * (1 - p) * (1 - p);
+/** A parting this far short of the usual place along the arc (core/arc PART_AT) is one frame's worth: it is taken as the usual place. */
+const PART_SLACK = 0.02;
+/**
+ * How far along the arc it is after a parting at `from`, `q` being the share of the time to the planet gone by: the usual curve (arcCruise), or,
+ * parted short of the usual place, that curve stretched to start where it parted.
+ */
+export const cruiseFrom = (q: number, from: number) => (from < PART_AT ? from + ((arcCruise(q) - PART_AT) * (1 - from)) / (1 - PART_AT) : arcCruise(q));
 
 export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, burst }: {
   ship: Ship; world: World; mind: Mind; sky: Sky; geo: Geometry;
@@ -241,7 +248,10 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     else if (!ship.orbit.on && !seq.s.stacked && ship.arc.s >= 1 && ship.y < catchY() - 40) { orbitStart(ship.orbit, ship, round.r, topSpeed()); ship.goAround = false; }
     if (!ship.orbit.on) ship.poise = ship.poiseK = 0;
     if (ship.orbit.on && round) {
-      const o = ship.orbit, p = orbitMove(o, h, round.cx, round.cy, round.r, topSpeed(), Math.random, sky.whirl ?? 1);
+      const o = ship.orbit;
+      // (where home is: the orbit keeps count of the room it has to go down from where it is, core/orbit orbitLeaves)
+      o.hx = world.dims.pad.x; o.hy = catchY();
+      const p = orbitMove(o, h, round.cx, round.cy, round.r, topSpeed(), Math.random, sky.whirl ?? 1);
       ship.x = p.x; ship.y = p.y; ship.vx = p.vx; ship.vy = p.vy;
       ship.ctl.legacy = false; ship.xf.ph = 0; ship.orbK = ship.orbKT = 0; ship.orb.ox = ship.orb.oy = 0; ship.inLane = false;
       // (standing upright to let its satellites out, the engine stays dark: a burn then would point nowhere it is going)
@@ -282,7 +292,9 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
       const arc = ship.arc, to3 = round && orbitJoin(round.r), goal = round && to3 ? round.cy + to3.y : ship.ctl.ty0, goalX = round && to3 ? round.cx + to3.x : ship.ctl.tx;
       if (arc.t0 < 0) { // (into an orbit it goes at speed, so it is there sooner)
         const way = arcWay(ship.y, -ship.vy, goal, catchY(), world.dims.vh);
-        arc.t0 = t; arc.q = 0; arc.T = way.T * (to3 ? 0.88 : 1); arc.up = way.up; arc.low = way.low; arc.out = world.tune.bow * (1 + 0.4 * way.low); arc.s = Math.max(arc.s, PART_AT);
+        arc.t0 = t; arc.q = 0; arc.T = way.T * (to3 ? 0.88 : 1); arc.up = way.up; arc.low = way.low; arc.out = world.tune.bow * (1 + 0.4 * way.low);
+        // Parted well short of the usual height (a window too short for the whole climb): the rest of the way starts from where it is, so its size does not jump.
+        arc.from = arc.s < PART_AT - PART_SLACK ? arc.s : PART_AT; arc.s = Math.max(arc.s, arc.from);
       }
       // A scroll that moves the planet away makes the trip longer, not faster.
       const far = Math.hypot(goal - ship.y, goalX - ship.x), was = arc.T, need = ((to3 ? 1.3 : 1.5) * far) / topSpeed();
@@ -301,7 +313,7 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
         ship.y += vyN * hold * h - arc.up * db; ship.x += vxN * hold * h - arc.out * (o1.at - o.at);
         ship.Rx = ship.Ry = 0; ship.Tact = world.tune.main * 0.075 * smooth(clamp(el / 0.3, 0, 1)) * smooth(clamp((left - 0.5) / 1.1, 0, 1));
         ship.fuel.dv += ship.Tact * h; ship.out.T += ship.Tact * h; ship.out.h += h;
-        arc.q = n; arc.s = Math.min(0.9999, arcCruise(q));
+        arc.q = n; arc.s = Math.min(0.9999, cruiseFrom(q, arc.from));
         // It points the way it goes, over the top too, and stands up again as it slows.
         const way = Math.atan2(ship.vx, lerp(Math.max(70, -ship.vy), -ship.vy, to3 ? smooth(q) : arc.low)) * lerp(1, to3 ? 1 : smooth(clamp((Math.hypot(ship.vx, ship.vy) - 25) / 60, 0, 1)), to3 ? 1 : arc.low);
         aim((way * 180) / Math.PI, h, 40, 11);

@@ -118,6 +118,8 @@ The rocket's behaviour is read from custom properties on `:root`. None has to be
 | `--rocket-lean` | 5 | how far the whole stack leans over once past the tower, degrees |
 | `--rocket-bow` | 75 | how far out the ship alone curves on its way to the planet, px |
 | `--rocket-atmos` | 1 | the clouds over the pad, launch smoke and the shimmer the engines send through them, 0 for none |
+| `--rocket-deluge` | 1 | the water that floods the pad from just before the engines light until the stack has left, 0 for none |
+| `--rocket-frost` | 1 | the flakes of frost a stack sheds as it leaves the pad: 0 for none, under 1 fewer, up to 2 bigger |
 | `--rocket-reuse` | 5 | catches before a clean booster |
 | `--rocket-nearmiss` | 20 | catches in 100 that nearly miss |
 | `--rocket-cam` | 0 | 1 opens a camera view beside the falling booster on hover |

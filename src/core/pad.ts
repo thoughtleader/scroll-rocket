@@ -47,6 +47,11 @@ export type PadState = {
   rate: number;
   launchQueued: boolean;
   landQueued: boolean;
+  /**
+   * A launch asked for once the arms have the ship. It joins the queue when the new booster is under the ship: any sooner the flight would call it off
+   * (still coming down), or start a second frame loop (queued from the very frame that parks it).
+   */
+  launchHeld: boolean;
 };
 
 export type PadEvent =
@@ -91,7 +96,7 @@ const stacks = (booster: boolean, mode: PadMode) => booster && mode !== 'compact
 export const initialPad = ({ booster = false, mode = 'fly' }: { booster?: boolean; mode?: PadMode } = {}): PadState => ({
   booster, mode, tower: 'off', snaps: 0, pre: null, clearT: -1, wake: null, wakes: 0,
   ship: 'pad', boosterAt: stacks(booster, mode) ? 'pad' : 'none', stacked: stacks(booster, mode),
-  work: null, truck: 'away', mount: false, mast: 'up', rate: 1, launchQueued: false, landQueued: false,
+  work: null, truck: 'away', mount: false, mast: 'up', rate: 1, launchQueued: false, landQueued: false, launchHeld: false,
 });
 
 /** May the ship launch now? Without a booster the host's own rules decide; with one it must stand on it with the pad at rest. */
@@ -102,8 +107,12 @@ export const mayLand = (s: PadState) => !s.booster || (!s.stacked && s.boosterAt
 export const mustStage = (s: PadState) => s.booster && s.stacked && s.boosterAt === 'flight';
 /** The pre-launch beat is over. */
 export const preDue = (s: PadState, t: number) => !!s.pre && t >= s.pre.go;
-/** A scroll mid-landing: climb from where it is, or (no booster, all but down) lift off from the pad again. */
-export const goAround = (s: PadState, distToPad: number): 'liftoff' | 'climb' => (!s.booster && distToPad < RELIFT_PX ? 'liftoff' : 'climb');
+/**
+ * A scroll mid-landing: climb from where it is, or (no booster, all but down) lift off from the pad again. With a booster, once the
+ * arms have it (`down`) it is committed: it waits, and launches on the booster that is brought in under it.
+ */
+export const goAround = (s: PadState, distToPad: number, down = false): 'liftoff' | 'climb' | 'wait' =>
+  s.booster ? (down ? 'wait' : 'climb') : distToPad < RELIFT_PX ? 'liftoff' : 'climb';
 /** The staging height (window y, downward): as planned, but at least one booster length above the arms when the planet hangs low. */
 export const stagingY = (wantY: number, armsY: number, boosterLen: number) => Math.min(wantY, armsY - boosterLen);
 
@@ -114,7 +123,7 @@ const home = (s: PadState): PadState => {
   const moved = s.tower !== 'off' || (s.booster && (s.ship !== 'pad' || s.work !== null || s.stacked !== stacked || s.truck !== 'away' || s.mount));
   return {
     ...s, ship: 'pad', tower: 'off', snaps: moved ? s.snaps + 1 : s.snaps, pre: null, clearT: -1, wake: null,
-    boosterAt: stacked ? 'pad' : 'none', stacked, work: null, truck: 'away', mount: false, mast: 'up', rate: 1, launchQueued: false, landQueued: false,
+    boosterAt: stacked ? 'pad' : 'none', stacked, work: null, truck: 'away', mount: false, mast: 'up', rate: 1, launchQueued: false, landQueued: false, launchHeld: false,
   };
 };
 
@@ -137,7 +146,7 @@ export function padStep(s: PadState, e: PadEvent): PadState {
       return withPre(s, e);
     case 'launchCancel':
       // Handover may already have stood the tower up for it: it goes as after any other launch that is called off.
-      return s.launchQueued ? { ...s, launchQueued: false, rate: s.landQueued ? s.rate : 1, tower: s.ship === 'pad' && s.tower === 'ready' && !s.pre ? 'off' : s.tower } : s;
+      return s.launchQueued ? { ...s, launchQueued: false, launchHeld: false, rate: s.landQueued ? s.rate : 1, tower: s.ship === 'pad' && s.tower === 'ready' && !s.pre ? 'off' : s.tower } : s;
     case 'landCancel': {
       if (!s.landQueued) return s;
       // Arms kept out for that landing after the booster left fold away again.
@@ -154,7 +163,7 @@ export function padStep(s: PadState, e: PadEvent): PadState {
     case 'ignition':
       // A tower that is up lets go: its arms swing clear (and close again once the ship is past the pill).
       return {
-        ...s, ship: 'flight', tower: s.tower === 'off' ? 'off' : 'open', pre: null, wake: null, clearT: -1, launchQueued: false,
+        ...s, ship: 'flight', tower: s.tower === 'off' ? 'off' : 'open', pre: null, wake: null, clearT: -1, launchQueued: false, launchHeld: false,
         boosterAt: s.booster ? 'flight' : s.boosterAt,
       };
     case 'chase': {
@@ -169,7 +178,7 @@ export function padStep(s: PadState, e: PadEvent): PadState {
       return clearT === s.clearT ? s : { ...s, clearT };
     }
     case 'landBegin':
-      return { ...s, ship: 'landing', tower: 'open', wake: null, mast: 'up', landQueued: false };
+      return { ...s, ship: 'landing', tower: 'open', wake: null, mast: 'up', landQueued: false, launchHeld: false };
     case 'armsReach':
       return s.tower === 'open' ? { ...s, tower: 'caught' } : s;
     case 'touchdown':
@@ -179,7 +188,8 @@ export function padStep(s: PadState, e: PadEvent): PadState {
       return { ...s, ship: 'flight', tower: s.tower === 'off' ? 'off' : 'ready', ...(s.booster && s.boosterAt === 'none' ? { mast: 'folded' as const } : {}) };
     case 'home':
       // With a booster the ship hangs in the arms and the next booster is driven in under it; the tower stays.
-      if (s.booster) return { ...s, ship: 'arms', clearT: -1, wake: null, work: 'restack', boosterAt: 'truck', truck: 'in', stacked: false };
+      // With a launch held since the catch that work hurries, as it does for any launch waiting on it.
+      if (s.booster) return { ...s, ship: 'arms', clearT: -1, wake: null, work: 'restack', boosterAt: 'truck', truck: 'in', stacked: false, ...(s.launchHeld ? { rate: HURRY } : {}) };
       return { ...s, ship: 'pad', clearT: -1, wake: { id: s.wakes + 1, ms: e.stowMs }, wakes: s.wakes + 1 };
     case 'wake':
       return s.wake?.id === e.id ? { ...s, wake: null, tower: s.ship === 'pad' ? 'off' : s.tower } : s;
@@ -200,7 +210,7 @@ function boosterStep(s: PadState, e: BoosterEvent): PadState {
       return { ...s, work: e.work, boosterAt: 'truck', truck: 'in', mount: false, stacked: e.work === 'delivery', ship: e.work === 'delivery' ? 'pad' : 'arms' };
     case 'handover':
       if (s.work === 'clear') return { ...s, boosterAt: 'truck', truck: 'out', tower: 'open' };
-      if (s.work === 'restack') return { ...s, ship: 'pad', boosterAt: 'pad', stacked: true, mount: true, truck: 'out', tower: 'open' };
+      if (s.work === 'restack') return { ...s, ship: 'pad', boosterAt: 'pad', stacked: true, mount: true, truck: 'out', tower: 'open', ...(s.launchHeld ? { launchHeld: false, launchQueued: true } : {}) };
       // A launch waiting on the delivery gets its tower while the truck drives off.
       if (s.work === 'delivery') return { ...s, boosterAt: 'pad', mount: true, truck: 'out', tower: s.launchQueued ? 'ready' : s.tower };
       return s;
@@ -213,6 +223,8 @@ function boosterStep(s: PadState, e: BoosterEvent): PadState {
       return s.work === 'restack' ? { ...done, tower: s.launchQueued ? 'ready' : 'off' } : done;
     }
     case 'launchWanted':
+      // Coming down: the flight asks only once the arms have the ship, and it is held until the ship is home.
+      if (s.mode === 'fly' && s.ship === 'landing') return s.launchHeld ? s : { ...s, launchHeld: true };
       // During a delivery or restack the work runs faster and the launch follows it (the host launches once mayLaunch holds).
       return s.mode === 'fly' && (s.work === 'delivery' || s.work === 'restack') && !s.launchQueued ? { ...s, rate: HURRY, launchQueued: true } : s;
     case 'staged':

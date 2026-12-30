@@ -85,24 +85,52 @@ const pinned = (el: Element) => {
   for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) if (getComputedStyle(e).position === 'fixed') return true;
   return false;
 };
+/** The boxes of text node `n` that reach right of `left`, in page coordinates, onto `out`. With `band`, only those in it; with `own`, not what is pinned to the window. */
+const read = (n: Node, left: number, pill: string, range: Range, out: Box[], band: { t: number; b: number } | undefined, own: boolean) => {
+  const el = n.parentElement;
+  if (!el || !n.textContent?.trim() || el.closest(`.rocket-layer, ${pill}, script, style`) || el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false) return;
+  range.selectNodeContents(n);
+  // (whether it is pinned is the same for all of a node's boxes: asked once, and only for a box that would count)
+  let fixed: boolean | undefined;
+  for (const q of range.getClientRects()) {
+    if (q.width <= 1 || q.right <= left) continue;
+    const box = { l: q.left, t: q.top + scrollY, r: q.right, b: q.bottom + scrollY };
+    if ((band && (box.b <= band.t || box.t >= band.b)) || (own && (fixed ??= pinned(el)))) continue;
+    out.push(box);
+  }
+};
 /**
  * The page's text that reaches right of `left`, in page coordinates. Read once as the porthole opens. With `band` (page y from `t` to `b`) only
  * the page's own text in that band: what is pinned to the window is left out.
  */
 export function textRight(left: number, pill: string, band?: { t: number; b: number }): Box[] {
   const out: Box[] = [], range = document.createRange(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-    const el = n.parentElement;
-    if (!el || !n.textContent?.trim() || el.closest(`.rocket-layer, ${pill}, script, style`) || el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false) continue;
-    range.selectNodeContents(n);
-    for (const q of range.getClientRects()) {
-      if (q.width <= 1 || q.right <= left) continue;
-      const box = { l: q.left, t: q.top + scrollY, r: q.right, b: q.bottom + scrollY };
-      if (band && (box.b <= band.t || box.t >= band.b || pinned(el))) continue;
-      out.push(box);
-    }
-  }
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) read(n, left, pill, range, out, band, !!band);
   return out;
+}
+
+/** The longest one slice of `textScan` reads for, ms. */
+const SLICE_MS = 3;
+export type TextScan = { readonly boxes: Box[]; readonly done: boolean; stop(): void };
+/**
+ * The page's own text that reaches right of `left` (page coordinates; what is pinned to the window is left out), read a few milliseconds at a time
+ * in the browser's idle time, so that no frame waits for it. `boxes` is whole once `done`.
+ */
+export function textScan(left: number, pill: string): TextScan {
+  const boxes: Box[] = [], range = document.createRange(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let done = false, stopped = false;
+  const later = (f: () => void) => { if (typeof requestIdleCallback === 'function') requestIdleCallback(f, { timeout: 250 }); else setTimeout(f, 30); };
+  const slice = () => {
+    if (stopped) return;
+    const until = performance.now() + SLICE_MS;
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      read(n, left, pill, range, boxes, undefined, true);
+      if (performance.now() >= until) { later(slice); return; }
+    }
+    done = true;
+  };
+  later(slice);
+  return { boxes, get done() { return done; }, stop() { stopped = true; } };
 }
 
 export function createBoosterCam(r: Rig) {

@@ -139,6 +139,11 @@ function resolveColors(): { ink: RGB; muted: RGB; accent: RGB } {
 
 export interface Starfield { dispose(): void }
 
+type Box = { x0: number; y0: number; x1: number; y1: number; pad: number };
+/** Two walks of the page saw the same boxes, give or take the rounding of a scrolled page: the mask made from them stands. */
+export const sameBoxes = (a: Box[], b: Box[]) =>
+  a.length === b.length && a.every((p, i) => Math.abs(p.x0 - b[i].x0) < 0.5 && Math.abs(p.y0 - b[i].y0) < 0.5 && Math.abs(p.x1 - b[i].x1) < 0.5 && Math.abs(p.y1 - b[i].y1) < 0.5 && p.pad === b[i].pad);
+
 export function mountStarfield(ignore?: string): Starfield | null {
   if (typeof window === 'undefined') return null;
   const docEl = document.documentElement;
@@ -242,10 +247,12 @@ export function mountStarfield(ignore?: string): Starfield | null {
   const tr = rng(777);
   const frameMs: number[] = [];
   let lastScroll = -1, maskDirty = true;
+  /** What the still frame of reduced motion was last drawn from: the look, and the scroll its mask was made at. */
+  let drawnLook = '', builtAt = 0;
+  const lookKey = () => `${palKey}|${cfg.on}|${cfg.density}|${cfg.fall}|${cfg.twinkle}|${cfg.parallax}|${wideMQ.matches}`;
 
   /* ---- clearance mask ---- */
   let gw = 0, gh = 0, mask = new Float32Array(0), tmpM = new Float32Array(0);
-  type Box = { x0: number; y0: number; x1: number; y1: number; pad: number };
   let boxes: Box[] = [];              // x in window px, y in document px
   /** A walk of the document in hand: the nodes still to be looked at, the boxes found so far, and its number (a new walk drops the old one). */
   let todo: Node[] = [], found: Box[] = [], walkNo = 0;
@@ -299,8 +306,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
           }
         }
       } catch { todo = []; return; /* keep the old boxes */ }
-      if (found.length) boxes = found;
-      maskDirty = true;
+      if (found.length && !sameBoxes(found, boxes)) { boxes = found; maskDirty = true; }
     };
     some(idleNow);
   };
@@ -309,6 +315,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
   const buildMask = () => {
     mask.fill(0);
     const sy1 = scrollY, x0w = vw - W;
+    builtAt = sy1;
     for (const b of boxes) {
       const top = b.y0 - sy1 - b.pad, bot = b.y1 - sy1 + b.pad;
       if (bot < 0 || top > H) continue;
@@ -390,7 +397,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
     burn += (burnT - burn) * (reduce ? 1 : 1 - Math.exp(-dt / 0.12));
     if (reduce) burn = 0;
 
-    if (wP === 0 && wR === 0 && planetWant === 0 && rocketWant === 0) { canvas.style.visibility = 'hidden'; lastFrame = 0; return; } // asleep until the wake-up check sees the planet again
+    if (wP === 0 && wR === 0 && planetWant === 0 && rocketWant === 0) { canvas.style.visibility = 'hidden'; lastFrame = 0; if (reduce) drawnLook = lookKey(); return; } // asleep until the wake-up check sees the planet again
     canvas.style.visibility = 'visible';
     if (W === 0) resize();
 
@@ -486,6 +493,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     renderer.render(scene, camera);
+    if (reduce) drawnLook = lookKey();
 
     frameMs.push(performance.now() - t0);
     if (frameMs.length > 1200) frameMs.splice(0, 600);
@@ -503,10 +511,13 @@ export function mountStarfield(ignore?: string): Starfield | null {
     if (dead) return;
     if (document.hidden) return;
     readCfg();
-    if (canvas.style.visibility === 'hidden' || reduceMQ.matches) wake();
     if (wP > 0 || wR > 0) idle((spare) => collect(SLICE_MS, spare));
+    // With motion reduced it shows one still frame, drawn again only when what that frame came from has changed: the look, the page's boxes, or
+    // the scroll, which moves them under the strip.
+    if (reduceMQ.matches) { if (scrollY !== builtAt) maskDirty = true; if (lookKey() !== drawnLook || (maskDirty && wP > 0)) wake(); }
+    else if (canvas.style.visibility === 'hidden') wake();
   }, 1500);
-  const quick = setInterval(() => { if (!raf && !dead && !document.hidden && scrollTarget.flying) wake(); }, 250);
+  const quick = setInterval(() => { if (!raf && !dead && !document.hidden && scrollTarget.flying && !reduceMQ.matches) wake(); }, 250);
 
   addEventListener('resize', onResize);
   addEventListener('scroll', onScroll, { passive: true });

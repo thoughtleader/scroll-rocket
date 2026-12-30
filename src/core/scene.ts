@@ -3,6 +3,7 @@
  * Pure: no DOM and no timers. Lengths are units of the rocket art's 24-wide frame (x 12 is the pad's axis, y 29.56 the button's top,
  * y down); times are ms from the start of the piece of work. The player (stage/padStage) and the flight read this and nothing else.
  */
+import { umbilical } from '../assets/pad-details';
 import type { PadState, PadWork } from './pad';
 import { clamp, lerp, smooth } from './math';
 
@@ -53,13 +54,15 @@ export type Pose = {
   shipHeld: number;
   /** 1 while the arms are round a booster: the arm in front of it shows. */
   boosterHeld: number;
+  /** The service hose from the mast to the ship: 0 plugged in under its window, 1 let go and folded against the mast. */
+  hose: number;
 };
 
 /** The parts the tower's channel moves; the rest belong to the vehicles. */
-export const TOWER_KEYS = ['mast', 'arms', 'swing', 'shipHeld', 'boosterHeld'] as const;
+export const TOWER_KEYS = ['mast', 'arms', 'swing', 'shipHeld', 'boosterHeld', 'hose'] as const;
 export const VEHICLE_KEYS = ['shipX', 'ship', 'boosterX', 'booster', 'boosterShown', 'truckX', 'truckShown', 'mount', 'deck'] as const;
 
-const EMPTY: Pose = { shipX: 0, ship: SHIP_SEAT, boosterX: 0, booster: GROUND, boosterShown: 0, truckX: 0, truckShown: 0, mount: 0, deck: 0, mast: 0, arms: ARMS_LOW, swing: 0, shipHeld: 0, boosterHeld: 0 };
+const EMPTY: Pose = { shipX: 0, ship: SHIP_SEAT, boosterX: 0, booster: GROUND, boosterShown: 0, truckX: 0, truckShown: 0, mount: 0, deck: 0, mast: 0, arms: ARMS_LOW, swing: 0, shipHeld: 0, boosterHeld: 0, hose: 1 };
 
 /** The pose a state stands in when no work is running. */
 export function restPose(s: PadState): Pose {
@@ -81,6 +84,8 @@ export function restPose(s: PadState): Pose {
     mast: standing ? MAST_FULL : 0,
     arms, swing, shipHeld: up && shipHeld ? 1 : 0,
     boosterHeld: up && swing === 1 && boosterHere && !shipHeld ? 1 : 0,
+    // The hose is in only while a whole stack stands with nothing under way: a launch that waits on pad work finds it folded already.
+    hose: feeding && s.work === null && !s.launchQueued ? 0 : 1,
   };
 }
 
@@ -142,8 +147,11 @@ export function towerTween(from: Pose, to: Pose): { ms: number; at: (ms: number)
   const rise = to.mast > from.mast + 0.5, fold = to.mast < from.mast - 0.5;
   // The stack leaving: the feed arm holds on until it moves, then lets go.
   const letsGo = from.swing === FEED && to.swing === 0 && from.arms === to.arms;
-  const spans: Record<'mast' | 'swing' | 'arms', Span> = letsGo ? { mast: [0, 1], swing: [520, 1080], arms: [0, 1] } : rise ? { mast: [0, 260], swing: [220, 410], arms: from.mast ? [0, 600] : [0, 1] }
-    : fold ? { mast: [180, 560], swing: [0, 220], arms: [0, 300] } : { mast: [0, 1], swing: [0, 220], arms: [0, 600] };
+  // The hose lets go at one pace from wherever it is (a tween begun again mid-way keeps it), and goes back in more slowly, once arms on their way down are past it.
+  const out = to.hose > from.hose, wait = !out && from.arms !== to.arms ? UMBILICAL.clear : 0;
+  const hose: Span = [wait, wait + Math.max(1, (out ? UMBILICAL.lead : UMBILICAL.back) * Math.abs(to.hose - from.hose))];
+  const spans: Record<'mast' | 'swing' | 'arms' | 'hose', Span> = letsGo ? { mast: [0, 1], swing: [520, 1080], arms: [0, 1], hose } : rise ? { mast: [0, 260], swing: [220, 410], arms: from.mast ? [0, 600] : [0, 1], hose }
+    : fold ? { mast: [180, 560], swing: [0, 220], arms: [0, 300], hose } : { mast: [0, 1], swing: [0, 220], arms: [0, 600], hose };
   const ms = Math.max(...Object.entries(spans).filter(([k]) => from[k as 'mast'] !== to[k as 'mast']).map(([, w]) => w[1]), 0);
   return {
     ms,
@@ -154,6 +162,53 @@ export function towerTween(from: Pose, to: Pose): { ms: number; at: (ms: number)
       // the arms let go at once and take hold only once they are round it
       shipHeld: to.shipHeld && at(t, spans.swing) >= 1 ? 1 : 0,
       boosterHeld: to.boosterHeld && at(t, spans.swing) >= 0.65 ? 1 : 0,
+      // (its poses are timed already: letting go runs through them evenly)
+      hose: lerp(from.hose, to.hose, out ? at(t, spans.hose) : ease(t, spans.hose)),
     }),
   };
 }
+
+/**
+ * The service hose (the upper umbilical): from the mast's near rail to the ship, just under its window. It lets go in the last `lead` ms before
+ * the engines light, inside the beat that is there already (it adds no wait), and goes back in over `back` ms when a stack stands again;
+ * arms coming down past it are given `clear` ms first. `frame` is taken off a wait that was only estimated, so that it has let go by ignition.
+ */
+export const UMBILICAL = { lead: -umbilical.release[0][0], back: 320, clear: 300, frame: 17 } as const;
+
+/** The hose `k` of the way from plugged in (0) to folded on the mast (1): turned this far clockwise about its pin (degrees), with this reach and depth. */
+export function hoseAt(k: number): { deg: number; sx: number; sy: number } {
+  const rows = umbilical.release, ms = lerp(rows[0][0], rows[rows.length - 1][0], clamp(k, 0, 1));
+  let i = 1;
+  while (i < rows.length - 1 && rows[i][0] < ms) i++;
+  const a = rows[i - 1], b = rows[i], f = clamp((ms - a[0]) / (b[0] - a[0]), 0, 1);
+  return { deg: lerp(a[1], b[1], f), sx: lerp(a[2], b[2], f), sy: lerp(a[3], b[3], f) };
+}
+
+/**
+ * The hover count: how long from the frame the sequencer stands the tower up under the numbers (core/pad 'countdown': the only word of the count
+ * the pad gets) to the engines lighting, at the end of the third number. The stage times the hose by it.
+ */
+export const countLeft = (countT: number, towerDur: number) => 3 * countT - Math.max(0, Math.min(0.5 * countT, 2 * countT - 1.15 * towerDur));
+
+/**
+ * The plume of a launch, in px at the pad's own size, heights above the button's top. The water of the deluge comes first, low and wide to both
+ * sides; the engines turn it to a flat skirt of steam along the ground, and the smoke is thrown out along that and stands up in a bank on each
+ * side, with a clear channel between the two where the stack, the tower and the flame are seen. The air (flight/atmos) draws it.
+ */
+export const PLUME = {
+  /** The water comes on this long before the engines light (ms), and goes off once the stack is this far up (px) or this long after ignition (s). */
+  lead: 600, offUp: 48, offAge: 3.2,
+  /** The channel: its middle (px right of the pad's axis: the stack and the tower stand in it together), half its width near the ground and how fast it widens upward. */
+  mid: 2, gap: 8, flare: 0.14,
+  /** The smoke closes in behind the stack this long after its bells have gone by (s), over this much height (px). */
+  curl: 0.4, shut: 30,
+} as const;
+
+/** Whether the deluge runs: `toGo` ms to ignition as far as the pad knows (Infinity: none is due), `age` s since ignition (under 0: not lit), `up` px the stack has climbed. */
+export const delugeOn = (toGo: number, age: number, up: number) => (age < 0 ? toGo <= PLUME.lead : up < PLUME.offUp && age < PLUME.offAge);
+
+/**
+ * Half the width of the clear channel `h` px above the foot: none along the ground (the skirt of steam runs across it), then a V that opens
+ * upward. `wake` is how high the stack's bells were a moment ago (0 while it stands): well under that the smoke has closed in again.
+ */
+export const plumeGap = (h: number, wake = 0) => (PLUME.gap + PLUME.flare * h) * smooth(clamp((h - 3) / 9, 0, 1)) * smooth(clamp((h - wake + PLUME.shut + 10) / PLUME.shut, 0, 1));

@@ -5,6 +5,7 @@
  */
 import { BoxGeometry, CircleGeometry, DoubleSide, Group, IcosahedronGeometry, InstancedMesh, type IUniform, Mesh, Object3D, RingGeometry, ShaderMaterial, TetrahedronGeometry, Vector3 } from 'three';
 import { clamp, smooth } from './core/math';
+import { scrollTarget } from './ScrollTarget';
 import { PIECES, ROCKS, SATS, type Point, type Swarm } from './core/swarm';
 import type { Palette, PlanetFrame } from './planet3d';
 
@@ -57,6 +58,8 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
     vertexShader: vs, fragmentShader: LIT_FS, side: DoubleSide,
     uniforms: { uL, uCol: { value: new Vector3() }, uDark: { value: new Vector3() }, uHi: { value: new Vector3() }, uGloss: { value: gloss } },
   });
+  // One slot each for where a satellite is drawn: allocated here, filled every frame, read by the press test (flight/sats).
+  scrollTarget.satsSeen = Array.from({ length: SATS }, () => ({ x: 0, y: 0, on: false }));
   const silver = lit(0.75), black = lit(1), silverBits = lit(0.75, SHARD_VS), blackBits = lit(1, SHARD_VS), stone = lit(0.12), stoneBits = lit(0.12, SHARD_VS);
   const group = new Group();
   group.visible = false;
@@ -114,18 +117,23 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
       if (!sw || !pf) return;
       const m = (pf.Rw * view.camD) / (view.camD - pf.zp) / sw.r, gather = pf.gather ?? 0;
       // As the planet leaves it gathers them in: one after another (`at`, 0 the first to 1 the last) each swings in round behind it, smaller as it goes, and is gone.
+      // Where the last one placed is drawn, window px, and whether the planet's disc leaves it in view.
+      let sx = 0, sy = 0, front = false;
       const place = (o: Object3D, p: Point, s: number, at = 0) => {
         const f = gather > 0 ? smooth(clamp(gather * 1.7 - 0.7 * at, 0, 1)) : 0, c = Math.cos(1.3 * f), sn = Math.sin(1.3 * f), in_ = 1 - 0.75 * f;
         const x = (p.x * c - p.y * sn) * in_, y = (p.x * sn + p.y * c) * in_, pz = p.z + (-1.4 * sw.r - p.z) * f;
         const z = pf.zp + (pz * pf.Rw) / sw.r, k = view.camD / (view.camD - z);
-        o.position.set((pf.cx + x * m - view.left - view.cx) / k, -(pf.cy + y * m - view.cy) / k, z);
+        sx = pf.cx + x * m; sy = pf.cy + y * m; front = pz >= 0 || Math.hypot(x, y) >= sw.r;
+        o.position.set((sx - view.left - view.cx) / k, -(sy - view.cy) / k, z);
         o.scale.setScalar((s * (1 - f) ** 0.7 * m) / k);
       };
       for (let i = 0; i < sats.length; i++) {
-        const b = sw.sats[i], g = sats[i];
+        const b = sw.sats[i], g = sats[i], seen = scrollTarget.satsSeen[i];
         g.visible = b.live;
+        seen.on = false;
         if (!b.live) continue;
         place(g, b, Math.min(1, 0.3 + b.age * 1.4), Math.min(1, i / 4));
+        seen.x = sx; seen.y = sy; seen.on = front && gather === 0;
         g.rotation.set(0.55 + 0.35 * Math.sin(b.turn * 0.6), 0.6 * Math.sin(b.turn), 0.35);
       }
       for (let i = 0; i < rocks.length; i++) {
