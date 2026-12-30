@@ -199,7 +199,7 @@ export function createFlight(r: Rig) {
     ship.stage = ship.y < ship.yFlip - 10 ? 'flop' : 'flip';
     // The fall takes about the set time whatever the distance: pick the terminal speed that does it (a short acceleration, then a steady plummet).
     const dist = Math.max(60, ship.yFlip - ship.y);
-    const a = 0.8 * world.tune.grav, T = Math.max(0.5, world.tune.fallT) * (ship.landQuick ? 0.6 : 1);
+    const a = 0.8 * world.tune.grav, T = Math.max(0.5, world.tune.fallT) * (ship.landQuick ? 0.7 : 1);
     ship.vTerm = clamp(a * (T - Math.sqrt(Math.max(0, T * T - (2 * dist) / a))), 60, 2600);
     ship.vy = Math.max(ship.vy, 80);
     // The first push: a deorbit nudge from the thrusters.

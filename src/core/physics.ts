@@ -8,6 +8,8 @@ import { type Ax, type Mind, type Ship, type Sky, type World } from './state';
 export const STEP = 1 / 240;
 /** With the target's moons out, the flight lane may widen this far to the left (px) so the rocket can step aside from one. */
 const MOON_SIDE = 80;
+/** The set-down: the fastest it comes down on its engine (px/s), how gently it sheds that (px/s^2), the speed it meets the arms at, and how far it tips toward them (deg: they are on the right). */
+const DOWN = { v: 130, a: 55, touch: 12, tip: 4 } as const;
 /** Belly-first pose: nose left, so the drawing's local-left edge (where the heat is) faces down. */
 export const BELLY = -90;
 
@@ -291,7 +293,7 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     if (ship.stage === 'flop') {
       // Belly-first, horizontal: gravity against the belly's drag, to the terminal speed the fall time sets; drifting across to the pad.
       ship.vy += (g - kd * ship.vy - cq * e * Math.abs(ship.vy) * ship.vy) * h;
-      const p = clamp((ship.y - ship.y0) / Math.max(1, ship.yFlip - ship.y0), 0, 1);
+      const p = clamp((ship.y - ship.y0) / Math.max(1, (ship.yFlip - ship.y0) * 0.6), 0, 1); // over the pad well before the flip: the rest is straight down
       ship.vx += (40 * (lerp(ship.x0, pad.x, smooth(p)) - ship.x) - 9 * ship.vx) * h;
       aim(BELLY, h, 90, 12);
       ship.Tact = Math.max(0, ship.Tact - (world.tune.main / Math.max(0.2, world.tune.ramp)) * 2.5 * h);
@@ -299,13 +301,12 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
       if (ship.y >= ship.yFlip) ship.stage = 'flip';
       ship.out.T += ship.Tact * h; ship.out.h += h;
     } else if (ship.stage === 'flip') {
-      // Late and violent: turn upright, then the engine lights and trims the speed to the pad.
+      // Turn upright, then the engine lights and lets it down, slower and slower, from right above; close in it tips a little toward the arms.
       ship.vx += (60 * (pad.x - ship.x) - 12 * ship.vx) * h;
-      const turn = aim(0, h, 900, 45);
+      const hd = Math.max(0, pad.y - ship.y), turn = aim(DOWN.tip * smooth(clamp((36 - hd) / 26, 0, 1)), h, 50, 13);
       let Tc = 0;
       if (Math.abs(turn) < 40) {
-        const hd = Math.max(0, pad.y - ship.y);
-        const vdes = Math.max(35, Math.min(280, Math.sqrt(2 * 620 * hd))); // a steady descent, then trims to a soft touch over the last ~60px
+        const vdes = Math.max(DOWN.touch, Math.min(DOWN.v, Math.sqrt(2 * DOWN.a * hd))); // a steady descent that eases to a soft touch
         Tc = clamp(g - kd * ship.vy - (vdes - ship.vy) * 10, 0, world.tune.main);
       }
       const up = (world.tune.main / Math.max(0.2, world.tune.ramp)) * h;
@@ -328,7 +329,7 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
       ship.vy += world.tune.grav * h;
       ship.x += ship.vx * h; ship.y += ship.vy * h;
       if (ship.y >= pad.y) { ship.y = pad.y; if (Math.abs(ship.vy) > 40) ship.vy = -ship.vy * 0.35; else { ship.vy = 0; ship.touched = true; } }
-      aim(0, h, 900, 45);
+      aim(0, h, 50, 13); // held, it rights itself
     }
   };
   const clampChase = (yMin: number, yMax: number) => {

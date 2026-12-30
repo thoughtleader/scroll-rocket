@@ -62,7 +62,7 @@ describe('the extra flip', () => {
   });
 
   it('is refused too late to finish, or too low', () => {
-    expect(plain.flipFrom(0.62)).toBeNull();
+    expect(plain.flipFrom(0.68)).toBeNull();
     const low = boosterFromShip({ x: PAD.x, y: arms.y - 10 - PIVOT_GAP, vx: 0, vy: 0, a: 0, u: 0.7 });
     expect(createBoosterPath(from(22, low)).flipFrom(0.05)).toBeNull();
   });

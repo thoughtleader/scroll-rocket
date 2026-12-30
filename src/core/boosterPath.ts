@@ -1,7 +1,7 @@
 /**
  * The booster's way home, scripted (not physics): one pure function of a 0 to 1 clock. It parts from the ship at the ship's own speed,
- * drifts, turns, gives a short boostback puff, falls tail first with a slight lean that rights itself, brakes with its landing burn and
- * slides into the arms upright at no speed. Hurrying it is a faster clock (createBoosterClock), never another curve. No DOM, no timers.
+ * drifts, turns, gives a short boostback puff that puts it over the pad, falls tail first with a slight lean that rights itself, brakes with
+ * its landing burn, comes straight down into the arms, tips a little toward them and hangs upright at no speed. Hurrying it is a faster clock (createBoosterClock), never another curve. No DOM, no timers.
  *
  * Lengths are window px (y down) and degrees (clockwise, 0 = nose up). The booster's reference point is its middle: half of its 36 units.
  * A unit is one of the rocket art's (core/scene.ts); `u` is px per unit on screen.
@@ -19,6 +19,9 @@ export const PIVOT_GAP = CENTRE_Y + STACK - SHIP_PIVOT_Y;
 const CORNERS: readonly (readonly [number, number])[] = [[6, 18], [10.8, 12], [10.8, 7.2], [7.1, -15.6], [6.4, -18]];
 /** The farthest corner from the middle. */
 export const REACH = 20.3;
+
+/** How far it tips toward the arms (the mast is on the right) as it comes to rest, deg. */
+const TIP = 5;
 
 const R = Math.PI / 180;
 const unit = (p: number) => clamp(p, 0, 1);
@@ -79,9 +82,9 @@ export type PathInput = {
 };
 export type Flip = { from: number; to: number };
 /** The extra turn: when it may start and must be over (shares of the whole), and how long it takes, s. */
-const FLIP = { after: 0.12, by: 0.7, min: 0.45, max: 0.65 } as const;
+const FLIP = { after: 0.12, by: 0.7, min: 0.45, max: 1 } as const;
 
-export type BoosterPhase = 'part' | 'flip' | 'boostback' | 'fall' | 'burn' | 'slide' | 'caught';
+export type BoosterPhase = 'part' | 'flip' | 'boostback' | 'fall' | 'burn' | 'settle' | 'caught';
 export type BoosterState = {
   x: number; y: number; a: number; u: number; roll: number; z: number; shade: number;
   /** Grid fins' tilt about their own stalks, deg. */
@@ -93,7 +96,7 @@ export type BoosterState = {
 
 /** A jet at a point of the body (`u` units toward the nose, `s` units across) blowing along the window direction (ex, ey). */
 export type Jet = { u: number; s: number; ex: number; ey: number };
-export type CueKind = 'stage' | 'flip' | 'flipStop' | 'boostback' | 'right' | 'level' | 'burn' | 'slide' | 'catch' | 'wobble';
+export type CueKind = 'stage' | 'flip' | 'flipStop' | 'boostback' | 'right' | 'level' | 'burn' | 'settle' | 'catch' | 'wobble';
 export type Cue = { p: number; kind: CueKind; jets: Jet[] };
 
 export function createBoosterPath(i: PathInput) {
@@ -101,18 +104,23 @@ export function createBoosterPath(i: PathInput) {
   /** Height of separation above the catch, px (negative: below it). */
   const H = arms.y - i.y;
   const k = unit((H - 40) / 420);
-  /** Seconds at the plain clock: about 3.7 from high up, less from low down: slow enough to follow, and to click (`flipFrom`). */
-  const duration = lerp(2.4, 3.7, k);
-  const T = duration, ta = 0.38 * T, D = T - ta;
-  const u0 = i.u, u1 = arms.u, margin = 19 * u0;
+  const u0 = i.u, u1 = arms.u, margin = 19 * u0, vh = -i.vy;
+  /** The longest the ship's speed is let run on, s; the window's room above may end it sooner. */
+  const COAST = 1.9, roomH = vh > 0 ? Math.max(0, i.y - bounds.top - margin) : Math.max(0, H * 0.5);
+  /**
+   * Seconds at the plain clock, by the height it falls from (it parts low and coasts up a good way): 7.5 from high up, less from low down.
+   * That keeps the fall near the ship's own pace. Nothing waits for it, so it takes its time; a landing that does hurries the clock.
+   */
+  const duration = lerp(4.5, 7.5, unit((H + clamp((vh * COAST) / 2, 0, roomH) - 40) / 420));
+  const T = duration, ta = Math.min(0.38 * T, COAST + 0.2), D = T - ta;
+  /** The ship's speed is spent within this long, s; then it starts down, still turning. */
+  const tc = Math.min(ta, COAST);
 
   // ---- the drift: the ship's speed dies away, sooner if the window's edge is near ----
-  const vh = -i.vy;
-  const roomH = vh > 0 ? Math.max(0, i.y - bounds.top - margin) : Math.max(0, H * 0.5);
-  const th = Math.abs(vh) > 1 ? clamp((2 * roomH) / Math.abs(vh), 0.04, ta) : ta;
+  const th = Math.abs(vh) > 1 ? clamp((2 * roomH) / Math.abs(vh), 0.04, tc) : tc;
   const rise = (vh * th) / 2;
   const roomX = Math.max(0, i.vx > 0 ? bounds.right - margin - i.x : i.x - bounds.left - margin);
-  const tx = Math.abs(i.vx) > 1 ? clamp((2 * roomX) / Math.abs(i.vx), 0.04, ta) : ta;
+  const tx = Math.abs(i.vx) > 1 ? clamp((2 * roomX) / Math.abs(i.vx), 0.04, tc) : tc;
   const xNat = i.x + (i.vx * tx) / 2;
   const xa = clamp(xNat, bounds.left + margin, Math.max(bounds.left + margin, bounds.right - margin));
   /** The height the fall starts from: where the coast ends, a little below it so the two visibly part. */
@@ -123,8 +131,8 @@ export function createBoosterPath(i: PathInput) {
   const hm = arms.y - (mast.top - HALF_LEN * u1 - 2);
   const tm = ta + (ha > hm ? Math.min(0.72, fallenInv(1 - hm / ha)) : 0) * D;
   const settle = clamp(tm, 0.74 * T, 0.83 * T);
-  /** It comes down this far left of the arms and slides in. */
-  const slide = 10 * u1;
+  /** Over the arms by here: the rest of the way is straight down. */
+  const overAt = 0.62 * T;
 
   // ---- the turns ----
   const va = i.va ?? 0;
@@ -140,7 +148,7 @@ export function createBoosterPath(i: PathInput) {
   // the extra turn, where there is one; its end pose is the start's, so once over it is left out
   const turn = i.flip ? ([i.flip.from * T, i.flip.to * T] as const) : null;
   const spin = (t: number) => (turn && t < turn[1] ? dir * 360 * seg(t, ...turn) : 0);
-  const burnAt = Math.max(ta + 0.3 * D, turn?.[1] ?? 0), slideAt = settle;
+  const burnAt = Math.max(ta + 0.3 * D, boostAt[1] + 0.03 * T, turn?.[1] ?? 0), settleAt = settle;
 
   // the near miss: a crooked, wobbling approach that is gone, speed and all, by the catch
   const miss = i.miss ?? 0;
@@ -148,11 +156,11 @@ export function createBoosterPath(i: PathInput) {
   const wobble = (t: number) => miss * crooked(t) * (9 + 9 * Math.sin((t / T - 0.6) * 2 * Math.PI * 5.5));
 
   const angleAt = (t: number) =>
-    a0 + va * 0.25 * coast(unit(t / 0.25)) + (flip - a1) * seg(t, ...flipAt) + (lean - flip) * seg(t, ...rightAt) - lean * seg(t, ...levelAt) + wobble(t);
+    a0 + va * 0.25 * coast(unit(t / 0.25)) + (flip - a1) * seg(t, ...flipAt) + (lean - flip) * seg(t, ...rightAt) - lean * seg(t, ...levelAt) + TIP * seg(t, settleAt, 0.9 * T) * (1 - seg(t, 0.91 * T, T)) + wobble(t);
 
   const at = (p: number): BoosterState => {
     const q = unit(p), t = q * T;
-    let x = i.x + i.vx * tx * coast(unit(t / tx)) + (xa - xNat) * s5(unit(t / ta)) + (arms.x - slide - xa) * seg(t, 0.8 * ta, settle) + slide * seg(t, slideAt, T);
+    let x = i.x + i.vx * tx * coast(unit(t / tx)) + (xa - xNat) * s5(unit(t / ta)) + (arms.x - xa) * seg(t, 0.6 * ta, overAt);
     const s = unit((t - ta) / D);
     const h = H + vh * th * coast(unit(t / th)) + (ha - top) * s5(unit(t / ta)) - ha * fallen(s);
     let y = arms.y - h;
@@ -186,7 +194,7 @@ export function createBoosterPath(i: PathInput) {
     const air = seg(t, 0.04 * T, 0.18 * T) * (1 - seg(t, settle, T));
     const tilt = 28 * Math.tanh((-rate * 0.16 + (body - 0) * -0.25 * seg(t, rightAt[0], rightAt[1])) / 28) * air;
 
-    const phase: BoosterPhase = q >= 1 ? 'caught' : t >= slideAt ? 'slide' : t >= burnAt ? 'burn' : t >= boostAt[1] ? 'fall' : t >= boostAt[0] ? 'boostback' : t >= flipAt[0] ? 'flip' : 'part';
+    const phase: BoosterPhase = q >= 1 ? 'caught' : t >= settleAt ? 'settle' : t >= burnAt ? 'burn' : t >= boostAt[1] ? 'fall' : t >= boostAt[0] ? 'boostback' : t >= flipAt[0] ? 'flip' : 'part';
     return {
       x, y, a, u,
       roll: lerp(roll0, roll1, seg(t, 0, settle)),
@@ -215,8 +223,8 @@ export function createBoosterPath(i: PathInput) {
     cue(rightAt[0], 'right', couple(rightAt[0], Math.sign(lean - flip) || -1)),
     cue(levelAt[0], 'level', couple(levelAt[0], -(Math.sign(lean) || 1))),
     cue(burnAt, 'burn', [{ u: -HALF_LEN, s: -5, ...way(burnAt, -0.5, -0.87) }, { u: -HALF_LEN, s: 5, ...way(burnAt, 0.5, -0.87) }]),
-    // the last sideways move starts with a push from the left side
-    cue(slideAt, 'slide', [{ u: 12, s: -6, ...way(slideAt, -1, 0) }]),
+    // the tip toward the arms
+    cue(settleAt, 'settle', couple(settleAt, 1)),
     cue(T, 'catch', [{ u: 8, s: -8, ex: -1, ey: 0 }]),
   ];
   // one more push from the left to get it over to the arms

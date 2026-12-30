@@ -3,7 +3,7 @@ import {
   PIVOT_GAP, boosterFromShip, catchPose, createBoosterClock, createBoosterPath, extents, staging, type PathInput,
 } from '../src/core/boosterPath';
 
-// A 1440 x 900 window: the pad on the button, the right-hand strip, the ship at its flight size (1 px per unit).
+// A 1440 x 900 window: the pad on the Chat button, the right-hand strip, the ship at its flight size (1 px per unit).
 const PAD_U = (20 / 29.2) * 0.86;
 const PAD = { x: 1408, button: 860 };
 const artY = (y: number) => PAD.button + (y - 29.56) * PAD_U;
@@ -94,10 +94,10 @@ describe.each(SEPARATIONS)('the booster home from %s', (_, input) => {
 describe('the booster’s phases and clock', () => {
   const path = createBoosterPath(from(520, -40));
 
-  it('takes about 3.7 s from high up and less from low down', () => {
-    expect(path.duration).toBeGreaterThan(3.5);
-    expect(path.duration).toBeLessThan(3.8);
-    expect(createBoosterPath(from(70)).duration).toBeLessThan(2.6);
+  it('takes about 7.5 s from high up and less from low down', () => {
+    expect(path.duration).toBeGreaterThan(7.3);
+    expect(path.duration).toBeLessThan(7.6);
+    expect(createBoosterPath(from(70)).duration).toBeLessThan(6.5);
   });
 
   it('flips toward the pad, brakes with a burn, and visibly slows', () => {
@@ -111,11 +111,11 @@ describe('the booster’s phases and clock', () => {
       if (!atBurn && s.phase === 'burn') atBurn = v;
       prev = s;
     }
-    expect(phases).toEqual(['part', 'flip', 'boostback', 'fall', 'burn', 'slide', 'caught']);
+    expect(phases).toEqual(['part', 'flip', 'boostback', 'fall', 'burn', 'settle', 'caught']);
     expect(path.at(0.4).a).toBeGreaterThan(70);
     // the burn lights as the fall reaches its fastest, and from there it only slows
-    expect(path.at((peakAt - 0.15) / path.duration).throttle).toBeLessThan(0.2);
-    expect(path.at((peakAt + 0.15) / path.duration).throttle).toBeGreaterThan(0.75);
+    expect(path.at((peakAt - 0.35) / path.duration).throttle).toBeLessThan(0.2);
+    expect(path.at((peakAt + 0.35) / path.duration).throttle).toBeGreaterThan(0.75);
     expect(atBurn).toBeGreaterThan(peak * 0.7);
   });
 
