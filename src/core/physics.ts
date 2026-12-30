@@ -234,6 +234,17 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     // The engine spools up from nothing at liftoff (it hovers on the pad, then creeps off), and every change of throttle is slewed.
     const tmax = world.tune.main * smooth(clamp(lt / Math.max(0.2, world.tune.spool), 0, 1)) * ship.ctl.coughF * ship.fxNow.thrust;
     const coast = ship.fxNow.thrust < 0.3;
+    // On its booster it climbs as a heavy rocket does: full flame, hardly moving at first, gathering speed all the way to the parting (height goes with time cubed).
+    if (seq.s.stacked && ship.launchT > -1e8) {
+      const T = world.tune.stageAt / 1000, k = world.tune.stageUp / (T * T * T);
+      ship.ctl.legacy = true;
+      ship.vx = 0; ship.vy = Math.max(-3 * k * lt * lt, -world.tune.vmax * 1.2);
+      ship.y += ship.vy * h;
+      ship.Rx = ship.Ry = 0; ship.Tact = world.tune.main * 0.17 * smooth(clamp(lt / 0.7, 0, 1));
+      ship.fuel.dv += ship.Tact * h; ship.out.T += ship.Tact * h; ship.out.h += h;
+      aim(0, h);
+      return;
+    }
     const d = ship.ctl.ty + ship.orb.oy - ship.y, ex = ship.ctl.tx + ship.orb.ox - ship.x;
     // Away from the pad's thick air the flight is a transfer: burn, coast, flip, brake (stepXf). Near the pad the old engine-and-spring law lifts it off.
     const legacy = e > 0.5 && ship.xf.ph === 0 && ship.y > parkY() - 90;

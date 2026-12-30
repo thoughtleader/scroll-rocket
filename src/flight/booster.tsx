@@ -160,8 +160,8 @@ export function createBooster(r: Rig) {
 
   /** The way home from where it parted to where the arms are now (the pill may still be making room for the tower). */
   const pathTo = (from: Omit<PathInput, 'arms' | 'mast'>, z: number) => {
-    const pose = catchPose(world.dims.pad.x, geo.artY, geo.padUnit());
-    const key = `${pose.arms.x.toFixed(0)} ${pose.arms.y.toFixed(0)} ${pose.arms.u.toFixed(2)}`;
+    const pose = catchPose(world.dims.pad.x, geo.farY, geo.padUnit() * world.far);
+    const key = `${pose.arms.x.toFixed(0)} ${pose.arms.y.toFixed(1)} ${pose.arms.u.toFixed(3)}`;
     return { key, make: () => createBoosterPath({ ...from, arms: { ...pose.arms, z }, mast: pose.mast }) };
   };
 

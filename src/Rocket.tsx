@@ -10,6 +10,7 @@ import { createPhysics } from './core/physics';
 import { createCount, createMind, createShip, createVapor, createWorld } from './core/state';
 import { createAlien } from './flight/alien';
 import { BoosterAlone, BoosterRide, BoosterRim, createBooster } from './flight/booster';
+import { createPadDepth } from './flight/padDepth';
 import { createCountdown } from './flight/countdown';
 import { createCrew } from './flight/crew';
 import { createDraw } from './flight/draw';
@@ -147,6 +148,8 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
     const { cdCancel, cdTick, preTick } = count;
     const { frameChase, frameLand, finishLand } = flight;
 
+    const padDepth = createPadDepth(rig);
+
     const frame = () => {
       loop.raf = 0;
       const t = now();
@@ -155,6 +158,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       if (t - world.lastMeasure > MEASURE_MS * (dbg.__rocketTimeScale ?? 1)) measure(t);
       preTick(t);
       cdTick(t);
+      padDepth.frame(dt);
       booster.frame(t, dt);
       crew.frame();
       alien.frame(t);
@@ -215,6 +219,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       unwatch();
       cancelAnimationFrame(loop.raf);
       scrollTarget.flying = false;
+      padDepth.near();
       booster.reset();
       crew.dispose();
       alien.dispose();

@@ -100,6 +100,9 @@ The rocket's behaviour is read from custom properties on `:root`. None has to be
 | `--rocket-stiff`, `--rocket-damp` | 12, 4.5 | the spring that chases the planet |
 | `--rocket-smoke` | 1 | smoke, 0 for none |
 | `--rocket-crew`, `--rocket-alien` | 50, 25 | chance in percent of a pad visitor and of a saucer |
+| `--rocket-stage-at` | 3600ms | how long after liftoff the ship parts from the booster: longer is a slower, heavier climb |
+| `--rocket-stage-up` | 230 | how high above the pad they part, px |
+| `--rocket-pad-far` | 0.55 | how small the pad looks from high up (1: it never recedes) |
 | `--rocket-reuse` | 5 | catches before a clean booster |
 | `--rocket-nearmiss` | 20 | catches in 100 that nearly miss |
 | `--rocket-cam` | 0 | 1 opens a camera view beside the falling booster on hover |

@@ -165,7 +165,7 @@ html[data-tower-snap] :is(.rocket-pill, .rocket-pill__glyph, .tower__mast, .towe
    edge. One box in the art's units (--pad-u is one of them at the pad's size), x 12 on the rocket's axis, its foot on the button's top;
    each part is an svg over the whole box, so a move is one transform. */
 .rocket-pill[data-booster] .rocket-pill__glyph { --pad-u: calc(1.25rem / 29.2 * var(--rocket-pad-scale, 0.86)); }
-.pad { position: absolute; left: calc(50% - 32 * var(--pad-u)); top: calc(100% + 0.2px - 82.56 * var(--pad-u)); width: calc(170 * var(--pad-u)); height: calc(82.56 * var(--pad-u)); pointer-events: none; }
+.pad { position: absolute; left: calc(50% - 32 * var(--pad-u)); top: calc(100% + 0.2px - 82.56 * var(--pad-u)); width: calc(170 * var(--pad-u)); height: calc(82.56 * var(--pad-u)); pointer-events: none; transform-origin: 18.82% 100%; }
 /* What stands behind the button's top edge is cut there: the mount under its road, the mast on its way down. */
 .pad--clip { clip-path: inset(-100% -100% 0 -100%); }
 .pad__part { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }

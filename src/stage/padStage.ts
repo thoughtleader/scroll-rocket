@@ -45,7 +45,9 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
     const scale = parseFloat(getComputedStyle(pill).getPropertyValue('--rocket-pad-scale')) || 0.86;
     u = ((glyph.offsetHeight || 20) / 29.2) * scale;
     const r = glyph.getBoundingClientRect();
-    off = (root.clientWidth - (r.left + r.width / 2) + 18) / u;
+    // seen from high up the whole pad is smaller, so the window's edge is more of its units away
+    const far = parseFloat(pill.querySelector<HTMLElement>('.pad')?.style.scale || '1') || 1;
+    off = (root.clientWidth - (r.left + r.width / 2) + 18) / (u * far);
   };
 
   const move = (dx: number, dy: number, more = '') => `translate(${((dx / PAD_BOX.w) * 100).toFixed(3)}%, ${((dy / PAD_BOX.h) * 100).toFixed(3)}%)${more}`;

@@ -18,7 +18,7 @@ export function createDraw(r: Rig) {
   const art = {
     sT: 0, thSm: 0, thT: 0, thPk: 0, thDecT: 0,
     sent: null as Space3D | null,
-    rollArm: false, rollT0: -1, rollFrom: 0, rollTo: 0, rollDur: 800, phi: 0, phiDrawn: 0,
+    rollArm: false, grown: 0, rollT0: -1, rollFrom: 0, rollTo: 0, rollDur: 800, phi: 0, phiDrawn: 0,
   };
   // The re-entry streaks flick (the stylesheet's rocket-flick) only while the heat shows: an animation on SVG paths repaints the page's root layer every frame,
   // seen or not, so it is paused (data-live="0") whenever the plasma is at 0.
@@ -84,7 +84,11 @@ export function createDraw(r: Rig) {
     // The growth starts once it has actually left the pad (the engine spools up with it sitting there first).
     if (ship.phase === 'chase' && ship.liftT < 0 && ship.y < parkY() - 2) ship.liftT = t;
     const gk = ship.phase === 'chase' ? (ship.launchT > -1e8 && world.tune.growT > 0 ? (ship.liftT < 0 ? 0 : clamp((t - ship.liftT) / world.tune.growT, 0, 1)) : 1) : -1;
-    const sWant = lerp(sp, 1, gk >= 0 ? (gk < 0.5 ? 4 * gk * gk * gk : 1 - Math.pow(-2 * gk + 2, 3) / 2) : smooth(clamp(dp / 120, 0, 1)));
+    // On a booster the growth goes with the climb instead, and only makes up for the distance: the stack keeps its size while the pad falls away.
+    if (ship.liftT < 0) art.grown = 0;
+    else if (seq.s.booster && ship.phase === 'chase') art.grown = Math.max(art.grown, smooth(clamp((parkY() - ship.y) / (2 * world.tune.stageUp), 0, 1)));
+    const climbing = seq.s.booster && ship.phase === 'chase' && ship.launchT > -1e8;
+    const sWant = climbing ? lerp(sp, 1, art.grown) : lerp(sp, 1, gk >= 0 ? (gk < 0.5 ? 4 * gk * gk * gk : 1 - Math.pow(-2 * gk + 2, 3) / 2) : smooth(clamp(dp / 120, 0, 1)));
     const sRate = (Math.abs(1 - sp) / 0.3) * sDt;
     ship.sCur += clamp(sWant - ship.sCur, -sRate, sRate);
     stepRoll(t);

@@ -58,12 +58,14 @@ export function createGeometry({ ship, world, sky, booster = () => false, stacke
   const landY = () => (booster() ? catchY() : world.dims.pad.y);
   /** The window y of a height in the pad art's frame (core/scene.ts: the button's top is 29.56). */
   const artY = (y: number) => groundY() + (y - 28 - REST) * padUnit();
+  /** The same height on the pad as it looks from up here: smaller, about its foot on the button (world.far). */
+  const farY = (y: number) => { const foot = artY(29.56); return foot + (artY(y) - foot) * world.far; };
   /** Distance from a point to the pill's rect (0 inside it). */
   const pillDist = (mx: number, my: number) => {
     if (!world.dims.pill.ok) return Infinity;
     const b = world.dims.pad.y + (world.dims.pad.y - world.dims.pill.t);
     return Math.hypot(Math.max(world.dims.pill.l - mx, 0, mx - world.dims.pill.r), Math.max(world.dims.pill.t - my, 0, my - b));
   };
-  return { gx, bodyHalf, sPad, xBand, pillBlocks, earthOf, headVec, nozzle, groundY, shipSeatY, parkY, catchY, offPad, padCentreY, landY, artY, padUnit, pillDist };
+  return { gx, bodyHalf, sPad, xBand, pillBlocks, earthOf, headVec, nozzle, groundY, shipSeatY, parkY, catchY, offPad, padCentreY, landY, artY, farY, padUnit, pillDist };
 }
 export type Geometry = ReturnType<typeof createGeometry>;

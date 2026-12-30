@@ -23,9 +23,11 @@ export type Dims = {
   towerL: number;
 };
 
-export type World = Tuned & { dims: Dims; eligible: boolean; lastMeasure: number };
+export type World = Tuned & { dims: Dims; eligible: boolean; lastMeasure: number; far: number };
 export const createWorld = (vh: number, cw: number, sh: number): World => ({
   tune: { ...DEFAULTS } as Tune, r3dCfg: 1, r3dBankCfg: 1, r3dDepthCfg: 1, r3dScaleCfg: 1, r3dPark: 0.55, r3dFloor: 12, r3dFadeCfg: 0,
+  /** How far off the pad looks: its size as a share of its size close by (flight/padDepth). */
+  far: 1,
   dims: { vh, cw, sh, arrow: 0, room: 0, pad: { x: 0, y: 0, g: 20, ok: false }, pill: { l: 0, t: 0, r: 0, ok: false }, towerL: 0 },
   eligible: false, lastMeasure: -1e9,
 });

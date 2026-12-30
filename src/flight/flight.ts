@@ -107,7 +107,7 @@ export function createFlight(r: Rig) {
 
     // The engine coughs now and then in air when it strains: thrust drops to a few percent, it sinks, then recovers.
     const strain = clamp(Math.abs(ship.ctl.ty - ship.y) / 220, 0, 1) * eNow;
-    if (world.tune.cough > 0 && !ship.man && !ship.ctl.station && eNow > 0.35 && lt > 0.9 && t > ship.coughNext && t > ship.coughEnd && Math.random() < dt * 1.8 * world.tune.cough) {
+    if (world.tune.cough > 0 && !seq.s.stacked && !ship.man && !ship.ctl.station && eNow > 0.35 && lt > 0.9 && t > ship.coughNext && t > ship.coughEnd && Math.random() < dt * 1.8 * world.tune.cough) {
       ship.coughEnd = t + 220 + Math.random() * 180; ship.coughNext = ship.coughEnd + 700;
       const q = nozzle(6);
       for (let i = 0; i < 4; i++) emit(t, q.x, q.y, -30 - Math.random() * 50, (Math.random() - 0.5) * 40, 900, 0.8, 2.4, 0.6);
