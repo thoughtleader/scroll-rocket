@@ -80,14 +80,27 @@ ${bell(-7.5)}${bell(7.5)}${bell(0)}
 <path d="M-28.6 -28.6h0.01M28.6 -28.6h0.01M-28.6 28.6h0.01M28.6 28.6h0.01" style="stroke:var(--ink);stroke-width:2.2;stroke-linecap:round"/>
 </svg>`;
 
-/** The page's text that reaches right of `left`, in page coordinates. Read once as the porthole opens. */
-export function textRight(left: number, pill: string): Box[] {
+/** Inside something pinned to the window (a toolbar, a floating button): it does not scroll with the page's text. */
+const pinned = (el: Element) => {
+  for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) if (getComputedStyle(e).position === 'fixed') return true;
+  return false;
+};
+/**
+ * The page's text that reaches right of `left`, in page coordinates. Read once as the porthole opens. With `band` (page y from `t` to `b`) only
+ * the page's own text in that band: what is pinned to the window is left out.
+ */
+export function textRight(left: number, pill: string, band?: { t: number; b: number }): Box[] {
   const out: Box[] = [], range = document.createRange(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     const el = n.parentElement;
     if (!el || !n.textContent?.trim() || el.closest(`.rocket-layer, ${pill}, script, style`) || el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false) continue;
     range.selectNodeContents(n);
-    for (const q of range.getClientRects()) if (q.width > 1 && q.right > left) out.push({ l: q.left, t: q.top + scrollY, r: q.right, b: q.bottom + scrollY });
+    for (const q of range.getClientRects()) {
+      if (q.width <= 1 || q.right <= left) continue;
+      const box = { l: q.left, t: q.top + scrollY, r: q.right, b: q.bottom + scrollY };
+      if (band && (box.b <= band.t || box.t >= band.b || pinned(el))) continue;
+      out.push(box);
+    }
   }
   return out;
 }

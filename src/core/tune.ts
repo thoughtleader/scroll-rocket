@@ -21,7 +21,7 @@ export const DEFAULTS = {
   // the porthole beside the falling booster (flight/boosterCam): 1 opens on the pointer, 0 off (off for now: the fall leaves little time to watch it)
   cam: 0,
   // the extras: the pad crew's chance of a visit per parked spell and the saucer's per flight (%, 0 = off)
-  crew: 50, alien: 25,
+  crew: 50, alien: 0,
 };
 export type Tune = typeof DEFAULTS;
 

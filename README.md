@@ -6,8 +6,8 @@ comes home, belly first, flips and lands on the button.
 
 A few clouds drift over the pad the whole time. A ship that has been in orbit a good while turns upright, opens its nose and lets out three
 or four satellites; rocks are pulled into their orbit and break them up, and the pieces stay there and can hit more, the ship included (a new
-one is then brought to the pad). Now and then a white visitor turns up, tries its beam on the ship, a satellite or a moon, and leaves when you
-go for it. Some boosters land on a barge at sea beside the button, where there is room for one. When the ship heads home the planet gathers
+one is then brought to the pad). A white visitor that tries its beam on the ship, a satellite or a moon is there too, off unless you set
+`--rocket-alien`. Some boosters land on a barge at sea beside the button, where there is room for one. When the ship heads home the planet gathers
 in what goes round it and leaves the way it came.
 
 React components, with three.js for the 3D drawing and plain SVG under it. It is a decoration with a button under it: your button keeps
@@ -105,7 +105,7 @@ The rocket's behaviour is read from custom properties on `:root`. None has to be
 | `--rocket-hover-dwell` | 2500 | ms the pointer rests on the button before the countdown |
 | `--rocket-stiff`, `--rocket-damp` | 12, 4.5 | the spring that chases the planet |
 | `--rocket-smoke` | 1 | smoke, 0 for none |
-| `--rocket-crew`, `--rocket-alien` | 50, 25 | chance in percent of a pad visitor and of the visitor in orbit (it tries its beam on the ship, a satellite or a moon; the ship gets away) |
+| `--rocket-crew`, `--rocket-alien` | 50, 0 | chance in percent of a pad visitor and of the visitor in orbit (off by default; it tries its beam on the ship, a satellite or a moon; the ship gets away) |
 | `--rocket-barge` | 35 | boosters in 100 that land on the barge at sea (never the first; only where there is room for the sea) |
 | `--rocket-launch-zoom` | 1 | how far the view comes in on the stack at ignition (1: not at all) |
 | `--rocket-stage-at` | 4000ms | how long after liftoff the ship parts from the booster: longer is a slower, heavier climb |

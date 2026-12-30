@@ -12,7 +12,7 @@ import { bargePlan, extrasOn, nearMiss } from '../core/extras';
 import { clamp, lerp, smooth, wrap } from '../core/math';
 import { mustStage, stagingY } from '../core/pad';
 import { ARMS_CATCH_Y, STACK } from '../core/scene';
-import { seaRoom } from '../core/sea';
+import { BOX as SEA_BOX, seaRoom } from '../core/sea';
 import type { Space3D } from '../planet3d';
 import { createBoosterCam, textRight } from './boosterCam';
 import type { Rig } from './rig';
@@ -179,8 +179,9 @@ export function createBooster(r: Rig) {
   const room = () => {
     const sel = r.at.current.pill, pill = document.querySelector(sel);
     if (!pill) return null;
-    const strip = scrollTarget.glLeft;
-    return seaRoom(docEl.clientWidth, strip, pill.getBoundingClientRect().left, textRight(strip, sel).map((q) => q.r));
+    // (only the page's text that is where the sea would be now, along the foot of the window, is in its way: not the whole page's, and not what is pinned there)
+    const strip = scrollTarget.glLeft, foot = scrollY + innerHeight;
+    return seaRoom(docEl.clientWidth, strip, pill.getBoundingClientRect().left, textRight(strip, sel, { t: foot - SEA_BOX - 8, b: foot }).map((q) => q.r));
   };
 
   const part = (t: number) => {

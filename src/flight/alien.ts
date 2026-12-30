@@ -1,5 +1,5 @@
 /**
- * The visitor from elsewhere. Rarely (--rocket-alien: chance per flight; never the first flight, once a flight at most) a small white capsule,
+ * The visitor from elsewhere (off unless --rocket-alien is set above 0: its look is not there yet). Rarely (--rocket-alien: chance per flight; never the first flight, once a flight at most) a small white capsule,
  * very shiny, peeks from behind the planet. It does not fly as things fly: it is at a spot by the ship, then at another, with a dead stop at each,
  * and for moments it is not there at all. A ship in its slow orbit it tries to take: it stops over it and puts its beam on it, the ship is held and
  * shudders, lights its engine and breaks away, and the visitor is left flickering. Crowd it with the pointer and it is somewhere else; press on it
