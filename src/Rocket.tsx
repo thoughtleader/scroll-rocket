@@ -19,7 +19,7 @@ import { createDraw } from './flight/draw';
 import { createFlight } from './flight/flight';
 import { createInput } from './flight/input';
 import { createPage } from './flight/page';
-import { stepTouches } from './flight/touches';
+import { endTouches, stepTouches } from './flight/touches';
 import { LOST_MS, createSats } from './flight/sats';
 import { PUFFS, createParticles } from './flight/particles';
 import type { Dbg, Rig } from './flight/rig';
@@ -243,6 +243,9 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       crew.dispose();
       alien.dispose();
       sats.dispose();
+      endTouches();
+      // (dev hooks whose makers have no end of their own: the turn's and the sea's)
+      if (process.env.NODE_ENV !== 'production') for (const k of ['__polar', '__sea']) delete (window as unknown as Record<string, unknown>)[k];
       if (!padRef.current) seq.dispose();
       docEl.removeAttribute('data-rocket-flying');
       docEl.removeAttribute('data-rocket-fuel');

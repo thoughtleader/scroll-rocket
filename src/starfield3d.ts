@@ -20,6 +20,11 @@
  *
  * Twinkle: a handful of "slots" (about 3-6 at once at rate 1) each take a currently visible star and run an eased pulse on it: it swells, brightens and morphs
  * from a dot into a 4-point flare and back. Reduced motion: the field is drawn once, static, no twinkle, no drift, no parallax, no burn.
+ *
+ * Two rare events (assets/small-details), both in the same one draw, both only while the ship coasts in a quiet orbit with nothing else going on, and never
+ * under a motion trace or with motion reduced. The star pass: an ordinary star that lies on the ship's path brightens a little just before the ship reaches it,
+ * goes behind the ship (this canvas is under the ship's) and comes out the other side before it settles back. The meteor: one fine short streak far behind the
+ * planet, well clear of the text, the planet and the ship, at most once in a flight with a long quiet orbit.
  */
 import {
   BufferAttribute, BufferGeometry, DynamicDrawUsage, Float32BufferAttribute, PerspectiveCamera, Points, Scene, ShaderMaterial, WebGLRenderer,
@@ -27,6 +32,10 @@ import {
 import { scrollTarget } from './ScrollTarget';
 import { guardContext } from './glContextGuard';
 import { webglAvailable } from './webglProbe';
+import { quietTicker } from './flight/atmos';
+import { extrasOn } from './core/extras';
+import { readSky, SKY } from './core/tune';
+import { detailAt, farMeteor, meteorLag, starPass } from './assets/small-details';
 
 /* ---- the look (named, tweakable) ---- */
 /**
@@ -40,6 +49,15 @@ const LAYERS = [
   { n: 460, z: -1100, par: 0.03, drift: 0.5, zoom: 0.1, speck: [0.5, 0.5], mid: [0.5, 0.5], alpha: [0.1, 0.22], reach: 1.1, dust: true },
 ];
 const N = LAYERS.reduce((s, l) => s + l.n, 0);
+/** The meteor's dots come after the stars in the same buffers (so it is the same draw); they stay at no opacity until it runs. */
+const NP = N + farMeteor.count;
+/** The stars the ship may pass in front of: the indices of the star pass's layer. */
+const PASS_0 = LAYERS.slice(0, starPass.layer).reduce((s, l) => s + l.n, 0), PASS_1 = PASS_0 + LAYERS[starPass.layer].n;
+/** The ship's speed across the window is smoothed over this long (s), and so runs this far behind. */
+const V_LAG = 0.15;
+const PASS_MS = starPass.track[starPass.track.length - 1][0], METEOR_MS = farMeteor.track[farMeteor.track.length - 1][0];
+/** The meteor: each dot's share of the streak's opacity (the dots overlap, so one alone is fainter than the line), how much fainter the tail's end is, and how far from the planet's centre it may start (planet radii: past the outer moon). */
+const METEOR_DOT = 0.6, METEOR_TAPER = 0.85, METEOR_FROM = 2.4, METEOR_TO = 3.8;
 /** Of the stars (not the dust): the share that are mid dots, and the share that are standing 4-point sparkles (the rest are specks that can flare when they twinkle). */
 const MID_SHARE = 0.2, SPARKLE_SHARE = 0.04;
 const SPARKLE_SIZE = [7, 11];
@@ -139,6 +157,27 @@ function resolveColors(): { ink: RGB; muted: RGB; accent: RGB } {
 
 export interface Starfield { dispose(): void }
 
+/** Where something at `p` with speed `v` and acceleration `a` will be `s` seconds on. `lag` is how many seconds behind the smoothed speed runs (the acceleration makes that up). */
+export const ahead = (p: number, v: number, a: number, s: number, lag = 0) => p + v * s + a * (0.5 * s * s + lag * s);
+/** The star in [from, to) nearest (tx, ty), if one is drawn (opacity above `floor`) within `miss` px of it; else -1. */
+export function nearestStar(from: number, to: number, x: ArrayLike<number>, y: ArrayLike<number>, alpha: ArrayLike<number>, floor: number, tx: number, ty: number, miss: number) {
+  let best = -1, bd = miss;
+  for (let i = from; i < to; i++) {
+    if (alpha[i] <= floor) continue;
+    const d = Math.hypot(x[i] - tx, y[i] - ty);
+    if (d <= bd) { bd = d; best = i; }
+  }
+  return best;
+}
+/** Dot `i` of the meteor (0 is its head) `ms` into its run: how far it is from where the head started (px), its size (px) and its opacity. */
+export function meteorDot(ms: number, i: number, out: { x: number; y: number; size: number; alpha: number }) {
+  const u = i / (farMeteor.count - 1), s = Math.max(0, ms / 1000 - meteorLag(ms, i));
+  out.x = farMeteor.vx * s; out.y = farMeteor.vy * s;
+  out.size = farMeteor.headPx + (farMeteor.endPx - farMeteor.headPx) * u;
+  out.alpha = ms <= 0 || ms >= METEOR_MS ? 0 : detailAt(farMeteor.track, ms, 1) * METEOR_DOT * (1 - METEOR_TAPER * u);
+  return out;
+}
+
 type Box = { x0: number; y0: number; x1: number; y1: number; pad: number };
 /** Two walks of the page saw the same boxes, give or take the rounding of a scrolled page: the mask made from them stands. */
 export const sameBoxes = (a: Box[], b: Box[]) =>
@@ -210,17 +249,17 @@ export function mountStarfield(ignore?: string): Starfield | null {
   }
   // Colours (ink, muted, accent), re-resolved when the tokens change.
   let pal = resolveColors(), palKey = '';
-  const colA = new Float32Array(N * 3);
+  const colA = new Float32Array(NP * 3);
   const paintCols = () => {
-    for (let i = 0; i < N; i++) {
-      const c = tint[i] === 0 ? pal.ink : tint[i] === 1 ? pal.muted : pal.accent;
+    for (let i = 0; i < NP; i++) {
+      const c = i >= N ? pal.muted : tint[i] === 0 ? pal.ink : tint[i] === 1 ? pal.muted : pal.accent;   // (the meteor is a grey)
       colA[i * 3] = c[0]; colA[i * 3 + 1] = c[1]; colA[i * 3 + 2] = c[2];
     }
   };
   paintCols();
 
   /* ---- buffers ---- */
-  const posA = new Float32Array(N * 3), sizeA = new Float32Array(N), alphaA = new Float32Array(N), flareA = new Float32Array(N);
+  const posA = new Float32Array(NP * 3), sizeA = new Float32Array(NP), alphaA = new Float32Array(NP), flareA = new Float32Array(NP);
   const pg = new BufferGeometry();
   pg.setAttribute('position', new BufferAttribute(posA, 3).setUsage(DynamicDrawUsage));
   pg.setAttribute('aCol', new Float32BufferAttribute(colA, 3));
@@ -243,6 +282,15 @@ export function mountStarfield(ignore?: string): Starfield | null {
   let dead = false, raf = 0, cfgT = 0, ctxLost = false;
   let pin: number | null = null;      // debug: hold the clock
   let force = false;                  // debug: treat the planet as present (the rocket need not be flying)
+  // The rare events. This flight: whether one is on and how long (ms) the ship has coasted in orbit. The star pass: the star, when it began, when the next may, and
+  // whether this flight has had its one. The meteor: when it began, where its head started (strip px), whether this flight has had its one and its one roll, and when
+  // to look for room again. The ship: where it was, its speed and its acceleration (smoothed), for where it will be.
+  const sky = { ...SKY };
+  let flightOn = false, quiet = 0;
+  let passI = -1, passT0 = 0, passNext = 0, passDone = false;
+  let metT0 = -1, metX = 0, metY = 0, metDone = false, metRolled = false, metTry = 0;
+  let rpx = 0, rpy = 0, rvx = 0, rvy = 0, rax = 0, ray = 0, rSeen = false;
+  const dot = { x: 0, y: 0, size: 0, alpha: 0 };
   const tw = Array.from({ length: SLOTS_MAX }, () => ({ i: -1, t0: 0, dur: 2, wait: Math.random() * 2 }));
   const tr = rng(777);
   const frameMs: number[] = [];
@@ -364,6 +412,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
       on: num('--stars-on', 1) >= 0.5, density: Math.max(0, num("--stars-density", 1.2)), fall: Math.max(0.2, num('--stars-fall', 1)),
       twinkle: Math.max(0, num('--stars-twinkle', 1)), parallax: Math.max(0, num('--stars-parallax', 1)),
     };
+    readSky(num, sky);
     const key = ['--ink', '--muted', '--accent'].map((n) => cs.getPropertyValue(n)).join('|');
     if (key !== palKey) {
       palKey = key; pal = resolveColors(); paintCols();
@@ -372,7 +421,24 @@ export function mountStarfield(ignore?: string): Starfield | null {
   };
 
   /* ---- one frame ---- */
-  const rocketNow = () => (window as unknown as { __planet3d?: { rocket?: { x: number; y: number; fo: number; shade: number } | null } }).__planet3d?.rocket ?? null;
+  const rocketNow = () => (window as unknown as { __planet3d?: { rocket?: { x: number; y: number; fo: number; shade: number; bare?: boolean; fl3?: { th: number } } | null } }).__planet3d?.rocket ?? null;
+  /** Something else is going on round the planet (planet3d says): a rare event waits. */
+  const busy = () => (window as unknown as { __planet3d?: { busy?: () => boolean } }).__planet3d?.busy?.() ?? false;
+  /** Room for the meteor: a start for its head, above and to the left of the planet, from where its whole run stays in the strip, off the text, off the planet, its ring and its moons, and away from the ship. A few tries; false: none now. */
+  const placeMeteor = (pcx: number, pcy: number, R: number, rcx: number, rcy: number) => {
+    const dx = (farMeteor.vx * METEOR_MS) / 1000, dy = (farMeteor.vy * METEOR_MS) / 1000;
+    for (let k = 0; k < 10; k++) {
+      const ang = Math.PI * (0.6 + 0.55 * Math.random()), d = R * (METEOR_FROM + (METEOR_TO - METEOR_FROM) * Math.random());
+      const x = pcx + Math.cos(ang) * d, y = pcy - Math.sin(ang) * d;
+      let ok = true;
+      for (let j = 0; j <= 4 && ok; j++) {
+        const qx = x + (dx * j) / 4, qy = y + (dy * j) / 4;
+        ok = qx > EDGE_FADE && qx < W - 4 && qy > 8 && qy < H - 8 && maskAt(qx, qy) < MASK_LO && Math.hypot(qx - pcx, qy - pcy) > METEOR_FROM * R && Math.hypot(qx - rcx, qy - rcy) > farMeteor.clearancePx + 24;
+      }
+      if (ok) { metX = x; metY = y; return true; }
+    }
+    return false;
+  };
   const step = (nowMs: number) => {
     raf = 0;
     if (dead || ctxLost) return;
@@ -427,7 +493,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
       if (sl.i < 0 && nowTw >= sl.wait) {
         for (let tries = 0; tries < 24; tries++) {
           const c = Math.floor(tr() * N);
-          if (alphaA[c] > 0.22 && !tw.some((o) => o.i === c)) { sl.i = c; sl.t0 = nowTw; sl.dur = PULSE[0] + (PULSE[1] - PULSE[0]) * tr(); break; }
+          if (alphaA[c] > 0.22 && c !== passI && !tw.some((o) => o.i === c)) { sl.i = c; sl.t0 = nowTw; sl.dur = PULSE[0] + (PULSE[1] - PULSE[0]) * tr(); break; }
         }
         if (sl.i < 0) sl.wait = nowTw + 0.25;
       }
@@ -437,6 +503,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
     const pulse = new Map<number, number>();
     for (const sl of tw) if (sl.i >= 0) { const u = clamp01((nowTw - sl.t0) / sl.dur); const sn = Math.sin(Math.PI * u); pulse.set(sl.i, sn * sn); }
 
+    if (reduce) passI = -1;   // (the still frame of reduced motion has no event in it)
     const starA = starAlphaTmp;
     for (let i = 0; i < N; i++) {
       const L = LAYERS[layerOf[i]];
@@ -470,8 +537,10 @@ export function mountStarfield(ignore?: string): Starfield | null {
       if (burn > 0.01 && rf) { const dd = Math.hypot(px - rcx, py - rcy); bright += BURN_GAIN * burn * (1 - smooth(0, BURN_R, dd)); }
       const p = pulse.get(i) ?? 0;
       alpha = Math.min(1, alpha * bright * (1 + FLARE_GAIN * p));
-      const flare = sparkle[i] ? 0.9 + 0.1 * p : p * 0.95;
-      const sz = size[i] * (1 + FLARE_GROW * p) * (sparkle[i] ? 1 : 1) * (1 + 0.25 * (bright - 1));
+      let flare = sparkle[i] ? 0.9 + 0.1 * p : p * 0.95;
+      let sz = size[i] * (1 + FLARE_GROW * p) * (sparkle[i] ? 1 : 1) * (1 + 0.25 * (bright - 1));
+      // the star the ship is passing in front of: a little bigger and darker for the moment, still off the text
+      if (i === passI) { const m = sky.starPass * detailAt(starPass.track, t * 1000 - passT0); alpha += (starPass.alpha * clear - alpha) * m; sz += (starPass.diameterPx - sz) * m; flare *= 1 - m; }
       // world position under the camera model: screen = centre + (X, -Y) * camD / (camD - z), so X = (px - cx) (camD - z) / camD
       const f = (camD - L.z) / camD;
       posA[i * 3] = (px - pcx) * f; posA[i * 3 + 1] = -(py - pcy) * f; posA[i * 3 + 2] = L.z;
@@ -479,6 +548,52 @@ export function mountStarfield(ignore?: string): Starfield | null {
       // the screen position, for the clearance checks
       scrX[i] = px; scrY[i] = py;
     }
+
+    // ---- the rare events ----
+    const ms = t * 1000, fly = !!rf && scrollTarget.flying;
+    if (fly !== flightOn) { flightOn = fly; quiet = 0; passDone = metDone = metRolled = false; rSeen = false; }
+    let calm = false;
+    if (rf && dt > 0) {
+      if (rSeen) {
+        const kv = 1 - Math.exp(-dt / V_LAG), ka = 1 - Math.exp(-dt / 0.3), ovx = rvx, ovy = rvy;
+        rvx += ((rcx - rpx) / dt - rvx) * kv; rvy += ((rcy - rpy) / dt - rvy) * kv;
+        rax += ((rvx - ovx) / dt - rax) * ka; ray += ((rvy - ovy) / dt - ray) * ka;
+      } else rvx = rvy = rax = ray = 0;
+      rpx = rcx; rpy = rcy; rSeen = true;
+      // a quiet orbit: round the planet, engines off, the reader not holding the planet (the throttle says so: the flame's opacity never falls to nothing)
+      calm = !!rf.bare && (rf.fl3?.th ?? 1) < 0.05 && !scrollTarget.dragging;
+      if (!rf.bare) quiet = 0; else if (calm) quiet += dt * 1000;   // (each orbit has its own quiet time; a burn within it only holds the count)
+    }
+    const may = calm && flightOn && placed && extrasOn();
+    const R = scrollTarget.pos.r;
+    // the star pass: over when its time is up (or the clock was put back); a new one when a star lies where the ship will be
+    if (passI >= 0 && (ms - passT0 >= PASS_MS || ms < passT0)) { passI = -1; passNext = ms + starPass.cooldownMs; }
+    if (passI < 0 && may && sky.starPass > 0 && !passDone && ms >= passNext && metT0 < 0) {
+      const sp = Math.hypot(rvx, rvy);
+      if (sp >= starPass.minSpeed && sp <= starPass.maxSpeed) {
+        const s = starPass.aheadMs / 1000, tx = ahead(rcx, rvx, rax, s, V_LAG), ty = ahead(rcy, rvy, ray, s, V_LAG);
+        const c = nearestStar(PASS_0, PASS_1, scrX, scrY, alphaA, 0.2, tx, ty, starPass.missPx);
+        // an ordinary dot (no sparkle, not the accent, not mid twinkle), clear of the planet and its ring, and no other company
+        if (c >= 0 && !sparkle[c] && tint[c] !== 2 && !pulse.has(c) && Math.hypot(tx - pcx, ty - pcy) > 1.7 * R && !busy()) { passI = c; passT0 = ms; passDone = true; }
+      }
+    }
+    // the meteor: its dots follow the head down its line; when it is over they go back to nothing
+    if (metT0 >= 0) {
+      const e = ms - metT0, over = reduce || e >= METEOR_MS || e < 0, f = (camD - LAYERS[farMeteor.layer].z) / camD;
+      for (let j = 0; j < farMeteor.count; j++) {
+        const o = N + j;
+        meteorDot(e, j, dot);
+        posA[o * 3] = (metX + dot.x - pcx) * f; posA[o * 3 + 1] = -(metY + dot.y - pcy) * f; posA[o * 3 + 2] = LAYERS[farMeteor.layer].z;
+        sizeA[o] = dot.size; alphaA[o] = over ? 0 : dot.alpha; flareA[o] = 0;
+      }
+      if (over) metT0 = -1;
+    } else if (may && sky.meteor > 0 && !metDone && quiet >= farMeteor.quietMs && passI < 0 && ms >= metTry) {
+      // one roll a flight; a flight that wins it looks for room every couple of seconds until there is some
+      if (!metRolled) { metRolled = true; if (Math.random() * 100 >= sky.meteor) metDone = true; }
+      metTry = ms + 2000;
+      if (!metDone && !busy() && placeMeteor(pcx, pcy, R, rcx, rcy)) { metT0 = ms; metDone = true; }
+    }
+
     (pg.getAttribute('position') as BufferAttribute).needsUpdate = true;
     (pg.getAttribute('aSize') as BufferAttribute).needsUpdate = true;
     (pg.getAttribute('aAlpha') as BufferAttribute).needsUpdate = true;
@@ -505,19 +620,23 @@ export function mountStarfield(ignore?: string): Starfield | null {
   const wake = () => { if (!raf && !dead && !ctxLost) { lastNow = 0; raf = requestAnimationFrame(step); } };
   const onResize = () => { resize(); wake(); };
   const onScroll = () => { if (reduceMQ.matches) return; if (!raf) wake(); };
-  const onVis = () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else wake(); };
-  // The slow check: wake the loop when the planet comes up, refresh the page's rects, read the config.
-  const slow = setInterval(() => {
-    if (dead) return;
-    if (document.hidden) return;
+  // The slow check: wake the loop when the planet comes up, refresh the page's rects, read the config. No timer runs for it in a hidden tab; with
+  // motion reduced it stays, since the still frame is drawn again from here.
+  let slow: ReturnType<typeof setInterval> | undefined;
+  const slowSet = () => { if (document.hidden) { clearInterval(slow); slow = undefined; } else if (slow === undefined) slow = setInterval(slowTick, 1500); };
+  const onVis = () => { slowSet(); if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else wake(); };
+  const slowTick = () => {
+    if (dead || document.hidden) return;
     readCfg();
     if (wP > 0 || wR > 0) idle((spare) => collect(SLICE_MS, spare));
     // With motion reduced it shows one still frame, drawn again only when what that frame came from has changed: the look, the page's boxes, or
     // the scroll, which moves them under the strip.
     if (reduceMQ.matches) { if (scrollY !== builtAt) maskDirty = true; if (lookKey() !== drawnLook || (maskDirty && wP > 0)) wake(); }
     else if (canvas.style.visibility === 'hidden') wake();
-  }, 1500);
-  const quick = setInterval(() => { if (!raf && !dead && !document.hidden && scrollTarget.flying && !reduceMQ.matches) wake(); }, 250);
+  };
+  slowSet();
+  // The quick one wakes the loop at a liftoff: no timer at all in a hidden tab or with motion reduced, where nothing flies.
+  const quick = quietTicker(() => { if (!raf && !dead && scrollTarget.flying) wake(); }, 250, document, reduceMQ, () => {});
 
   addEventListener('resize', onResize);
   addEventListener('scroll', onScroll, { passive: true });
@@ -532,6 +651,21 @@ export function mountStarfield(ignore?: string): Starfield | null {
   readCfg();
   resize();
   wake();
+  // The warm-up: at idle the one program is started (it links off the main thread where the browser can); once it has linked the dots are drawn once
+  // into one corner pixel of the canvas while it is hidden, which is where the program's log and uniforms are read and the buffers go to the GPU, so
+  // the first frame of a flight does not stop for them. A flight that starts first draws it itself; with motion reduced the still frame already has.
+  const warmUp = (begin: boolean) => {
+    if (dead || ctxLost || reduceMQ.matches || canvas.style.visibility === 'visible') return;
+    try {
+      if (begin) renderer.compile(scene, camera);
+      if (!(renderer.info.programs ?? []).every((p) => (p as unknown as { isReady(): boolean }).isReady())) { setTimeout(() => idle(() => warmUp(false)), 16); return; }
+      renderer.setScissor(0, 0, 1, 1); renderer.setScissorTest(true);
+      renderer.render(scene, camera);
+      renderer.setScissorTest(false);
+      renderer.clear();
+    } catch { /* a lost context */ }
+  };
+  idle(() => warmUp(true));
 
   const dbg = {
     frameMs, cfg: () => cfg, stars: N,
@@ -589,6 +723,28 @@ export function mountStarfield(ignore?: string): Starfield | null {
     /** Window-px centres of the stars drawn (alpha above the floor), with size and alpha: for elementFromPoint spot checks. */
     positions: (floor = 0.004) => { const x0w = vw - W, o: number[][] = []; for (let i = 0; i < N; i++) if (alphaA[i] > floor) o.push([+(scrX[i] + x0w).toFixed(1), +scrY[i].toFixed(1), +sizeA[i].toFixed(1), +alphaA[i].toFixed(3), i]); return o; },
   };
+  // Dev hooks for the rare events. `starPass`: put an ordinary star of the right layer where the ship will be and start the pass now (false: the ship is not out).
+  // `meteor`: run it now (false: no room for it); `events`: where both stand.
+  if (process.env.NODE_ENV !== 'production') Object.assign(dbg, {
+    starPass: () => {
+      const rf = rocketNow();
+      if (!rf || passI >= 0) return false;
+      const s = starPass.aheadMs / 1000, tx = ahead(rpx, rvx, rax, s, V_LAG), ty = ahead(rpy, rvy, ray, s, V_LAG);
+      let c = -1, bd = Infinity;
+      for (let i = PASS_0; i < PASS_1; i++) { const d = Math.hypot(scrX[i] - tx, scrY[i] - ty); if (!sparkle[i] && tint[i] !== 2 && size[i] < 2.1 && alphaA[i] > 0.2 && d < bd) { bd = d; c = i; } }
+      if (c < 0) return false;
+      sx[c] += tx - scrX[c]; sy[c] += ty - scrY[c];
+      passI = c; passT0 = (pin ?? clock) * 1000;
+      return { star: c, moved: +bd.toFixed(1), speed: +Math.hypot(rvx, rvy).toFixed(1), at: [+(tx + vw - W).toFixed(1), +ty.toFixed(1)] };
+    },
+    meteor: () => {
+      const rf = rocketNow(), placed = scrollTarget.pos.r > 0;
+      if (!placed || metT0 >= 0 || !placeMeteor(scrollTarget.pos.cx - (vw - W), scrollTarget.pos.cy, scrollTarget.pos.r, rf ? rf.x - (vw - W) : -999, rf ? rf.y : -999)) return false;
+      metT0 = (pin ?? clock) * 1000;
+      return { at: [+(metX + vw - W).toFixed(1), +metY.toFixed(1)] };
+    },
+    events: () => ({ quiet, flightOn, passI, passDone, passNext, metT0, metDone, metRolled, speed: Math.hypot(rvx, rvy), sky: { ...sky } }),
+  });
   (window as unknown as { __starfield?: unknown }).__starfield = dbg;
 
   const api: Starfield = {
@@ -596,7 +752,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
       if (dead) return;
       dead = true;
       cancelAnimationFrame(raf);
-      clearInterval(slow); clearInterval(quick);
+      clearInterval(slow); quick();
       removeEventListener('resize', onResize);
       removeEventListener('scroll', onScroll);
       document.removeEventListener('visibilitychange', onVis);

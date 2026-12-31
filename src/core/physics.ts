@@ -251,6 +251,8 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
       const o = ship.orbit;
       // (where home is: the orbit keeps count of the room it has to go down from where it is, core/orbit orbitLeaves)
       o.hx = world.dims.pad.x; o.hy = catchY();
+      // (and the window it is seen in, and how its turn up over the poles is set: the orbit times that turn itself)
+      o.vw = world.dims.cw; o.vh = world.dims.vh; o.turnK = world.tune.polarTurn; o.close = world.tune.polarClose;
       const p = orbitMove(o, h, round.cx, round.cy, round.r, topSpeed(), Math.random, sky.whirl ?? 1);
       ship.x = p.x; ship.y = p.y; ship.vx = p.vx; ship.vy = p.vy;
       ship.ctl.legacy = false; ship.xf.ph = 0; ship.orbK = ship.orbKT = 0; ship.orb.ox = ship.orb.oy = 0; ship.inLane = false;

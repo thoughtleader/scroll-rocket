@@ -3,9 +3,11 @@
  * lies on our side, over the page, and the near end behind the planet and past the window's edge, so nearly all of the time it is in sight. It comes in
  * at speed at the left, up of the middle, and goes round behind; coming round in front it turns tail first on its thrusters, holds there a moment with its engine
  * dark, lights it and brakes, and turns nose first again; it does that once more a lap later, and is in its slow orbit. Two burns on the next laps swing that up
- * over the planet's poles; after those it lights up now and then for a small change.
+ * over the planet's poles; after those it lights up now and then for a small change. The second of the two, the turn up over the poles, is announced: a second
+ * ahead of the burn it starts to roll its steel side into view, side jets start the roll and stop it, and it settles as the new orbit is made.
  * When the planet moves (the page is scrolled) the whole orbit follows it, at the ship's own pace. Pure: px and seconds, y down, z toward the viewer.
  */
+import { bankKeys, crossing, leadPhase, markPhase, polarFar, polarRoll, slewRoll } from '../assets/polar-handoff';
 import { clamp, lerp, smooth, wrap } from './math';
 
 const DEG = Math.PI / 180, TAU = 2 * Math.PI;
@@ -21,7 +23,15 @@ const NEAR = 1.32, FAR_PX = 190, LAP = 15, JOIN = 1.2 * Math.PI;
 /** How much quicker still it goes round where nobody sees it. */
 const AWAY = 1.6;
 /** Burns start this far before the far end (rad), where it has come into view, and an orbit change burns this long, s. */
-const MARK = -0.95, BURN = 1.9;
+const MARK = markPhase, BURN = 1.9;
+/**
+ * The turn up over the poles (assets/polar-handoff): it is announced from this far before the far end (rad), which at the slow pace is LEAD_S s ahead of the mark, and
+ * is over TURN_S s after it. It needs this long a clear view from there (the roll out, the jets, the pass by the ring), s; with no such view, or with something
+ * else going on, it stays in its orbit for another lap, but the change itself comes no later than TURN_LAPS passes after the one before it, announced or not.
+ */
+const LEAD = leadPhase, LEAD_S = -bankKeys[0][0] / 1000, TURN_S = bankKeys[2][0] / 1000, TURN_VIEW = 3.2, TURN_LAPS = 3;
+/** Round a small planet at the window's edge it is this much longer than the lead coming clear of that edge, s: still in time for the jets and all of the roll. */
+const TURN_IN = 0.4;
 /** Coming in: how many times the slow pace at most and the speed (px/s) that may be, the share of it the engine takes off a second, how much of it goes on the first burn, and seconds to turn end for end. */
 const FAST = 3.4, FAST_PX = 175, BRAKE = 0.32, FIRST_BURN = 0.45, FLIP = 0.9;
 /** Turned round, it holds tail first this long with the engine dark, and the braking burn then takes this long to come up to full, s. */
@@ -38,8 +48,8 @@ const NEAR_BY = 40, LAG_T = 0.3;
 const SPARE = 0.12;
 /** A clear view keeps this far inside the window's edges, px; the way ahead is looked along in steps this long, s, and a whole lap, to see how long a pass can be, in longer ones. */
 const EDGE = 24, AHEAD = 0.1, LAP_AHEAD = 0.2;
-/** The clear view it takes to see the gear open (the hatch 1.3 s, then 2.2 s out) and satellites leave (upright, the hatch, the first one), s. */
-export const GEAR_VIEW = 3.5, SATS_VIEW = 4.5;
+/** The clear view it takes to see the gear open (the hatch 1.3 s, a pause of 0.32 s with it open, then 2.2 s out) and satellites leave (upright, the hatch, the first one), s. */
+export const GEAR_VIEW = 3.82, SATS_VIEW = 4.5;
 
 export type Orbit = Lie & {
   on: boolean;
@@ -69,6 +79,23 @@ export type Orbit = Lie & {
   lag: number; cue: number;
   /** Home: the pad's x and the height it is caught at (none known: any height will do). The ship's place at the last step, how much more room than it needs it has there to go home (px), and seconds it has wanted to. */
   hx: number; hy: number; sx: number; sy: number; room: number; asked: number;
+  /**
+   * The turn up over the poles: 0 not yet, 1 announced (rolling, the burn still ahead), 2 under way, 3 over (or let go of). Its clock, s from the burn's start at
+   * the slow pace (below 0: still ahead); how much of the lead it had, s; and what it has the hull rolled by, deg, on top of the roll it flies with.
+   */
+  turn: 0 | 1 | 2 | 3; turnT: number; lead: number; bank: number;
+  /** How many of that turn's jet pulses the flight has let off (it writes this), and the pass by which the turn comes, announced or not. */
+  jets: number; by: number;
+  /**
+   * Written by the flight: nothing else is going on (no hatch open, no satellites leaving, no visitor, no call home); the window's width and height, px (none
+   * known: all of it is in view); how much of the turn's roll it shows (0: the change comes unannounced) and whether its first pass comes in close, in front of the ring.
+   */
+  free: boolean; vw: number; vh: number; turnK: number; close: number;
+  /**
+   * Written by the flight: satellites were let out not long ago (`orbitQuiet`), or this flight opens with them and they have still to come (`turnWaits`), and the
+   * change up over the poles itself waits, however many passes that takes.
+   */
+  hold: boolean;
 };
 /** Nobody touching the page sends it home after a while; round a planet it stays this many times as long, or it would never see its orbit over the poles. */
 export const ORBIT_STAYS = 2.5;
@@ -79,12 +106,13 @@ export const createOrbit = (): Orbit => ({
   on: false, th: JOIN, pass: 0, ...FIRST, want: { ...FIRST }, v: { far: 0, inc: 0, ax: 0 }, cx: 0, cy: 0, cvx: 0, cvy: 0, burn: 0, next: 3, thrust: 0, z: 0, vz: 0, age: 0,
   pace: 1, came: 1, flip: 0, tail: 0, dir: 0, beat: 0, hurry: false, held: 0, tug: 0, quick: 1, lag: 0, cue: 0,
   hx: 0, hy: Number.POSITIVE_INFINITY, sx: 0, sy: 0, room: Number.POSITIVE_INFINITY, asked: 0,
+  turn: 0, turnT: 0, lead: 0, bank: 0, jets: 0, by: 0, free: true, vw: Number.POSITIVE_INFINITY, vh: Number.POSITIVE_INFINITY, turnK: 1, close: 0, hold: false,
 });
 
 const LIE = ['far', 'inc', 'ax'] as const;
-/** A step of the orbit swinging into a new lie: `at` and its speed `v`, toward `want`. */
-function swing(at: Lie, v: Lie, want: Lie, h: number) {
-  for (const q of LIE) { v[q] += (SWING * SWING * (want[q] - at[q]) - 2 * SWING * v[q]) * h; at[q] += v[q] * h; }
+/** A step of the orbit swinging into a new lie: `at` and its speed `v`, toward `want` (its far end toward `far`, where that is not the one wanted in the end). */
+function swing(at: Lie, v: Lie, want: Lie, h: number, far = want.far) {
+  for (const q of LIE) { v[q] += (SWING * SWING * ((q === 'far' ? far : want[q]) - at[q]) - 2 * SWING * v[q]) * h; at[q] += v[q] * h; }
 }
 
 /** The angle of the far end: the point of the orbit farthest to the left, as it lies. */
@@ -92,6 +120,13 @@ const farEnd = (o: Lie) => Math.atan2(Math.sin(o.inc * DEG) * Math.sin(o.ax * DE
 /** How far round it is from the far end, rad: it comes to the mark in front of the planet as this passes MARK. */
 const phaseOf = (o: Lie & { th: number }) => wrap((o.th - farEnd(o)) / DEG) * DEG;
 const atMark = (before: number, after: number) => before < MARK && after >= MARK && before > MARK - 1;
+const atLead = (before: number, after: number) => before < LEAD && after >= LEAD && before > LEAD - 1;
+/** The change that is due next is the first one up over the poles: it lies halfway, and has not been sent on yet. */
+const polesNext = (o: Lie & { want: Lie }) => o.ax >= 40 && o.want.ax < 60;
+/** It has swung into the orbit it wanted (all but): a turn is announced only from an orbit that lies still. */
+const lies = (o: Lie & { want: Lie }) => Math.abs(o.want.ax - o.ax) < 2;
+/** Where the far end is headed `since` s into the turn up over the poles: close in at first (`close`), in front of the ring, then out to the orbit picked. */
+const farFor = (want: Lie, since: number, close: number) => (close > 0 && since >= 0 ? polarFar(since * 1000, want.far) : want.far);
 /**
  * Where on its orbit it is, from the middle of a planet of radius `r`, how fast it goes there at `pace` times the slow pace, and how fast its angle turns. Written
  * into `out` when one is given. `away`: how much of the speed-up out of sight it gets (none where no planet hides it).
@@ -164,17 +199,36 @@ export function orbitMove(o: Orbit, h: number, x: number, y: number, r: number, 
   const going = o.pace * (1 + o.held) * o.quick;
   const at = orbitPoint(o, r, going * (o.hurry ? HURRY : 1), here, 1 - o.lag), g = o.lag > 0 || o.quick > 1 ? share(o, at, r, top) : 1;
   o.th = (o.th + at.w * g * h) % TAU;
-  const came = atMark(before, phaseOf(o));
+  const after = phaseOf(o), came = atMark(before, after);
+  // the turn up over the poles is announced a little ahead of its burn, where the ship is there to be seen for it and has nothing else on; if not, it goes
+  // round as it is once more (the change itself is not put off past the pass `by`, but for satellites just let out: `hold`, which keeps the two well apart)
+  if (o.turn === 0 && atLead(before, after) && o.pass + 1 >= o.next && polesNext(o)) {
+    if (!o.hold && o.turnK > 0 && o.pace === 1 && o.flip === 0 && d < 12 && !o.hurry && o.free && lies(o) && turnSeen(o, r)) { o.turn = 1; o.turnT = -LEAD_S; o.lead = 0; o.jets = 0; }
+    else if (o.hold || (o.turnK > 0 && o.pass + 1 < o.by)) o.next = o.pass + 2;
+  }
   // (a braking cue begins at a pass, and the second only at one that finds the first over and the ship nose first again)
   if (came) { o.pass++; if (o.cue < 2 && o.flip === 0) o.cue++; }
   // the passes: two to brake on, two to swing up over the poles, then a small change every one or two (if it is where it should be by then)
   if (came && o.pass >= o.next && o.pace === 1 && d < 12 && !o.hurry) {
     const pick = ([lo, hi]: readonly [number, number], now: number) => { const v = lerp(lo, hi, rnd()); return Math.abs(v - now) < 0.3 * (hi - lo) ? (now > (lo + hi) / 2 ? lo : hi) : v; };
+    // (the first change up over the poles: its announcement, if it had one, becomes the turn itself, the roll carrying on from where the lead got it to)
+    if (polesNext(o)) { if (o.turn === 1) { o.lead = clamp(LEAD_S + o.turnT, 0, LEAD_S); o.turn = 2; o.turnT = 0; } else o.turn = 3; }
+    if (o.ax < 40) o.by = o.pass + TURN_LAPS;
     o.want = o.ax < 40 ? { ...HALFWAY } : { far: pick(POLAR.far, o.far), inc: pick(POLAR.inc, o.inc), ax: pick(POLAR.ax, o.ax) };
     o.next = o.pass + (o.want.ax < 60 || rnd() < 0.5 ? 1 : 2); o.burn = BURN;
-  }
+  } else if (came && o.turn === 1) o.turn = 0; // (announced, and the change did not come: there is nothing to turn for)
   o.burn = Math.max(0, o.burn - h);
-  swing(o, o.v, o.want, h);
+  // the turn's clock runs with the orbit (a planet spun up by a scroll takes it through sooner); called home, or with something else begun, it lets go of the
+  // turn: the roll goes back and no more jets come, and the orbit swings on as any change does
+  if (o.turn === 1 || o.turn === 2) {
+    if (o.hurry || !o.free) { if (o.turn === 1 && o.pass + 1 < o.by) o.next = Math.max(o.next, o.pass + 2); o.turn = o.turn === 1 ? 0 : 3; }
+    else { o.turnT = o.turn === 1 ? Math.min(0, o.turnT + h * o.quick) : o.turnT + h * o.quick; if (o.turnT >= TURN_S) o.turn = 3; }
+  }
+  // its roll: out to show the steel as the burn comes and goes, and home again as the new orbit is made; never a quick twirl, whatever cut it short
+  // (a burn that comes a little late finds the roll waiting where the lead got it to)
+  const rolled = o.turn === 1 || o.turn === 2 ? o.turnK * polarRoll(o.turnT * 1000, (o.turn === 1 ? LEAD_S : o.lead) * 1000) : 0;
+  if (rolled !== o.bank) o.bank = slewRoll(o.bank, rolled, h * 1000);
+  swing(o, o.v, o.want, h, farFor(o.want, o.turn === 2 ? o.turnT : -1, o.close));
   // slowing down, on the first pass and again on the second: it turns tail first, holds there with the engine dark, then lights it and brakes. The burn done and
   // the flame out, it turns nose first again
   const aim = o.cue < 1 ? o.came : o.cue === 1 ? lerp(o.came, 1, FIRST_BURN) : 1;
@@ -199,30 +253,69 @@ export function orbitMove(o: Orbit, h: number, x: number, y: number, r: number, 
 export const orbitSettled = (o: Orbit) => o.on && o.pace === 1 && o.flip === 0 && !o.hurry && o.pass >= 2;
 /** A pull on it from outside: `tug` below 0 holds it back, above 0 is the dash it gets away with (it lights its engine), 0 lets it be. */
 export function orbitTug(o: Orbit, tug: number) { o.tug = tug; if (tug > 0) o.burn = Math.max(o.burn, BURN); }
+/** The turn up over the poles is being made, or announced: nothing else should start. */
+export const orbitTurning = (o: Orbit) => o.turn === 1 || o.turn === 2;
+/**
+ * The turn up over the poles and the satellites keep well apart, so that a flight is remembered for one or two things: after either has been going on, the
+ * other waits for this long a quiet stretch, ms (as long as the satellites wait on a later flight).
+ */
+export const QUIET_MS = 90000;
+/** Whether the other of the two may start at `now`: `last` is when the first was last going on, on the same clock (below 0: it has not been, this flight). */
+export const orbitQuiet = (last: number, now: number, quiet = QUIET_MS) => last < 0 || now - last >= quiet;
+/**
+ * Which of the two a flight opens with. Left to their own timing the turn would always come first and a flight nobody keeps up would end before the satellites,
+ * so they take turns, flight by flight: the satellites on the first flight of a visit, the turn on the next, and so on (the new stack after a lost ship flies
+ * the next flight). `last`: what the flight before opened with (null: there was none). `forced` (dev checks): what this one opens with whatever its turn; the
+ * flights after it carry on from that.
+ */
+export type Opens = 'sats' | 'turn';
+export const orbitOpens = (last: Opens | null, forced: Opens | null = null): Opens => forced ?? (last === 'sats' ? 'turn' : 'sats');
+/**
+ * Whether the turn waits for satellites that have not been yet: only on a flight that opens with them, and only until they are asked for (`asked`: from then they
+ * keep the turn off themselves, orbitQuiet). Never where they cannot come at all (`can` false: no planet in 3D to let them out round, or nothing of theirs runs,
+ * as under a frame-exact trace): there the turn comes when it always did.
+ */
+export const turnWaits = (opens: Opens | null, asked: boolean, can: boolean) => opens === 'sats' && can && !asked;
+/**
+ * How long in its slow orbit before the satellites are due, ms: the short wait on a flight that opens with them, or the turn would wait for them through a
+ * flight that ends before they come; far longer on one that opens with the turn (they are for whoever stays on after it). `flight`: which flight of the visit
+ * it is, from 1. The first keeps the short wait whatever it opens with.
+ */
+export const SATS_WAIT = 40000, SATS_WAIT_LATER = 90000;
+export const satsWait = (opens: Opens | null, flight: number) => (opens === 'sats' || flight <= 1 ? SATS_WAIT : SATS_WAIT_LATER);
+/** Dev checks: back to the halfway orbit, to turn up over the poles again (announced) once it lies there. False where it has not settled into its orbit. */
+export function orbitTurnAgain(o: Orbit) {
+  if (!orbitSettled(o)) return false;
+  o.want = { ...HALFWAY }; o.turn = 0; o.next = o.pass + 1; o.by = o.pass + 1 + TURN_LAPS;
+  return true;
+}
 
 const probe = { far: 0, inc: 0, ax: 0, th: 0 }, probeV = { far: 0, inc: 0, ax: 0 }, there = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, w: 0 };
 /**
  * Walks on round the orbit from angle `th` at `pace`, up to a lap, and gives the longest clear view in a row, s: on the near side, and inside a window `right` px wide
  * and `bottom` px tall. No more than `most`. `now`: only the view it has from the start counts, on the orbit as it is swinging. Without it: the passes of the orbit
- * as it will lie once it has swung there, or a change on the way would pass for an orbit that is never long in view.
+ * as it will lie once it has swung there, or a change on the way would pass for an orbit that is never long in view. `wait`: with `now`, the view may begin up to
+ * this many seconds from the start (it is just coming into the window).
  */
-function clearRun(o: Orbit, r: number, th: number, pace: number, right: number, bottom: number, most: number, step: number, now: boolean) {
+function clearRun(o: Orbit, r: number, th: number, pace: number, right: number, bottom: number, most: number, step: number, now: boolean, wait = 0) {
   const from = now ? o : o.want;
   probe.far = from.far; probe.inc = from.inc; probe.ax = from.ax; probe.th = th;
   probeV.far = now ? o.v.far : 0; probeV.inc = now ? o.v.inc : 0; probeV.ax = now ? o.v.ax : 0;
   // (a run is counted between the places seen in view, so the first of them is nothing yet)
-  let run = -step, best = 0, want = o.want, due = now && o.pass + 1 >= o.next;
+  // (`since`: seconds into the turn up over the poles, whose first pass may come in close: under way already, or begun at the mark ahead; below 0, not in it)
+  let run = -step, best = 0, want = o.want, due = now && o.pass + 1 >= o.next, since = now && o.turn === 2 ? o.turnT : -1;
   for (let gone = 0; gone < TAU && best < most; gone += there.w * step) {
     orbitPoint(probe, r, pace, there);
     const x = o.cx + there.x, y = o.cy + there.y;
     if (there.z > 0 && x < right - EDGE && y > EDGE && y < bottom - EDGE) { run += step; best = Math.max(best, run); }
-    else if (now) break;
+    else if (now && (run >= 0 || (wait -= step) < 0)) break;
     else run = -step;
     const before = due ? phaseOf(probe) : 0;
     probe.th += there.w * step;
     // round at the mark again it may change its orbit: looked along as swinging that way from there (which orbit over the poles is left to chance)
-    if (due && atMark(before, phaseOf(probe))) { want = o.ax < 40 ? HALFWAY : POLAR_MID; due = false; }
-    swing(probe, probeV, want, step);
+    if (due && atMark(before, phaseOf(probe))) { if (polesNext(o) && o.turn < 3 && o.turnK > 0) since = 0; want = o.ax < 40 ? HALFWAY : POLAR_MID; due = false; }
+    swing(probe, probeV, want, step, farFor(want, since, o.close));
+    if (since >= 0) since = since + step < crossing.end / 1000 ? since + step : -1;
   }
   return Math.min(best, most);
 }
@@ -234,11 +327,26 @@ export const orbitView = (o: Orbit, r: number, right: number, bottom: number, mo
  * the window's edge) a rule of thumb for being in front, `front`, decides instead, so it still happens.
  */
 export const orbitSeen = (o: Orbit, r: number, need: number, right: number, bottom: number, front: boolean) =>
-  orbitView(o, r, right, bottom, need) >= need || (front && clearRun(o, r, 1.5 * Math.PI, o.pace, right, bottom, need + LAP_AHEAD, LAP_AHEAD, false) < need + LAP_AHEAD);
+  !orbitTurning(o) && (orbitView(o, r, right, bottom, need) >= need || (front && clearRun(o, r, 1.5 * Math.PI, o.pace, right, bottom, need + LAP_AHEAD, LAP_AHEAD, false) < need + LAP_AHEAD));
 
-/** How deep in the planet's shadow the ship is, 0 to 1, at (x, y) round a planet of radius `r`: dark as it goes behind, close in to the disc (an orbit still far from its planet has none to go behind). */
-export const orbitShade = (o: Orbit, x: number, y: number, r: number) =>
-  smooth(clamp((-o.z / r - 0.1) / 0.8, 0, 1)) * (1 - smooth(clamp((Math.hypot(x - o.cx, y - o.cy) / r - 1.05) / 1.1, 0, 1))) * (1 - o.lag);
+/**
+ * Whether the turn up over the poles may be announced now: the ship is coming into the window as its roll starts (in clear view by the burn, or TURN_IN after)
+ * and stays there for the turn. A planet too small for any pass that long: in front will do, as for the gear.
+ */
+const turnSeen = (o: Orbit, r: number) =>
+  clearRun(o, r, o.th, o.pace * (1 + o.held) * o.quick, o.vw, o.vh, TURN_VIEW, AHEAD, true, LEAD_S + TURN_IN) >= TURN_VIEW ||
+  (o.z > 0 && clearRun(o, r, 1.5 * Math.PI, o.pace, o.vw, o.vh, TURN_VIEW + LAP_AHEAD, LAP_AHEAD, false) < TURN_VIEW + LAP_AHEAD);
+
+/**
+ * How deep in the planet's shadow the ship is, 0 to 1, at (x, y) round a planet of radius `r`: dark as it goes behind, close in to the disc (an orbit still far from its planet has none to go behind).
+ * `right`, the window's right edge, where it is known: a planet that stands at that edge sends the ship round its far side out of the window, and nobody would see it leave the
+ * shadow there. So past the edge the dark lasts, and it goes as the ship comes back: from where all of it is inside (EDGE) over as far again.
+ */
+export const orbitShade = (o: Orbit, x: number, y: number, r: number, right = Number.POSITIVE_INFINITY) =>
+  Math.max(
+    smooth(clamp((-o.z / r - 0.1) / 0.8, 0, 1)) * (1 - smooth(clamp((Math.hypot(x - o.cx, y - o.cy) / r - 1.05) / 1.1, 0, 1))),
+    smooth(clamp((x - right) / EDGE + 2, 0, 1)) * (1 - smooth(clamp(((right - o.cx) / r - 1.05) / 1.1, 0, 1))),
+  ) * (1 - o.lag);
 
 /** How far above the arms (px) it must be to start down: a flight home needs room to fall, flip and be caught. It waits no longer than HOME_WAIT s for that. */
 export const HOME_ROOM = 110, HOME_WAIT = 9;
@@ -246,6 +354,10 @@ export const HOME_ROOM = 110, HOME_WAIT = 9;
 const HOME_SEEN = 150, HOME_SIDE = 0.6, HOME_FULL = 250;
 /** A place this little short (px) of the most room the lap ahead has will do. */
 const HOME_NEAR = 20;
+/** What a flight home keeps under it for turning upright and setting down, px; from low down it is this share of the height there is, and never under FLIP_LEAST (the turn itself takes that). */
+const FLIP_ROOM = 90, FLIP_SHARE = 0.5, FLIP_LEAST = 72;
+/** The height kept for the flip and the set-down by a flight home that starts `room` px over the arms: the rest of the way it falls belly first. */
+export const flipRoom = (room: number) => clamp(FLIP_SHARE * room, FLIP_LEAST, FLIP_ROOM);
 /** The height over the arms a flight home wants from `dx` px to the side of them: enough to be seen falling belly first while it also comes across. Never less than HOME_ROOM. */
 export const homeRoom = (dx: number) => clamp(HOME_SEEN + HOME_SIDE * Math.abs(dx), HOME_ROOM, HOME_FULL);
 const canLeave = (z: number, x: number, cx: number, r: number, right: number) => (z > 0 || x < cx - 1.4 * r) && x < right - 24;

@@ -1,3 +1,4 @@
+import { looks } from '../assets/looks';
 import { clamp } from './math';
 
 /** The tunable values, each read from a --rocket-* custom property on :root (a host may set them); these are the shipped ones. Accelerations are px/s^2. */
@@ -18,6 +19,8 @@ export const DEFAULTS = {
   swell: 0.7, lean: 5, bow: 75, atmos: 1, stageLead: 300, homePace: 100,
   // the booster's extras: catches until a clean one (0: never marked), how many flights in 100 nearly miss, and the extra turn on a click (1/0)
   reuse: 5, nearMiss: 20, barge: 35, boosterFlip: 1, launchZoom: 1,
+  // the turn up over the poles (core/orbit): how much of its roll the ship shows as it makes it (1: the drawn 68 degrees; 0: the change comes unannounced), and 1 to bring its first pass in close, in front of the ring
+  polarTurn: 1, polarClose: 0,
   // the porthole beside the falling booster (flight/boosterCam): 1 opens on the pointer, 0 off (off for now: the fall leaves little time to watch it)
   cam: 0,
   // the extras: the pad crew's chance of a visit per parked spell and the saucer's per flight (%, 0 = off)
@@ -26,6 +29,23 @@ export const DEFAULTS = {
   deluge: 1,
   // the frost a stack sheds as it leaves the pad (0: none; under 1 fewer flakes, over 1 bigger ones)
   frost: 1,
+  // the light on the ship's hull: the heat of a flight home that cools into its mark, the hull coming out of the planet's shadow a surface at a time, and the two
+  // faint passing things (0: none of it, the ship lit and marked as it was without; under 1 fainter, up to 2 a hotter glow)
+  hullLight: 1,
+  // the satellites: how much harder the first rock's strike flashes than the rest (0: as the rest), and one satellite in this many catches the light as its panels open (0: none)
+  strike: 1, glint: 5,
+  // how often the ship tries to step aside from the piece of wreckage that comes for it, in percent (0: never, it is always struck; one try in five pushes too little and is struck all the same)
+  dodge: 60,
+  // the 3D looks: how far the booster's grid fins swing to steer (x), the white light in the staging ring, the flame's shape by setting and the engines' glow after cutoff (0: off)
+  finSteer: 1.7, stageLight: 1, flameLooks: 1, cooling: 1,
+  // the two birds that now and then cross the low sky while the rocket stands parked: their chance per parked spell (%, 0 = off)
+  birds: 15,
+  // how strongly the sea answers a landing on the barge, the mast's lamp with it, and how far the truck's tyres spread under the booster it collects (0: not at all)
+  seaReact: 1, truckLoad: 1,
+  // the gear's jobs: 1 has the dish follow a passing satellite, the probe visit a moon and the arm look over a wear mark where there is one (0: they work as they did
+  // without); the chance that the satellites, once out, pass a signal on from the dish back to the porthole; the chance that a ship which outlives a broken satellite
+  // goes for one of its panels, and how many of those tries in 100 miss (%, 0 = off)
+  gearJobs: 1, relay: 35, salvage: 50, salvageMiss: 30,
 };
 export type Tune = typeof DEFAULTS;
 
@@ -53,11 +73,40 @@ export function readTune(n: (name: string, d: number) => number, world: Tuned) {
     flameDecay: clamp(n('--rocket-flame-decay', D.flameDecay), 0, 1500), orbSpd: clamp(n('--rocket-orbit-speed', D.orbSpd), 0.1, 3),
     stageAt: clamp(n('--rocket-stage-at', D.stageAt), 400, 8000), stageUp: clamp(n('--rocket-stage-up', D.stageUp), 60, 600), padFar: clamp(n('--rocket-pad-far', D.padFar), 0.4, 1), swell: clamp(n('--rocket-swell', D.swell), 0, 1.2), lean: clamp(n('--rocket-lean', D.lean), 0, 25), bow: clamp(n('--rocket-bow', D.bow), 0, 140), atmos: clamp(n('--rocket-atmos', D.atmos), 0, 2), stageLead: clamp(n('--rocket-stage-lead', D.stageLead), 0, 600), homePace: clamp(n('--rocket-home-pace', D.homePace), 50, 200),
     reuse: clamp(n('--rocket-reuse', D.reuse), 0, 8), nearMiss: clamp(n('--rocket-nearmiss', D.nearMiss), 0, 100), barge: clamp(n('--rocket-barge', D.barge), 0, 100), boosterFlip: n('--rocket-booster-flip', D.boosterFlip), launchZoom: clamp(n('--rocket-launch-zoom', D.launchZoom), 1, 3),
+    polarTurn: clamp(n('--rocket-polar-turn', D.polarTurn), 0, 1.3), polarClose: n('--rocket-polar-close', D.polarClose) >= 0.5 ? 1 : 0,
     cam: n('--rocket-cam', D.cam),
     crew: clamp(n('--rocket-crew', D.crew), 0, 100), alien: clamp(n('--rocket-alien', D.alien), 0, 100),
     deluge: clamp(n('--rocket-deluge', D.deluge), 0, 2), frost: clamp(n('--rocket-frost', D.frost), 0, 2),
+    hullLight: clamp(n('--rocket-hull-light', D.hullLight), 0, 2),
+    finSteer: clamp(n('--rocket-fin-steer', D.finSteer), 0, 3), stageLight: clamp(n('--rocket-stage-light', D.stageLight), 0, 1),
+    flameLooks: clamp(n('--rocket-flame-looks', D.flameLooks), 0, 1), cooling: clamp(n('--rocket-cooling', D.cooling), 0, 1.5),
+    birds: clamp(n('--rocket-birds', D.birds), 0, 100),
+    // (the sea and the pad's stage have no `world`: each reads its own when it starts, flight/sea and stage/padStage)
+    seaReact: clamp(n('--rocket-sea-react', D.seaReact), 0, 2), truckLoad: clamp(n('--rocket-truck-load', D.truckLoad), 0, 1.2),
     flameFlick: clamp(n('--rocket-flame-flick', D.flameFlick), 0, 4), flameCore: clamp(n('--rocket-flame-core', D.flameCore), 0.15, 0.95), flameParts: clamp(n('--rocket-flame-parts', D.flameParts), 0, 3),
+    strike: clamp(n('--rocket-strike', D.strike), 0, 2), glint: clamp(n('--rocket-glint', D.glint), 0, 50), dodge: clamp(n('--rocket-dodge', D.dodge), 0, 100),
+    gearJobs: n('--rocket-gear-jobs', D.gearJobs) >= 0.5 ? 1 : 0, relay: clamp(n('--rocket-relay', D.relay), 0, 100),
+    salvage: clamp(n('--rocket-salvage', D.salvage), 0, 100), salvageMiss: clamp(n('--rocket-salvage-miss', D.salvageMiss), 0, 100),
   };
+  looks.flame = world.tune.flameLooks; looks.cooling = world.tune.cooling;
   world.r3dCfg = n('--rocket-3d', 1); world.r3dBankCfg = n('--rocket-3d-bank', 1); world.r3dDepthCfg = n('--rocket-3d-depth', 1);
   world.r3dScaleCfg = n('--rocket-3d-scale', 1); world.r3dPark = clamp(n('--rocket-3d-park', 0.55), 0, 1); world.r3dFloor = clamp(n('--rocket-3d-floor', 12), 4, 30); world.r3dFadeCfg = n('--rocket-3d-fade', 0);
+}
+
+/**
+ * The sky's small things, each a custom property on :root that a host may set, 0 = off: how far the planet's light follows the reader down the page
+ * (--target-day, 0 to 1; 0 is the fixed --target-light), how dark the moons' shadows on the planet are (--target-moon-shadow), how strong the planet's
+ * reflection on the ship's steel is (--rocket-echo), how far the star the ship passes in front of brightens (--stars-pass), and the far meteor's chance
+ * in a flight with a long quiet orbit (--stars-meteor, %).
+ */
+export const SKY = { day: 1, moonShadow: 1, echo: 1, starPass: 1, meteor: 20 };
+export type Sky = typeof SKY;
+/** Read them through `n` into `out` (no new object: the readers ask a few times a second). */
+export function readSky(n: (name: string, d: number) => number, out: Sky) {
+  out.day = clamp(n('--target-day', SKY.day), 0, 1);
+  out.moonShadow = clamp(n('--target-moon-shadow', SKY.moonShadow), 0, 1.25);
+  out.echo = clamp(n('--rocket-echo', SKY.echo), 0, 1);
+  out.starPass = clamp(n('--stars-pass', SKY.starPass), 0, 1);
+  out.meteor = clamp(n('--stars-meteor', SKY.meteor), 0, 100);
+  return out;
 }

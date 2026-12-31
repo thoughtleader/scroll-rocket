@@ -3,13 +3,21 @@
  * a drone ship drawn like the pad. The sea rises, the barge drifts in from the open end, takes the booster (flight/booster), goes back
  * the way it came with it, and the sea sinks away (core/sea). Each line is an <svg> that slides, so a frame moves a few transforms and
  * redraws nothing. Hidden, there is nothing in the page.
+ *
+ * The water answers the landing (assets/sea, core/sea): a wash beside the deck just before, a crest off each end of the hull, the water under
+ * the deck spreading, a wake as the loaded barge leaves, and the mast's lamp once the booster is secured. A few more strokes in one <svg> over
+ * the front waves, placed on the same sea clock and only while they show. The deck and the booster stay locked together.
  */
 import { type CSSProperties, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { BOOSTER_OUTLINE, BoosterBody } from '../RocketArt';
+import { seaInk } from '../assets/sea';
 import { HALF_LEN } from '../core/boosterPath';
-import { BOX, LINES, MARK, PERIOD, SEA, type SeaPlace, WATERLINE, onDeck, seaAt, slid, waterAt, wavePath } from '../core/sea';
+import { clamp } from '../core/math';
+import { BOX, LINES, MARK, type Matrix, PERIOD, REACT, SEA, type SeaPlace, WATERLINE, crestAt, etaStep, fanAt, lampAt, onDeck, ripplesAt, seaAt, slid, washClock, waterAt, waterClock, wavePath } from '../core/sea';
+import { DEFAULTS } from '../core/tune';
 
-type Shown = SeaPlace & { u: number; wear: string };
+/** `react`: how strongly the water answers the landing (the --rocket-sea-react tune; 0: not at all, and the lamp stays dark). */
+type Shown = SeaPlace & { u: number; wear: string; react: number };
 
 /** What the flight tells the sea and asks of it; <Sea> draws it. */
 export function createSea() {
@@ -17,6 +25,11 @@ export function createSea() {
   let now = () => performance.now();
   let shown: Shown | null = null, calledAt = 0, landedAt: number | null = null, driftMs: number = SEA.driftMs;
   let measure: () => SeaPlace | null = () => null, paint = () => {};
+  /** The wait for touchdown as the flight gave it at the parting, counted down frame by frame (null: not known); when it was last counted; and what was left of it at touchdown. */
+  let eta: number | null = null, etaSeen = 0, etaAtLand: number | null = null;
+  /** The water's clocks, ms from touchdown (core/sea): one object, written each frame. */
+  const clocks = { wash: Number.NEGATIVE_INFINITY, water: Number.NEGATIVE_INFINITY };
+  const tick = () => { const t = now(); eta = etaStep(eta, t - etaSeen); etaSeen = t; };
   const listeners = new Set<() => void>();
   const tell = () => { for (const l of listeners) l(); };
   const drop = () => {
@@ -25,6 +38,9 @@ export function createSea() {
     tell();
   };
   const state = () => (shown ? seaAt(now() - calledAt, shown.width, driftMs, landedAt) : null);
+  // Dev checks only: the water's clocks and how far out the wait for touchdown was when it came (ms; under 0: the booster was late).
+  const peek = () =>
+    shown && { ms: now() - calledAt, landedAt, eta, etaAtLand, react: shown.react, wash: washClock(eta, landedAt === null ? null : now() - calledAt - landedAt, etaAtLand), water: waterClock(eta, landedAt === null ? null : now() - calledAt - landedAt) };
   return {
     subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },
     shown: () => shown,
@@ -36,11 +52,20 @@ export function createSea() {
       calledAt = now();
       landedAt = null;
       driftMs = SEA.driftMs;
-      shown = { ...place, u, wear };
+      eta = etaAtLand = null;
+      // (the flight has just read the page's style for the booster's wear: this read costs no layout)
+      const react = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--rocket-sea-react'));
+      shown = { ...place, u, wear, react: clamp(Number.isFinite(react) ? react : DEFAULTS.seaReact, 0, 2) };
+      // (set here, by the sea that is in use: React's strict mode makes a second one that is thrown away)
+      if (process.env.NODE_ENV !== 'production') (window as unknown as { __sea?: () => unknown }).__sea = peek;
       tell();
     },
-    /** The booster is `ms` from touchdown: the barge is at rest well before. */
-    expect(ms: number) { driftMs = Math.min(SEA.driftMs, Math.max(300, 0.6 * ms - SEA.driftDelayMs)); },
+    /** The booster is `ms` from touchdown: the barge is at rest well before, and the water's wash is timed by it. `again`: its way was planned anew (the window changed): only the wait is new, the barge drifts in as it was. */
+    expect(ms: number, again = false) {
+      if (!again) driftMs = Math.min(SEA.driftMs, Math.max(300, 0.6 * ms - SEA.driftDelayMs));
+      eta = ms;
+      etaSeen = now();
+    },
     /** Where the booster's middle stands on the barge at rest, and the deck there: window px. */
     rest() {
       if (!shown) return null;
@@ -55,12 +80,24 @@ export function createSea() {
     /** It stands on the deck: shown there at once. */
     land() {
       if (!shown) return;
+      tick();
+      etaAtLand = eta;
       landedAt = now() - calledAt;
       paint();
+    },
+    /** The water's clocks now. Asked once a frame: the asking counts the frame toward touchdown, as the flight's clock does. */
+    water() {
+      tick();
+      const since = landedAt === null ? null : now() - calledAt - landedAt;
+      clocks.wash = washClock(eta, since, etaAtLand);
+      clocks.water = waterClock(eta, since);
+      return clocks;
     },
     /** The window changed: the sea finds its place again, or goes where there is none. */
     resize() {
       if (!shown) return;
+      // The flight plans the rest of the booster's way again and the wait is no longer known: no wash, unless it is on show already. The rest starts at touchdown itself.
+      if (landedAt === null && eta !== null && eta > REACT.lead) eta = null;
       const place = measure();
       if (!place) { drop(); return; }
       shown = { ...shown, ...place };
@@ -80,7 +117,7 @@ const ART = { x: -45, y: -52, w: 90, h: 64 } as const;
 const MID = 8;
 
 /** A wide deck seen a little from above with the landing circle on it, a narrower hull under it, and the booster once it stands there. */
-function Barge({ u, booster }: { u: number; booster: React.Ref<SVGGElement> }) {
+function Barge({ u, booster, dot, lamp }: { u: number; booster: React.Ref<SVGGElement>; dot: React.Ref<SVGCircleElement>; lamp: React.Ref<SVGPathElement> }) {
   return (
     <svg className="rocket-sea__art" viewBox={`${ART.x} ${ART.y} ${ART.w} ${ART.h}`} width={ART.w} height={ART.h} style={{ left: ART.x, top: ART.y }} focusable="false">
       {/* hull, under the overhanging deck */}
@@ -94,7 +131,9 @@ function Barge({ u, booster }: { u: number; booster: React.Ref<SVGGElement> }) {
       {/* a deckhouse and a mast, at the ends */}
       <path className="rocket-sea__plate" d="M-28.5 -15.8H-22.5V-9.6H-28.5Z" />
       <path className="pad__ink" d="M-27.3 -14.4h3.6v1.5h-3.6z M23 -9.6h5v-2.2h-5z M25 -20h0.9v8.6h-0.9z M23.6 -18.2h3.7v0.8h-3.7z" />
-      <circle className="pad__ink" cx="25.45" cy="-20.4" r="1.1" />
+      {/* the mast's lamp: an ink dot, and the lit one that takes its place once the booster is secured */}
+      <circle ref={dot} className="pad__ink" cx="25.45" cy="-20.4" r="1.1" />
+      <path ref={lamp} className="rocket-sea__lamp" d={seaInk.light.d} display="none" />
       <g ref={booster} opacity="0" transform={`translate(0 ${MARK}) scale(${u}) translate(-12 ${-(5.7 + HALF_LEN)})`}>
         <path className="pad__outline pad__outline--fly" d={BOOSTER_OUTLINE} />
         <BoosterBody />
@@ -103,13 +142,34 @@ function Barge({ u, booster }: { u: number; booster: React.Ref<SVGGElement> }) {
   );
 }
 
+/** The strokes of the water's answer, in the order they are drawn: the ripples under the deck, the wash's two fans, the wake, the two crests; then the lamp. */
+const RIPPLES = 0, WASH_L = 1, WASH_R = 2, WAKE = 3, CREST_L = 4, CREST_R = 5, LAMP = 6;
+/** One matrix for them all. */
+const M: Matrix = [1, 0, 0, 1, 0, 0];
+
 function Strip({ sea, at }: { sea: SeaControl; at: Shown }) {
   const tide = useRef<HTMLDivElement>(null), clip = useRef<HTMLDivElement>(null), barge = useRef<HTMLDivElement>(null);
   const booster = useRef<SVGGElement>(null), lines = useRef<Array<SVGSVGElement | null>>([]);
-  const { left, width } = at;
+  const ink = useRef<Array<SVGElement | null>>([]), dot = useRef<SVGCircleElement>(null);
+  const { left, width, react } = at;
 
   useLayoutEffect(() => {
-    let raf = 0;
+    let raf = 0, lampLit = false;
+    /** What each stroke was last given: one that has not changed, or is not on show, is not touched. */
+    const seen: string[] = [];
+    /** Place stroke `i` by the matrix in M at `alpha`, or put it away. */
+    const put = (i: number, alpha: number) => {
+      const el = ink.current[i];
+      if (!el) return;
+      const v = alpha > 0.004 ? `${alpha.toFixed(2)} matrix(${M[0].toFixed(3)} ${M[1].toFixed(3)} 0 ${M[3].toFixed(3)} ${M[4].toFixed(2)} ${M[5].toFixed(2)})` : '';
+      if (v === seen[i]) return;
+      const was = seen[i];
+      seen[i] = v;
+      if (!v) { el.setAttribute('display', 'none'); return; }
+      if (!was) el.setAttribute('display', 'inline');
+      el.setAttribute('opacity', v.slice(0, 4));
+      el.setAttribute('transform', v.slice(5));
+    };
     const paint = () => {
       const s = sea.state();
       if (!s) return;
@@ -123,6 +183,19 @@ function Strip({ sea, at }: { sea: SeaControl; at: Shown }) {
       let cut = '';
       for (let u = width; u > -4; u -= 4) cut += `,${Math.max(0, u)}px ${waterAt(Math.max(0, u), s.t).toFixed(2)}px`;
       clip.current!.style.clipPath = `polygon(0px 0px,${width}px 0px${cut})`;
+      if (react <= 0) return;
+      // the water's answer: each stroke rides the wave where it stands; the crests and the ripples stay at the landing place
+      const w = sea.water(), axis = width * SEA.rest;
+      put(RIPPLES, ripplesAt(w.water, axis, react, M));
+      put(WASH_L, fanAt('wash', w.wash, -1, s.x, s.t, react, M));
+      put(WASH_R, fanAt('wash', w.wash, 1, s.x, s.t, react, M));
+      put(WAKE, fanAt('wake', w.water, 1, s.x, s.t, react, M));
+      put(CREST_L, crestAt(w.water, -1, axis, s.t, react, M));
+      put(CREST_R, crestAt(w.water, 1, axis, s.t, react, M));
+      // the lit lamp takes the ink dot's place
+      const lamp = lampAt(w.water, M), lit = lamp > 0.004;
+      put(LAMP, lamp);
+      if (lit !== lampLit) { lampLit = lit; dot.current!.setAttribute('display', lit ? 'none' : 'inline'); }
     };
     const loop = () => {
       raf = requestAnimationFrame(loop);
@@ -138,7 +211,7 @@ function Strip({ sea, at }: { sea: SeaControl; at: Shown }) {
       removeEventListener('resize', resize);
       detach();
     };
-  }, [sea, width]);
+  }, [sea, width, react]);
 
   // the barge's own line and the nearer one lie over it
   const water = (front: boolean) => (
@@ -149,6 +222,22 @@ function Strip({ sea, at }: { sea: SeaControl; at: Shown }) {
           <path className={`rocket-sea__stroke rocket-sea__stroke--${line.tone}`} strokeWidth={line.width} d={wavePath(line, width, MID)} />
         </svg>
       ))}
+      {front && react > 0 && (
+        // the water's answer to the landing, over the ordinary strokes and under the same fade at the sea's ends
+        <svg className="rocket-sea__ink" width={width} height={BOX} viewBox={`0 0 ${width} ${BOX}`} focusable="false">
+          <path ref={(e) => { ink.current[RIPPLES] = e; }} className="rocket-sea__stroke rocket-sea__stroke--muted" strokeWidth={seaInk.ripples.width} vectorEffect="non-scaling-stroke" d={seaInk.ripples.d} display="none" />
+          <path ref={(e) => { ink.current[WASH_L] = e; }} className="rocket-sea__stroke rocket-sea__stroke--ink" strokeWidth={seaInk.wash.width} vectorEffect="non-scaling-stroke" d={seaInk.wash.left} display="none" />
+          <path ref={(e) => { ink.current[WASH_R] = e; }} className="rocket-sea__stroke rocket-sea__stroke--ink" strokeWidth={seaInk.wash.width} vectorEffect="non-scaling-stroke" d={seaInk.wash.right} display="none" />
+          <path ref={(e) => { ink.current[WAKE] = e; }} className="rocket-sea__stroke rocket-sea__stroke--ink" strokeWidth={seaInk.wake.width} vectorEffect="non-scaling-stroke" d={seaInk.wake.d} display="none" />
+          {[CREST_L, CREST_R].map((i) => (
+            // paper under the new peak hides the old wave inside it
+            <g key={i} ref={(e) => { ink.current[i] = e; }} display="none">
+              <path className="rocket-sea__foam" d={seaInk.crest.foam} />
+              <path className="rocket-sea__stroke rocket-sea__stroke--ink" strokeWidth={seaInk.crest.width} vectorEffect="non-scaling-stroke" d={seaInk.crest.d} />
+            </g>
+          ))}
+        </svg>
+      )}
     </div>
   );
 
@@ -157,7 +246,7 @@ function Strip({ sea, at }: { sea: SeaControl; at: Shown }) {
       <div ref={tide} className="rocket-sea__tide" style={{ transform: `translate3d(0,${SEA.depth}px,0)` }}>
         {water(false)}
         <div ref={clip} className="rocket-sea__clip">
-          <div ref={barge} className="rocket-sea__barge" style={{ opacity: 0 }}><Barge u={at.u} booster={booster} /></div>
+          <div ref={barge} className="rocket-sea__barge" style={{ opacity: 0 }}><Barge u={at.u} booster={booster} dot={dot} lamp={(e) => { ink.current[LAMP] = e; }} /></div>
         </div>
         {water(true)}
       </div>

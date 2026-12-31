@@ -16,12 +16,20 @@
  * re-centred on it every frame), mapped into the rocket's scene each frame relative to the rocket's window position. Exhaust is shed from the tip, drifts back and fades;
  * RCS puffs are handed over by Rocket (same timing, place and velocity as the 2D ones) while the 3D flier is drawn.
  *
+ * Looks by setting (assets/flames): the plume is one shape no longer. In air it is a long narrow lance out of the nozzle; above the clouds
+ * it is broader, shorter and more translucent; the braking burn in vacuum is a short wide bell of white with a pale edge that grows; a landing
+ * burn narrows as it goes and flutters once before it is out; and a first light in air catches twice, white at the heart, before it holds.
+ * `flameLook` is the whole of it, a pure function of the frame and three clocks, and it only ever shortens a plume the host has clipped.
+ * After cutoff a band of light is left up each bell from its lip for two thirds of a second (`glow`).
+ *
  * Palette: ink, paper and accent only. Reduced motion: noise frozen, no wobble or ripple, no particles: a soft static flame.
  */
 import {
   DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, BufferGeometry, Object3D, Quaternion,
   ShaderMaterial, Vector3,
 } from 'three';
+import { type Burn, coolValue, coolingGain, envelopes, flameMove, flameValue } from './assets/flames';
+import { looks } from './assets/looks';
 import type { Palette } from './planet3d';
 
 /** What Rocket knows about the plume this frame (jitter-free: the shader does the flicker). */
@@ -34,7 +42,11 @@ export type Flame3 = {
   e: number; brake: boolean;
   /** Tuner: flicker speed (x), core length as a share of the envelope's, exhaust amount (x). */
   flick: number; core: number; parts: number;
+  /** Which burn this is, where the host knows; otherwise it is read off `e` and `brake`. */
+  burn?: Setting;
 };
+/** The settings a plume has a look for (a first light is a spell of the one in air). */
+export type Setting = Exclude<Burn, 'ignition'>;
 /** A puff to hand the flame's pool, in window px, px/s, s, and the 2D puff's scale (7 px element x scale = diameter) and opacity. */
 export type Puff3 = { x: number; y: number; vx: number; vy: number; life: number; s0: number; s1: number; a: number };
 
@@ -52,11 +64,14 @@ const GLSL_NOISE = /* glsl */ `
 
 const FLAME_VS = /* glsl */ `
   attribute float aS; attribute float aT;
-  uniform float uR, uL, uTime, uMove, uCore;
+  uniform float uR, uL, uTime, uMove, uCore, uBell, uBase;
   varying float vS; varying vec3 vN; varying vec3 vV; varying vec3 vP;
   ${GLSL_NOISE}
-  // the envelope's profile: full radius at the nozzle, a slight belly, then a long taper to the tip
-  float prof(float s) { return pow(max(1.0 - s, 0.0), 0.82) * (1.0 + 0.2 * sin(3.14159 * min(s * 2.4, 1.0))); }
+  // the envelope's profile: full radius at the nozzle, a slight belly, then a long taper to the tip. uBase is the nozzle's width as a share of
+  // the plume's (a lance narrows from it, a bell opens out of it), uBell rounds the far end off.
+  float prof(float s) {
+    return pow(max(1.0 - s, 0.0), mix(0.82, 0.56, uBell)) * (1.0 + 0.2 * sin(3.14159 * min(s * 2.4, 1.0))) * mix(uBase, 1.0, smoothstep(0.0, 0.3, s));
+  }
   void main() {
     float s = aS, th = aT, c = cos(th), sn = sin(th);
     float f = prof(s);
@@ -81,7 +96,7 @@ const FLAME_VS = /* glsl */ `
 const FLAME_FS = /* glsl */ `
   precision highp float;
   uniform vec3 uA, uB, uPaper;
-  uniform float uTime, uMove, uCore, uOpacity, uHeat, uFall, uDie, uL;
+  uniform float uTime, uMove, uCore, uOpacity, uHeat, uFall, uDie, uL, uPale;
   varying float vS; varying vec3 vN; varying vec3 vV; varying vec3 vP;
   ${GLSL_NOISE}
   void main() {
@@ -104,6 +119,8 @@ const FLAME_FS = /* glsl */ `
     } else {
       // envelope: the accent, thinning toward a paler tip
       col = mix(uA, uB, smoothstep(0.3, 1.0, s));
+      // a thin plume high up: paler, and palest at its rim
+      col = mix(col, uPaper, uPale * (0.45 + 0.55 * (1.0 - fac)));
       a *= 0.9 + 0.3 * uHeat;
     }
     a = clamp(a * uOpacity, 0.0, 1.0);
@@ -157,9 +174,152 @@ function flameGeometry() {
   return g;
 }
 
-type P = { live: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; life: number; r0: number; r1: number; a: number; rcs: boolean; drag: number };
+const GLOW_VS = /* glsl */ `
+  attribute float aH; varying float vH;
+  void main() { vH = aH; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+`;
+const GLOW_FS = /* glsl */ `
+  precision highp float;
+  uniform vec3 uW; uniform float uCool, uBand; varying float vH;
+  // light left in the metal: full at the lip, gone a band's height up the bell
+  void main() {
+    float a = uCool * (1.0 - smoothstep(0.55 * uBand, uBand, vH));
+    if (a < 0.004) discard;
+    gl_FragColor = vec4(uW, a);
+  }
+`;
+
+/** An engine's mouth for the glow: where its axis is (x, z), its radius at the lip and at the band's top, and how high the band is (`GLOW_H` units if not said). */
+export type Lip = readonly [x: number, z: number, r: number, rUp: number, h?: number];
+const GLOW_H = 1.4;
+/** The glow's mesh: for each mouth a band up the outside of the bell from its lip (y = 0) and a disc across the mouth. `aH` is the height above the lip, as a share of the band's times `GLOW_H`. */
+function glowGeometry(lips: readonly Lip[]) {
+  const pos: number[] = [], h: number[] = [], N = 20;
+  for (const [x, z, r, rUp, top = GLOW_H] of lips) for (let j = 0; j < N; j++) {
+    const a0 = (j / N) * Math.PI * 2, a1 = ((j + 1) / N) * Math.PI * 2, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    const lo = r * 1.04, hi = rUp * 1.04, in_ = r * 0.96;
+    pos.push(x + lo * c0, 0, z + lo * s0, x + lo * c1, 0, z + lo * s1, x + hi * c0, top, z + hi * s0, x + lo * c1, 0, z + lo * s1, x + hi * c1, top, z + hi * s1, x + hi * c0, top, z + hi * s0);
+    h.push(0, 0, GLOW_H, 0, GLOW_H, GLOW_H);
+    pos.push(x, -0.06, z, x + in_ * c0, -0.06, z + in_ * s0, x + in_ * c1, -0.06, z + in_ * s1);
+    h.push(0, 0, 0);
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.setAttribute('aH', new Float32BufferAttribute(h, 1));
+  return g;
+}
 
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+const mixn = (a: number, b: number, k: number) => a + (b - a) * k;
+const ease = (k: number) => { const t = clamp(k, 0, 1); return t * t * (3 - 2 * t); };
+/** 1 at `c`, 0 from `w` away. */
+const bump = (x: number, c: number, w: number) => ease(1 - Math.abs(x - c) / w);
+
+/** How much of each setting's look a plume has (they sum to 1). */
+export type Weights = Record<Setting, number>;
+/**
+ * What a setting does to the host's plume. `len`, `wid`, `outer`, `inner` and `coreLen` multiply the host's length, width, the two shells'
+ * opacities and the core's share of the length; `edge` is the envelope's width over the plume's; `coreR` the core's radius as a share of
+ * the plume's; `pin` how far the nozzle end is held to the nozzle's own width; `bell` how round the far end is; `pale` and `soft` the
+ * envelope's paleness and how feathered its rim is; `move` the wobble; `heat` and `die` the core's whiteness and the flicker.
+ */
+export type FlameLook = { len: number; wid: number; edge: number; coreLen: number; coreR: number; pin: number; bell: number; pale: number; soft: number; outer: number; inner: number; move: number; heat: number; die: number };
+/** The old plume: one shape in every setting. */
+export const PLAIN: Readonly<FlameLook> = { len: 1, wid: 1, edge: 1, coreLen: 1, coreR: 0.5, pin: 0, bell: 0, pale: 0, soft: 0, outer: 1, inner: 1, move: 1, heat: 0, die: 0 };
+// In air a long narrow lance with a long hot core. Above the clouds broader, shorter, thinner and paler, a small core. Braking in vacuum a short
+// wide bell, mostly white core, a pale feathered edge. Landing as in air, with a shorter core; its narrowing and flutter are in flameLook.
+const LOOK: Record<Setting, Omit<FlameLook, 'edge' | 'move' | 'heat' | 'die'>> = {
+  air: { len: 1, wid: 0.62, coreLen: 1.15, coreR: 0.5, pin: 1, bell: 0, pale: 0, soft: 0, outer: 1, inner: 1 },
+  high: { len: 0.8, wid: 1.25, coreLen: 0.6, coreR: 0.42, pin: 0.7, bell: 0.7, pale: 0.2, soft: 0.5, outer: 0.78, inner: 0.8 },
+  brake: { len: 0.5, wid: 1.45, coreLen: 1.25, coreR: 0.66, pin: 1, bell: 1, pale: 0.25, soft: 1, outer: 0.9, inner: 1 },
+  landing: { len: 1, wid: 1, coreLen: 0.85, coreR: 0.5, pin: 1, bell: 0, pale: 0, soft: 0, outer: 1, inner: 1 },
+};
+const SETTINGS = ['air', 'high', 'brake', 'landing'] as const, SPELLS = ['brake', 'landing'] as const;
+const KEYS = ['len', 'wid', 'coreLen', 'coreR', 'pin', 'bell', 'pale', 'soft', 'outer', 'inner'] as const;
+/** A first light lasts this long, ms, and ends at the pack's last key: its lengths and widths are read as shares of that one. */
+export const IGNITE_MS = 900;
+const IGN_WID = flameValue('ignition', IGNITE_MS, 2), IGN_CORE = flameValue('ignition', IGNITE_MS, 3);
+// The catch: the host already grows the plume as its engines come up, so of the first light's lengths only the falls back are taken, each
+// as its share of the line between the catches either side of it. Times in ms, from the same keys.
+const IG = envelopes.ignition;
+const fallBack = (k: number) => IG[k][1] / mixn(IG[k - 1][1], IG[k + 1][1], (IG[k][0] - IG[k - 1][0]) / (IG[k + 1][0] - IG[k - 1][0]));
+const CATCH: readonly (readonly [number, number])[] = [[0, 0], [IG[1][0], 1], [IG[2][0], fallBack(2)], [IG[3][0], 1], [IG[4][0], fallBack(4)], [IG[5][0], 1]];
+/** How much of its length a first light has `ms` after it: lit, back to about a third, lit again, back to two thirds, and held. */
+export function catchAt(ms: number) {
+  let k = 1;
+  while (k < CATCH.length - 1 && CATCH[k][0] < ms) k++;
+  const a = CATCH[k - 1], b = CATCH[k];
+  return mixn(a[1], b[1], ease((ms - a[0]) / (b[0] - a[0])));
+}
+/** The braking burn's edge is out after this long, ms, and a landing burn has narrowed after this long. */
+export const EDGE_MS = 600, NARROW_MS = 1100;
+/** Where the landing flutter is, as the burn's share of a working one (`flutterAt`): a dip, back, a smaller dip, and out. */
+const FLUTTER = { dip: 0.47, again: 0.27 } as const;
+
+/** The setting a frame is in: the host's word, or a braking burn in vacuum, a hard burn in air (the landing), and otherwise air to high by `e`. */
+export function burnWeights(f: Pick<Flame3, 'e' | 'brake' | 'burn'>, out: Weights = { air: 0, high: 0, brake: 0, landing: 0 }): Weights {
+  out.air = out.high = out.brake = out.landing = 0;
+  if (f.burn) { out[f.burn] = 1; return out; }
+  if (f.brake) { out[f.e < 0.5 ? 'brake' : 'landing'] = 1; return out; }
+  out.high = ease((1 - clamp(f.e, 0, 1)) / 0.7);
+  out.air = 1 - out.high;
+  return out;
+}
+/** How far a landing burn is from out, 1 a working burn to 0: the throttle falling away, or the plume shortening against the ground. */
+export const flutterAt = (th: number, len: number) => Math.min(th / 0.6, len / 0.7);
+
+/**
+ * The look of a plume: the settings' looks by their weights, then what moves. `igniteMs` since a first light and `ign` how much of one this
+ * is (0: none); `brakeMs` and `landMs` since the braking and the landing burn began; `th` and `len` the host's; `k` the tuned strength, 0 for
+ * the plain plume. Nothing here lengthens a plume: `len` is at most 1.
+ */
+export function flameLook(w: Weights, c: { igniteMs: number; ign: number; brakeMs: number; landMs: number; th: number; len: number; heat: number; k: number }, out: FlameLook = { ...PLAIN }): FlameLook {
+  const k = clamp(c.k, 0, 1);
+  let move = 0;
+  for (const key of KEYS) {
+    let v = 0;
+    for (const s of SETTINGS) v += w[s] * LOOK[s][key];
+    out[key] = mixn(PLAIN[key], v, k);
+  }
+  for (const s of SETTINGS) move += w[s] * (flameMove[s] / flameMove.ignition);
+  out.move = mixn(1, move, k); out.heat = c.heat; out.die = 0; out.edge = 1;
+  // the braking burn's pale edge starts inside the bell and grows out past it, softer as it goes
+  const edge = ease(c.brakeMs / EDGE_MS), wb = w.brake * k;
+  out.edge = mixn(1, mixn(0.8, 1.15, edge), wb);
+  out.soft *= mixn(1, 0.55 + 0.45 * edge, w.brake);
+  // a landing burn narrows as it goes, and flutters once before it is out
+  const wl = w.landing * k, r = flutterAt(c.th, c.len), dip = bump(r, FLUTTER.dip, 0.08), again = bump(r, FLUTTER.again, 0.06);
+  out.wid *= mixn(1, mixn(1, 0.68, ease(c.landMs / NARROW_MS)) * (1 - 0.3 * dip), wl);
+  out.len *= mixn(1, 1 - 0.55 * dip - 0.3 * again, wl);
+  out.die = wl * Math.min(1, 0.75 * dip + 0.85 * again);
+  // a first light: it catches, falls back and catches again, white at the heart, its pink edge uneven
+  const wi = c.igniteMs >= 0 && c.igniteMs < IGNITE_MS ? clamp(c.ign, 0, 1) * k : 0;
+  if (wi > 0) {
+    const ms = c.igniteMs;
+    out.len *= mixn(1, catchAt(ms), wi);
+    // (narrow while it catches, but never a hairline: the root of the delivered width)
+    out.wid *= mixn(1, Math.sqrt(flameValue('ignition', ms, 2) / IGN_WID), wi);
+    out.coreLen *= mixn(1, flameValue('ignition', ms, 3) / IGN_CORE, wi);
+    out.coreR = mixn(out.coreR, 0.66, wi * (1 - ease(ms / IGNITE_MS)));
+    out.heat = mixn(out.heat, Math.max(c.heat, flameValue('ignition', ms, 5)), wi);
+    out.pale = mixn(out.pale, flameValue('ignition', ms, 6), wi);
+    out.outer *= mixn(1, flameValue('ignition', ms, 7), wi);
+    out.die = Math.max(out.die, wi * flameValue('ignition', ms, 8));
+    out.move = mixn(out.move, 1, wi * (1 - ease(ms / IGNITE_MS)));
+  }
+  return out;
+}
+/** The glow left in a bell `ms` after cutoff: its strength, 0 to 1, by the settings the burn was in, and the band's height in units. */
+export function coolLook(ms: number, w: Weights, k: number, out = { a: 0, band: 1 }) {
+  let gain = 0;
+  for (const s of SETTINGS) gain += w[s] * coolingGain[s];
+  out.a = ms >= 0 ? clamp(coolValue('brake', ms, 1) * gain * k, 0, 1) : 0;
+  out.band = coolValue('brake', Math.max(0, ms), 2);
+  return out;
+}
+
+type P = { live: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; life: number; r0: number; r1: number; a: number; rcs: boolean; drag: number };
+
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
 export interface Flame3D {
@@ -167,15 +327,22 @@ export interface Flame3D {
   group: Group;
   /** Added to the rocket's scene (not the rocket): the puffs, whose positions are window-anchored. */
   puffs: Object3D;
+  /** The light left in the bells after cutoff. It hangs in `group`, its y = 0 at the nozzle face; a host whose bells are off the axis hangs it on what rolls. */
+  glow: Mesh;
   setPalette(p: Palette): void;
-  /** Place and shade the flame for this frame. `base` = nozzle face y (model units). */
-  update(f: Flame3, opts: { t: number; opacity: number; reduced: boolean; base: number }): void;
+  /** Place and shade the flame for this frame. `base` = nozzle face y (model units); `noz` the lit nozzle's radius where it is not the ship's. */
+  update(f: Flame3, opts: { t: number; opacity: number; reduced: boolean; base: number; noz?: number }): void;
+  /** Out and cold (the host has put the engine away): the next light is a first one, and no glow is owed. */
+  rest(): void;
+  /** Dev checks: the look as last drawn, the settings' weights, and the glow. */
+  look(): { look: FlameLook; w: Weights; glow: number; igniteMs: number };
   /** Step the puffs once per new rocket frame, then write them (window px -> the rocket's scene). */
   tick(o: { t: number; f: Flame3; opacity: number; reduced: boolean; fz: number; rx: number; ry: number; ppu: number; rocket: Object3D; base: number; puffsIn?: Puff3[]; hide: boolean }): void;
   dispose(): void;
 }
 
-export function createFlame3D(pal: Palette): Flame3D {
+// (with no mouths given: one nozzle the plume's own width and 2 units tall, which is the ship's)
+export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME_R, FLAME_R, 2]]): Flame3D {
   const geo = flameGeometry();
   const v3 = (c: [number, number, number]) => new Vector3(c[0], c[1], c[2]);
   const mk = (core: boolean, a: [number, number, number], b: [number, number, number]) => new ShaderMaterial({
@@ -183,6 +350,7 @@ export function createFlame3D(pal: Palette): Flame3D {
     uniforms: {
       uR: { value: FLAME_R }, uL: { value: FLAME_LEN }, uTime: { value: 0 }, uMove: { value: 1 }, uCore: { value: core ? 1 : 0 },
       uA: { value: v3(a) }, uB: { value: v3(b) }, uPaper: { value: v3(pal.paper) }, uOpacity: { value: 0 }, uHeat: { value: 0 }, uFall: { value: core ? 0.9 : 1.25 }, uDie: { value: 0 },
+      uBell: { value: 0 }, uBase: { value: 1 }, uPale: { value: 0 },
     },
   });
   const outerMat = mk(false, pal.accent, mix3(pal.accent, pal.paper, 0.55));
@@ -190,8 +358,52 @@ export function createFlame3D(pal: Palette): Flame3D {
   const outer = new Mesh(geo, outerMat), core = new Mesh(geo, coreMat);
   outer.renderOrder = 3; core.renderOrder = 4;
   outer.frustumCulled = core.frustumCulled = false;
+  // the glow in the bells: white, on the metal
+  const glowGeo = glowGeometry(lips);
+  const glowMat = new ShaderMaterial({
+    vertexShader: GLOW_VS, fragmentShader: GLOW_FS, transparent: true, depthWrite: false, side: DoubleSide,
+    uniforms: { uW: { value: new Vector3(1, 1, 1) }, uCool: { value: 0 }, uBand: { value: 1 } },
+  });
+  const glow = new Mesh(glowGeo, glowMat);
+  glow.renderOrder = 4; glow.frustumCulled = false; glow.visible = false;
   const group = new Group();
-  group.add(outer, core);
+  group.add(outer, core, glow);
+
+  // ---- the look's clocks: all on the frame's own time, stepped once per new frame ----
+  const w: Weights = { air: 1, high: 0, brake: 0, landing: 0 }, to: Weights = { air: 1, high: 0, brake: 0, landing: 0 }, hotW: Weights = { air: 1, high: 0, brake: 0, landing: 0 };
+  const lk: FlameLook = { ...PLAIN }, clocks = { igniteMs: -1, ign: 0, brakeMs: 0, landMs: 0, th: 0, len: 0, heat: 0, k: 1 }, cool = { a: 0, band: 1 };
+  let upT = NaN, on = false, offT = -Infinity, igT = -Infinity, hot = false, cutT = -Infinity, lenK = 1;
+  /** The braking and the landing burn: lit now, when it began and when it last went out. */
+  const spell = { brake: { on: false, t0: -Infinity, off: -Infinity }, landing: { on: false, t0: -Infinity, off: -Infinity } };
+  /** Out and cold: the next light is a first one, and nothing is left of the last burn. */
+  function rest() {
+    upT = NaN; on = hot = false; offT = igT = cutT = -Infinity;
+    for (const s of [spell.brake, spell.landing]) { s.on = false; s.t0 = s.off = -Infinity; }
+  }
+  /** One new frame: which setting it is in (eased over a tenth of a second, so a change of setting is not a pop), and when each spell began. */
+  function step(f: Flame3, o: { t: number; opacity: number }) {
+    if (o.t < upT) rest(); // the clock went back (a pinned frame, a new page): nothing carries over
+    const dt = o.t - upT, jump = !(dt > 0 && dt < 0.25);
+    upT = o.t;
+    burnWeights(f, to);
+    for (const name of SPELLS) {
+      const s = spell[name], lit = to[name] > 0.5;
+      // (a burn that only blinks goes on from where it was)
+      if (lit && !s.on && o.t - s.off > 0.3) s.t0 = o.t;
+      if (!lit && s.on) s.off = o.t;
+      s.on = lit;
+    }
+    const k = jump ? 1 : 1 - Math.exp(-dt / 0.09);
+    for (const s of SETTINGS) w[s] += (to[s] - w[s]) * k;
+    // a first light: lit after more than a second out
+    const lit = o.opacity > 0.02 && f.th > 0.04;
+    if (lit && !on && o.t - offT > 1.2) igT = o.t;
+    if (!lit && on) offT = o.t;
+    on = lit;
+    // the glow: after a burn that was working, from the moment it is out
+    if (o.opacity > 0.3 && f.th > 0.3) { hot = true; cutT = -Infinity; hotW.air = w.air; hotW.high = w.high; hotW.brake = w.brake; hotW.landing = w.landing; }
+    else if (hot && (o.opacity < 0.03 || f.th < 0.06)) { hot = false; cutT = o.t; }
+  }
 
   // the puffs
   const pg = new IcosahedronGeometry(1, 1);
@@ -216,6 +428,7 @@ export function createFlame3D(pal: Palette): Flame3D {
   const api: Flame3D = {
     group,
     puffs: mesh,
+    glow,
     setPalette(p) {
       outerMat.uniforms.uA.value.set(...p.accent); outerMat.uniforms.uB.value.set(...mix3(p.accent, p.paper, 0.55)); outerMat.uniforms.uPaper.value.set(...p.paper);
       coreMat.uniforms.uA.value.set(...p.core); coreMat.uniforms.uB.value.set(...p.paper); coreMat.uniforms.uPaper.value.set(...p.paper);
@@ -223,24 +436,41 @@ export function createFlame3D(pal: Palette): Flame3D {
       puffMat.uniforms.uRcs.value.set(...mix3(p.paper, p.ink, 0.2)); puffMat.uniforms.uPaper.value.set(...p.paper);
     },
     update(f, o) {
-      const heat = Math.max(f.brake ? 1 : 0, clamp((f.th - 0.45) / 0.8, 0, 1));
+      if (o.t !== upT) step(f, o);
+      // the look for this setting. Reduced motion: the shapes, settled, and nothing that moves (no catching, no flutter, no glow)
+      const still = o.reduced;
+      clocks.igniteMs = still ? -1 : (o.t - igT) * 1000; clocks.ign = f.burn ? w.air : w.air * ease((f.e - 0.45) / 0.35);
+      clocks.brakeMs = still ? 1e9 : (o.t - spell.brake.t0) * 1000; clocks.landMs = still ? 1e9 : (o.t - spell.landing.t0) * 1000;
+      clocks.th = still ? 9 : f.th; clocks.len = still ? 9 : f.len;
+      clocks.heat = Math.max(f.brake ? 1 : 0, clamp((f.th - 0.45) / 0.8, 0, 1)); clocks.k = looks.flame;
+      flameLook(w, clocks, lk);
+      const heat = lk.heat;
+      lenK = lk.len;
       // the radius: the nozzle's at wid 1; a hard burn swells it a touch; a stub of a flame (idle ember) is not wider than it is long
-      const L = FLAME_LEN * Math.max(0.001, f.len);
-      let R = FLAME_R * f.wid * (1 + 0.16 * heat);
-      R = Math.min(R, 0.45 * L + 1.6);
+      const L = FLAME_LEN * Math.max(0.001, f.len * lk.len), stub = 0.45 * L + 1.6;
+      const R = Math.min(FLAME_R * f.wid * lk.wid * (1 + 0.16 * heat), stub), noz = Math.min(o.noz ?? FLAME_R, stub);
       const cr = clamp(f.core / 0.62, 0.4, 1.6);
-      const move = o.reduced ? 0 : 1;
-      const time = o.reduced ? 0 : o.t * (f.flick > 0 ? f.flick : 1);
+      const time = still ? 0 : o.t * (f.flick > 0 ? f.flick : 1);
       group.position.y = o.base;
-      for (const [m, rr, ll, op] of [
-        [outerMat, R, L, o.opacity * (0.55 + 0.35 * clamp(f.th, 0, 1.25)) * (0.55 + 0.45 * f.e + 0.2)],
-        [coreMat, R * 0.5 * Math.pow(cr, 0.6), L * clamp(f.core, 0.15, 0.97), o.opacity * (0.55 + 0.45 * clamp(f.th, 0, 1.25))],
-      ] as [ShaderMaterial, number, number, number][]) {
-        const u = m.uniforms;
-        u.uR.value = rr; u.uL.value = ll; u.uTime.value = time; u.uMove.value = move; u.uHeat.value = heat; u.uDie.value = f.dying; u.uOpacity.value = clamp(op, 0, 1.2);
-      }
-      group.visible = o.opacity > 0.01;
+      const u = outerMat.uniforms, c = coreMat.uniforms, Ro = R * lk.edge, Rc = R * lk.coreR * Math.pow(cr, 0.6);
+      u.uR.value = Ro; c.uR.value = Rc;
+      u.uL.value = L; c.uL.value = L * clamp(f.core * lk.coreLen, 0.15, 0.97);
+      u.uOpacity.value = clamp(o.opacity * (0.55 + 0.35 * clamp(f.th, 0, 1.25)) * (0.55 + 0.45 * f.e + 0.2), 0, 1.2) * lk.outer;
+      c.uOpacity.value = clamp(o.opacity * (0.55 + 0.45 * clamp(f.th, 0, 1.25)), 0, 1.2) * lk.inner;
+      // the nozzle end: the envelope leaves at the nozzle's width, the core at the same share of it as it has of the plume
+      u.uBase.value = mixn(1, noz / Math.max(Ro, 0.01), lk.pin); c.uBase.value = mixn(1, noz / Math.max(R, 0.01), lk.pin);
+      u.uFall.value = 1.25 + 0.95 * lk.soft; u.uPale.value = lk.pale;
+      u.uBell.value = c.uBell.value = lk.bell; u.uTime.value = c.uTime.value = time; u.uMove.value = c.uMove.value = still ? 0 : lk.move;
+      u.uHeat.value = c.uHeat.value = heat; u.uDie.value = c.uDie.value = still ? 0 : Math.max(f.dying, lk.die);
+      outer.visible = core.visible = o.opacity > 0.01;
+      // the glow in the bells
+      coolLook(still ? -1 : (o.t - cutT) * 1000, hotW, looks.cooling, cool);
+      glowMat.uniforms.uCool.value = cool.a; glowMat.uniforms.uBand.value = cool.band;
+      glow.visible = cool.a > 0.004;
+      group.visible = outer.visible || (glow.visible && glow.parent === group);
     },
+    rest() { rest(); glow.visible = false; glowMat.uniforms.uCool.value = 0; },
+    look: () => ({ look: { ...lk }, w: { ...w }, glow: cool.a, igniteMs: clocks.igniteMs }),
     tick(o) {
       const { f, fz, rx, ry, ppu } = o;
       const dt = lastT < 0 ? 0 : clamp(o.t - lastT, 0, 0.1);
@@ -264,7 +494,7 @@ export function createFlame3D(pal: Palette): Flame3D {
         // shed from the tip: a few per second at a cruise burn, more at the brake, none when it is only an ember
         const rate = o.f.parts * (f.th > 0.2 ? (3 + 16 * clamp(f.th, 0, 1.25)) * (0.4 + 0.6 * f.e) : 0) * (1 - f.dying * 0.6);
         acc += rate * dt;
-        const L = FLAME_LEN * Math.max(0.001, f.len);
+        const L = FLAME_LEN * Math.max(0.001, f.len * lenK); // the tip as drawn (update's look)
         while (acc >= 1) {
           acc -= 1;
           const p = free(); if (!p) break;
@@ -298,7 +528,7 @@ export function createFlame3D(pal: Palette): Flame3D {
       mesh.count = n; mesh.visible = n > 0;
       if (n > 0) { mesh.instanceMatrix.needsUpdate = true; aA.needsUpdate = true; aC.needsUpdate = true; }
     },
-    dispose() { geo.dispose(); pg.dispose(); outerMat.dispose(); coreMat.dispose(); puffMat.dispose(); mesh.dispose(); },
+    dispose() { geo.dispose(); pg.dispose(); outerMat.dispose(); coreMat.dispose(); puffMat.dispose(); mesh.dispose(); glow.removeFromParent(); glowGeo.dispose(); glowMat.dispose(); },
   };
   return api;
 }

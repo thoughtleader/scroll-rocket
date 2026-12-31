@@ -5,8 +5,11 @@ import type { Seen } from './core/geometry';
 import { useEffect, useRef } from 'react';
 import { TargetMoon, TargetPlanet } from './RocketArt';
 import type { Space3D, FrameMoon } from './planet3d';
+import { DAY_DAWN, DAY_FLOOR, DAY_LIFT, DAY_PALE, DAY_SOFT, dayEase, dayLift, dayLight, dayPale, dayShade, lightDir } from './assets/planet-day';
+import { readSky, SKY } from './core/tune';
 import { BLAST, DUST_STRIDE, SHARD_STRIDE, cloudAt, createBlast, createFx, dustAlpha, dustLoose, dustOff, eulerXYZ, flashAt, moonGone, moonLife, shardAt, type Blast, type ShardNow } from './moonBlast';
 import { createMoonCursor } from './MoonCursor';
+import { quietTicker } from './flight/atmos';
 import type { RocketAnchors } from './anchors';
 
 /**
@@ -197,6 +200,11 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
     let geo = { r: 32, cx: 0, cw: 0, col: 0, slideD: 0, top: 0, end: 0, top0: 0, end0: 0, bottom: 0, ey: 60 };
     // Approach on scroll: the planet's nearness S (1 = its resting size) follows the scroll progress pS through the same follow spring as its height; the bottom of the page is its closest point.
     let pS = -1, pV = 0, appr = 1, apprMax = 1;
+    // The day: the planet's light follows the reader down the page (assets/planet-day). Its values (the angle, the ring's shadow, the morning's paleness) ease
+    // straight to those of the place the reader is now at, so a jump is a small turn of the light, never a pop and never a sweep through the whole day.
+    // `dayPin`, `dayFloor`, `dayDawn`, `dayLiftK` and `daySoftK` are the dev hook's (window.__day): a held progress, and the limits that keep the planet light beside the text.
+    const sky = { ...SKY };
+    let dayPin: number | null = null, dayFloor = DAY_FLOOR, dayDawn = DAY_DAWN, dayLiftK = DAY_LIFT, daySoftK = DAY_SOFT, dayDeg = 35, dayRing = 1, dayMorn = 0;
     const readCfg = () => {
       const cs = getComputedStyle(docEl);
       const num = (n: string, d: number) => { const v = parseFloat(cs.getPropertyValue(n)); return Number.isFinite(v) ? v : d; };
@@ -223,6 +231,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       cfg.reform = clamp(num('--moon-reform', 12), 3, 60);
       cfg.gl = num('--target-3d', 1) >= 0.5 ? 1 : 0;
       cfg.light = clamp(num('--target-light', 35), 0, 90);
+      readSky(num, sky);
       cfg.ringTilt = clamp(num('--target-ring-tilt', 15), 3, 45);
       cfg.ringContrast = clamp(num('--target-ring-contrast', 1), 0, 1.5);
       cfg.toon = clamp(Math.round(num('--target-toon', 3)), 2, 8);
@@ -436,6 +445,30 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       at: (i: number, tau: number) => { const o: { x: number; y: number; r: number; z?: number } = { x: 0, y: 0, r: 0 }; scrollTarget.moonAt(i, tau, o); return { ...o, n: scrollTarget.moonN }; },
     };
 
+    // Dev hook for the day and the moons' shadows: hold the reading progress the light is taken from (null lets it go), try another floor or night lift, read what
+    // is in force, and put moon i where its shadow is `lead` radians short of a point of the part of the disc in view.
+    if (process.env.NODE_ENV !== 'production') (window as unknown as { __day?: unknown }).__day = {
+      pin: (p: number | null) => { dayPin = p; }, floor: (deg = DAY_FLOOR) => { dayFloor = deg; }, dawn: (deg = DAY_DAWN) => { dayDawn = deg; }, lift: (k = DAY_LIFT) => { dayLiftK = k; }, soft: (k = DAY_SOFT) => { daySoftK = k; },
+      now: () => ({ pin: dayPin, light: dayDeg, shade: dayRing, pale: DAY_PALE * dayMorn, soft: daySoftK * dayMorn, lift: dayLiftK * dayLift(dayDeg, sky.day, dayFloor), strength: sky.day, moonShadow: sky.moonShadow }),
+      shade: (i: number, lead = 0) => {
+        const L = lightDir(dayDeg, { x: 0, y: 0, z: 0 }), o = { ...mp };
+        let best = 0, miss = Infinity, bx = 0, by = 0;
+        for (let k = 0; k < 720; k++) {
+          const ph = (k / 720) * 2 * Math.PI;
+          moonPlace(i, ph, o);
+          // points of the part of the disc in view (its left side), planet radii
+          for (const x of [-0.85, -0.65, -0.45]) for (const y of [-0.5, -0.25, 0, 0.25, 0.5]) {
+            const z = Math.sqrt(1 - x * x - y * y), vx = o.wx / RwNow - x, vy = -o.wy / RwNow - y, vz = o.wz / RwNow - z, a = vx * L.x + vy * L.y + vz * L.z;
+            const d = a > 0 ? Math.hypot(vx - a * L.x, vy - a * L.y, vz - a * L.z) : Infinity;
+            if (d < miss) { miss = d; best = ph; bx = x; by = y; }
+          }
+        }
+        th[i] = best - lead;
+        return { phase: best, miss, x: bx, y: by };
+      },
+      phase: (i: number) => th[i],
+    };
+
     // Its own clock, slowed with the rocket's by the debug time scale (window.__rocketTimeScale), so frames can be held for captures.
     let clock = 0;
     const tick = (frameT: number) => {
@@ -568,6 +601,10 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
             const q = scr[i]; q.x = mp.x; q.y = mp.y; q.r = mp.r; q.wz = mp.wz; q.ok = true;
           }
           const broken = stepFx();
+          const dp = dayPin ?? pRaw, dayDt = planetDrawn ? dt : Infinity;   // (just out: it starts at its place, with nothing to ease from)
+          dayDeg = dayEase(dayDeg, dayLight(dp, cfg.light, sky.day, dayFloor, dayDawn), dayDt);
+          dayRing = dayEase(dayRing, dayShade(dp, sky.day), dayDt);
+          dayMorn = dayEase(dayMorn, dayPale(dp, sky.day), dayDt);
           planetDrawn = true;
           gl.setPlanet({
             cx: pcx, cy: pcy, Rw: RwNow, zp: zpNow, camD: camDNow, gather,
@@ -575,6 +612,8 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
             moons: glMoons, moonsOn: moonK >= 0.002, light: cfg.light, ringTilt: cfg.ringTilt, ringContrast: cfg.ringContrast, steps: cfg.toon,
             tiltOn: !!cfg.tiltOn, termOn: !!cfg.termOn, shadowOn: !!cfg.shadowOn, limbOn: !!cfg.limbOn, glintOn: !!cfg.glintOn, t: glT,
             fx: broken ? fx : undefined,
+            dayLight: dayDeg, ringShade: dayRing, pale: DAY_PALE * dayMorn, soft: daySoftK * dayMorn, lift: dayLiftK * dayLift(dayDeg, sky.day, dayFloor),
+            moonCast: sky.moonShadow, echo: sky.echo,
           });
         } else {
           for (let i = 0; i < blasts.length; i++) blasts[i] = null;
@@ -685,7 +724,9 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
     watchPill(true);
     const resnap = host.current.resnapEvent;
     if (resnap) addEventListener(resnap, relayout);
-    const quick = window.setInterval(() => { if ((scrollTarget.flying ? 1 : 0) !== slideTo) schedule(); }, 100);
+    // (no timer at all in a hidden tab or with motion reduced: nothing lifts off then; a change of the motion setting looks once itself)
+    const liftCheck = () => { if ((scrollTarget.flying ? 1 : 0) !== slideTo) schedule(); };
+    const quick = quietTicker(liftCheck, 100, document, matchMedia('(prefers-reduced-motion: reduce)'), liftCheck);
     addEventListener('scroll', onScroll, { passive: true });
     addEventListener('resize', relayout);
     mq.addEventListener('change', relayout);
@@ -720,6 +761,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       docEl.removeEventListener('mouseleave', onPtrOut);
       cursor.dispose();
       delete (window as unknown as { __moon?: unknown }).__moon;
+      delete (window as unknown as { __day?: unknown }).__day;
       stars?.dispose(); stars = null;
       gl?.dispose(); gl = null; scrollTarget.gl = null;
       scrollTarget.on = false; scrollTarget.shown = false; scrollTarget.ready = false; scrollTarget.dragging = false; scrollTarget.moonN = 0;
@@ -727,7 +769,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       bodyMo.disconnect(); pillMo.disconnect(); pillRo.disconnect();
       pillEl?.removeEventListener('transitionend', onPillGlide); pillEl?.removeEventListener('transitioncancel', onPillGlide);
       if (resnap) removeEventListener(resnap, relayout);
-      clearInterval(quick);
+      quick();
       cancelAnimationFrame(raf);
       removeEventListener('scroll', onScroll);
       removeEventListener('resize', relayout);

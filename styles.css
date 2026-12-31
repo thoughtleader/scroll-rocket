@@ -180,6 +180,8 @@ html[data-tower-snap] :is(.rocket-pill, .rocket-pill__glyph, .tower__mast, .towe
 .pad__beam, .pad__front { transform-origin: 26.81% 0; }
 /* The service hose turns about its pin on the mast's near rail (x 26.43, y -27.65 of the pad's box). */
 .pad__umbilical { transform-origin: 27.312% 30.705%; }
+/* a tyre spreads under a load about its own middle */
+.pad__tyre { transform-box: fill-box; transform-origin: 50% 50%; }
 .pad--front { z-index: 1; }
 .rocket-pill__stack { grid-area: 1 / 1; position: relative; z-index: 1; display: grid; width: 100%; height: 100%; }
 /* The pad's stage moves this box, never the icon: with its own scale and translate, the icon's move would run on the main thread, and a
@@ -315,3 +317,7 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
 .rocket-sea__plate { fill: var(--paper); stroke: var(--ink); stroke-width: 1; stroke-linejoin: round; }
 .rocket-sea__ring { fill: none; stroke: var(--ink); stroke-width: 0.9; }
 .rocket-sea__ring--fine { stroke: var(--muted); stroke-width: 0.7; }
+/* The water's answer to a landing: a few more strokes over the front waves (flight/sea places them), paper under each new crest, and the mast's lamp once it is lit. */
+.rocket-sea__ink { position: absolute; left: 0; top: 0; display: block; overflow: visible; }
+.rocket-sea__foam { fill: var(--paper); }
+.rocket-sea__lamp { fill: var(--accent); }

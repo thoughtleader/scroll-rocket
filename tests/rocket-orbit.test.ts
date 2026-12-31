@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { GEAR_VIEW, HOME_ROOM, HOME_WAIT, createOrbit, homeRoom, orbitJoin, orbitLeaves, orbitMove, orbitPoint, orbitSeen, orbitSettled, orbitShade, orbitStart, orbitTall, orbitTug, orbitView } from '../src/core/orbit';
+import { markPhase, maxRollRate } from '../src/assets/polar-handoff';
+import { GEAR_VIEW, HOME_ROOM, HOME_WAIT, type Orbit, createOrbit, flipRoom, homeRoom, orbitJoin, orbitLeaves, orbitMove, orbitPoint, orbitSeen, orbitSettled, orbitShade, orbitStart, orbitTall, orbitTug, orbitTurnAgain, orbitTurning, orbitView } from '../src/core/orbit';
 import { SCORCH_MAX, scorchLand, scorchStep } from '../src/core/wear';
 
 const X = 1449, Y = 300, R = 46, H = 1 / 240, TOP = 210;
@@ -283,5 +284,109 @@ describe('the ship round the planet', () => {
 
   it('is a little bigger than it was, and no giant at the foot of the page', () => {
     expect(orbitTall(46)).toBeGreaterThan(23); expect(orbitTall(46)).toBeLessThan(32); expect(orbitTall(78, 150)).toBeLessThan(46);
+  });
+
+  /** A flight round a still planet: what the roll got to, how fast it ever went, when (s) the turn was announced, begun and over, and the ship's way summed up. */
+  function flown(o: Orbit, secs: number, each?: (t: number, s: { x: number; y: number }) => void, y = Y) {
+    const got = { most: 0, rate: 0, led: -1, begun: -1, over: -1, polar: -1, way: 0 };
+    for (let t = 0; t < secs; t += H) {
+      const was = o.bank, turn = o.turn, s = orbitMove(o, H, X, y, R, TOP, () => 0.5);
+      got.most = Math.max(got.most, o.bank); got.rate = Math.max(got.rate, Math.abs(o.bank - was) / H); got.way += s.x + 1.7 * s.y + o.th;
+      if (o.turn !== turn) { if (o.turn === 1) got.led = t; else if (o.turn === 2) got.begun = t; else if (o.turn === 3) got.over = t; }
+      if (got.polar < 0 && o.want.ax >= 60) got.polar = o.pass;
+      each?.(t, s);
+    }
+    return got;
+  }
+
+  it('announces its turn up over the poles: it rolls its steel side out as the burn comes, never fast, and is level again as the new orbit is made', () => {
+    const o = joined(), seen: boolean[] = [];
+    let atBurn = -1, late = -1;
+    const got = flown(o, 34, (t) => {
+      if (o.turn === 2 && atBurn < 0) atBurn = o.bank;
+      if (orbitTurning(o)) seen.push(orbitSeen(o, R, GEAR_VIEW, 1440, 800, true));
+      if (o.turn === 3 && late < 0 && t > 31) late = o.bank;
+    });
+    // a second ahead of the fourth pass's burn, which comes where burns always have
+    expect(markPhase).toBe(-0.95); expect(got.polar).toBe(4);
+    expect(got.begun - got.led).toBeGreaterThan(0.9); expect(got.begun - got.led).toBeLessThan(1.1);
+    // some of the roll is on by the burn, the most of it (68 deg) 1.9 s after, and it is over 4.6 s after
+    expect(atBurn).toBeGreaterThan(12); expect(atBurn).toBeLessThan(26); expect(got.most).toBeGreaterThan(67); expect(got.most).toBeLessThanOrEqual(68.01);
+    expect(got.over - got.begun).toBeGreaterThan(4.5); expect(got.over - got.begun).toBeLessThan(4.7); expect(late).toBe(0); expect(o.bank).toBe(0);
+    // no fast twirl
+    expect(got.rate).toBeLessThanOrEqual(maxRollRate + 0.01);
+    // nothing else starts while it turns
+    expect(seen.length).toBeGreaterThan(1000); expect(seen.some(Boolean)).toBe(false);
+    // and it flies the very way it did unannounced
+    const plain = joined(); plain.turnK = 0;
+    const p = flown(plain, 34);
+    expect(p.most).toBe(0); expect(p.led).toBe(-1); expect(p.polar).toBe(4); expect(p.way).toBe(got.way);
+  });
+
+  it('puts the turn off while something else is going on, though not past the sixth pass, and lets go of it when called home', () => {
+    // a hatch open as the fourth pass comes: announced a lap later
+    const busy = joined();
+    const a = flown(busy, 44, (t) => { busy.free = t > 30; });
+    expect(a.polar).toBe(5); expect(a.most).toBeGreaterThan(67);
+    // never free: it goes up over the poles all the same at the sixth, with no roll
+    const never = joined();
+    const b = flown(never, 60, () => { never.free = false; });
+    expect(b.polar).toBe(6); expect(b.most).toBe(0); expect(b.led).toBe(-1);
+    // called home a second into it: the roll goes back at its own slow rate, and the orbit is swung up as it would have been
+    const home = joined();
+    let let_go = -1, level = -1;
+    const c = flown(home, 31, (t) => {
+      if (home.turn === 2 && home.turnT > 1) home.hurry = true;
+      if (home.turn === 3 && let_go < 0) let_go = t;
+      if (let_go >= 0 && level < 0 && home.bank === 0) level = t;
+    });
+    expect(c.polar).toBe(4); expect(c.most).toBeGreaterThan(40); expect(c.most).toBeLessThan(60); expect(c.rate).toBeLessThanOrEqual(maxRollRate + 0.01);
+    expect(level - let_go).toBeGreaterThan(1); expect(level - let_go).toBeLessThan(1.6); expect(home.want.ax).toBeGreaterThanOrEqual(80);
+  });
+
+  it('is not announced where the turn would leave the window: a planet near the top of it', () => {
+    const o = joined();
+    const p0 = orbitJoin(R); orbitStart(o, { x: X + p0.x, y: 80 + p0.y, vx: p0.vx, vy: p0.vy }, R);
+    o.vw = 1440; o.vh = 800;
+    const got = flown(o, 60, undefined, 80);
+    expect(got.most).toBe(0); expect(got.polar).toBe(6);
+    // lower down, in the same window, it is
+    const low = joined(); low.vw = 1440; low.vh = 800;
+    expect(flown(low, 34).most).toBeGreaterThan(67);
+  });
+
+  it('can make that first pass close in, in front of the ring, and is out on the orbit it picked a lap later; and can be sent round to turn again', () => {
+    const far = joined(), near = joined(); near.close = 1;
+    let leastFar = 9, leastNear = 9;
+    flown(far, 31, () => { if (far.turn === 2) leastFar = Math.min(leastFar, far.far); });
+    flown(near, 31, () => { if (near.turn === 2) leastNear = Math.min(leastNear, near.far); });
+    expect(leastFar).toBeGreaterThan(2.45); expect(leastNear).toBeGreaterThan(1.6); expect(leastNear).toBeLessThan(1.8);
+    // (dev checks) sent back to the halfway orbit at once, it is not announced while it still swings there, but a lap later; and the roll only ever grows up to its most
+    expect(orbitTurnAgain(near)).toBe(true); expect(near.want.ax).toBe(54);
+    let was = 0, fell = 0, swinging = 9;
+    const again = flown(near, 34, () => {
+      if (near.turn === 1 && was === 0) swinging = Math.abs(near.ax - 54);
+      if (orbitTurning(near) && near.turnT < 1.9) fell = Math.max(fell, was - near.bank);
+      was = near.bank;
+    });
+    expect(again.led).toBeGreaterThan(8); expect(swinging).toBeLessThan(2); expect(again.most).toBeGreaterThan(67); expect(fell).toBe(0); expect(near.want.ax).toBeGreaterThanOrEqual(80);
+    expect(Math.abs(near.far - near.want.far)).toBeLessThan(0.05);
+  });
+
+  it('keeps its roll where the lead got it to when the burn comes late: the orbit was sent on while it still swung', () => {
+    const o = joined();
+    flown(o, 24);
+    // (it lies all but halfway, and is announced; then its orbit is pulled about under it, so the mark comes later than the lead counted on)
+    let was = 0, fell = 0, late = 0;
+    const got = flown(o, 8, () => {
+      if (o.turn === 1) { o.ax -= 12 * H; if (o.turnT === 0) late += H; }
+      if (orbitTurning(o) && o.turnT < 1.9) fell = Math.max(fell, was - o.bank);
+      was = o.bank;
+    });
+    expect(got.begun).toBeGreaterThan(0); expect(late).toBeGreaterThan(0.05); expect(fell).toBe(0); expect(got.most).toBeGreaterThan(67);
+  });
+
+  it('keeps less under a low flight home for the flip than under a high one, but never less than the flip takes', () => {
+    expect(flipRoom(400)).toBe(90); expect(flipRoom(180)).toBe(90); expect(flipRoom(160)).toBe(80); expect(flipRoom(119)).toBe(72); expect(flipRoom(0)).toBe(72);
   });
 });

@@ -2,6 +2,7 @@
  * The sea by the pad's button and the barge on it (flight/sea draws them): where it fits, its four ink wave lines, its timing and where
  * the deck is. Pure: no DOM and no clock of its own, so the booster's path and the drawing agree on where the barge is at any moment.
  */
+import { seaInk, seaValue } from '../assets/sea';
 import { HALF_LEN } from './boosterPath';
 import { clamp, lerp, smooth } from './math';
 
@@ -139,4 +140,80 @@ export function seaAt(ms: number, width: number, driftMs: number, landed: number
 export function onDeck(x: number, y: number, lean: number, u: number) {
   const h = HALF_LEN * u - MARK, a = (lean * Math.PI) / 180;
   return { x: x + h * Math.sin(a), y: y - h * Math.cos(a), a: lean };
+}
+
+/**
+ * The water's answer to a landing (assets/sea holds the strokes and their keys): a wash beside the deck in the last half second, a crest off each end
+ * of the hull at touchdown, the water under the deck spreading, a wake behind the barge as it leaves, and the mast's lamp once the booster is
+ * secured. Times are ms from touchdown. The deck and the booster on it are not moved: the water alone takes the weight.
+ */
+export const REACT = {
+  /** The longest frame the flight's clock takes whole, ms (Rocket's frame): the wait for touchdown is counted the same way, so a slow frame does not part the two. */
+  frameMost: 50,
+  /** The wash is on show from this long before touchdown, ms. */
+  lead: 500,
+  /** The lamp answers this long after touchdown, fades in over `lampIn` and settles from its first flare over `lampOn`, ms. */
+  secured: 420, lampIn: 80, lampOn: 260,
+} as const;
+
+/** The wait for touchdown after a frame of `dt` ms (null: not known, so there is no wash). */
+export const etaStep = (eta: number | null, dt: number) => (eta === null ? null : eta - clamp(dt, 0, REACT.frameMost));
+/** The water's clock: `since` ms after the booster stood on the deck (null: not yet, and `eta` ms to go as far as is known). It waits at 0 for a booster that is late. */
+export const waterClock = (eta: number | null, since: number | null) => (since !== null ? since : eta === null ? Number.NEGATIVE_INFINITY : Math.min(0, -eta));
+/**
+ * The wash's own clock. It runs on the wait alone and is not cut short by a touchdown that comes a little early (`etaAtLand` ms were left): it
+ * runs out from where it was. A touchdown that was not expected within the wash's lead has no wash at all.
+ */
+export const washClock = (eta: number | null, since: number | null, etaAtLand: number | null) =>
+  since === null ? (eta === null ? Number.NEGATIVE_INFINITY : -eta) : etaAtLand === null || etaAtLand > REACT.lead ? Number.POSITIVE_INFINITY : Math.min(0, -etaAtLand) + since;
+
+/** An SVG matrix (a b c d e f), written in place: a frame makes none. */
+export type Matrix = [number, number, number, number, number, number];
+/** How much taller the strokes are drawn at strength `k` (the --rocket-sea-react tune: 1 as shipped); their ink is `k` times as dark, up to all of it. */
+const tall = (k: number) => Math.sqrt(k), dark = (k: number) => Math.min(1, k);
+
+/**
+ * A fan of the wash, or the wake, off the hull's end on `side` (-1 left, 1 right) of a barge whose middle is `x` px along the sea, at sea time `t` s:
+ * its place on the water into `m`, in the sea's box. Returns its opacity (0: not drawn, `m` untouched).
+ */
+export function fanAt(part: 'wash' | 'wake', ms: number, side: -1 | 1, x: number, t: number, k: number, m: Matrix) {
+  const f = seaInk[part], alpha = seaValue(f.keys, ms, 4) * dark(k);
+  if (alpha <= 0) return 0;
+  const at = x + side * (f.edge + seaValue(f.keys, ms, 1));
+  m[0] = side * seaValue(f.keys, ms, 2); m[1] = 0; m[2] = 0; m[3] = seaValue(f.keys, ms, 3) * tall(k); m[4] = at; m[5] = waterAt(at, t);
+  return alpha;
+}
+
+/**
+ * The crest that runs out from the hull's end on `side` of the landing place (`axis` px along the sea, where the barge stood: it stays there when the
+ * barge leaves). The matrix is sheared so that both feet of the stroke stand on the wave as it is now, and the crest dissolves into the ordinary line.
+ */
+export function crestAt(ms: number, side: -1 | 1, axis: number, t: number, k: number, m: Matrix) {
+  const c = seaInk.crest, alpha = seaValue(c.keys, ms, 4) * dark(k);
+  if (alpha <= 0) return 0;
+  const x = axis + side * (c.edge + seaValue(c.keys, ms, 1)), a = side * seaValue(c.keys, ms, 2);
+  const backY = waterAt(x - c.back * a, t), frontY = waterAt(x + c.front * a, t), b = (frontY - backY) / (c.back + c.front);
+  m[0] = a; m[1] = b; m[2] = 0; m[3] = seaValue(c.keys, ms, 3) * tall(k); m[4] = x; m[5] = backY + c.back * b;
+  return alpha;
+}
+
+/** The broken line of disturbed water under the deck, spreading from the landing place and staying there. */
+export function ripplesAt(ms: number, axis: number, k: number, m: Matrix) {
+  const r = seaInk.ripples, alpha = seaValue(r.keys, ms, 4) * dark(k);
+  if (alpha <= 0) return 0;
+  m[0] = seaValue(r.keys, ms, 2); m[1] = 0; m[2] = 0; m[3] = seaValue(r.keys, ms, 3) * tall(k); m[4] = axis; m[5] = WATERLINE + r.dy;
+  return alpha;
+}
+
+/**
+ * The mast's lamp, in the barge's own drawing: dark until the booster is secured, then lit, with a short dip late in each beat (the pad beacon's
+ * rhythm). It comes on small, flares a little past its size and settles, so that it reads as an answer.
+ */
+export function lampAt(ms: number, m: Matrix) {
+  const on = ms - REACT.secured;
+  if (on < 0) return 0;
+  const l = seaInk.light, beat = on % l.periodMs, p = clamp(on / REACT.lampOn, 0, 1);
+  const size = seaValue(l.keys, beat, 2) * (1 + 0.3 * Math.sin(Math.PI * p) - 0.5 * (1 - p) ** 2);
+  m[0] = size; m[1] = 0; m[2] = 0; m[3] = size; m[4] = l.x; m[5] = l.y;
+  return seaValue(l.keys, beat, 4) * clamp(on / REACT.lampIn, 0, 1);
 }

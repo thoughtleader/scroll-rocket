@@ -1,14 +1,19 @@
 /**
- * The air over the pad: a few thin clouds that are always on their way across it, the water that floods the pad just before a launch, the smoke
- * that is thrown out from under the stack to both sides and stands up in two banks with the stack in the clear between them, and the pulses of
- * its engines, shimmers that run out through the smoke and the clouds and push them aside as they pass.
- * One small canvas over the strip by the pad. The clouds are there before anything happens and drift the whole time; a launch climbs through them,
- * a landing comes down through them. While the rocket is up and away, nothing is drawn at all.
+ * The air over the pad: a few clouds of three kinds that are always on their way across it, the water that floods the pad just before a launch,
+ * the smoke that is thrown out from under the stack to both sides and stands up in two banks with the stack in the clear between them, and the
+ * pulses of its engines, shimmers that run out through the smoke and the clouds and push them aside as they pass.
+ * One small canvas over the strip by the pad. The clouds are there before anything happens and drift the whole time; a launch climbs through them
+ * (one right in its way is split in two and drifts shut again), a landing comes down through them and its last burn blows them aside and sends
+ * a little vapour along the button. Now and then, while the rocket stands parked, two birds cross under them. While the rocket is up and away,
+ * nothing is drawn at all.
  */
+import { birdBeat, birdEscape, birdPoint, birdSpeed, skyBirds } from '../assets/birds';
+import { type CloudFamily, cloudCut, cloudFamilies, cloudPasses, cloudRamp, cloudSplit, cloudTravel } from '../assets/clouds';
+import { extrasOn } from '../core/extras';
 import { clamp, lerp, smooth } from '../core/math';
 import { mayLaunch } from '../core/pad';
 import { PLUME, delugeOn, plumeGap } from '../core/scene';
-import { CLOUDS, CLOUD_SWEEP, cloudsLeft, padShift, seen, type View } from '../core/view';
+import { CLOUD_SWEEP, cloudsLeft, padShift, seen, type View } from '../core/view';
 import type { Rig } from './rig';
 
 /** The strip, px: how far left of the pad it goes, and how far above it. */
@@ -17,7 +22,70 @@ const LEFT = 230, UP = 470;
  * The sky: how many clouds at once, their pace across (px a second, as from the ground), and how big one is at the back of its way (where it comes
  * in, on the right) and at the front (where it leaves, on the left). Each goes one straight line, right to left and toward you, at one pace.
  */
-const SKY = { few: 5, many: 7, pace: [7, 13], back: 0.6, front: 1.2 } as const;
+const SKY = { few: 5, many: 7, pace: [7, 13], back: 0.6, front: 1.2, meet: 0.3 } as const;
+/**
+ * The three kinds of cloud, highest first: long thin broken wisps far back, middle ones with rounded tops on a level base, big soft lopsided
+ * banks low and close (assets/clouds has their shapes). For each: its size against the pack's, its pace against the middle kind's, how near it hangs, least to most
+ * (the nearer, the more the view moves it), and how dark its shade is on a ship that comes down through it. `meet` above: how often a new
+ * cloud is sent after a slower, farther one to pass in front of it.
+ */
+const KINDS: readonly { fam: CloudFamily; big: number; pace: number; near: readonly [number, number]; dark: number }[] = [
+  { fam: cloudFamilies.high, big: 1.3, pace: 0.45, near: [0.8, 0.95], dark: 0.45 },
+  { fam: cloudFamilies.middle, big: 1, pace: 1, near: [1.05, 1.3], dark: 0.8 },
+  { fam: cloudFamilies.low, big: 1, pace: 1.2, near: [1.45, 1.7], dark: 1 },
+];
+/** The lowest height (share of the climb to the parting) of a high cloud and of a middle one. */
+const BAND = [0.8, 0.65] as const;
+/** Which kind a cloud at this height is: 0 high, 1 middle, 2 low. */
+export const cloudKind = (share: number) => (share >= BAND[0] ? 0 : share >= BAND[1] ? 1 : 2);
+/** How far from each edge of the strip a cloud's puff begins to go, px beyond its own drawn radius: left, top, and the button's edge below. */
+const FADE = { left: 34, top: 20, foot: 14 } as const;
+/**
+ * Smoke and mist past the button's left edge: how far out (in the puff's own height) its floor has turned up to a slope of one in one, over how
+ * many px the mist thins to nothing, and how far inside the edge (over the button's rounded corner, where its top already falls away) both begin.
+ */
+const OFF_EDGE = { turn: 1.6, mist: 44, lead: 12 } as const;
+/**
+ * How far the floor has risen under a puff `off` px left of the button's left edge (0 over the button), `ry` its half height: there is no ground out
+ * there, so the floor curves up from the edge, sooner under a small puff than a big one, and what rolls off the end rounds up instead of standing on
+ * a straight line over empty page.
+ */
+export const offEdge = (off: number, ry: number) => { const turn = OFF_EDGE.turn * ry; return off <= 0 ? 0 : off < turn ? (off * off) / (2 * turn) : off - turn / 2; };
+/**
+ * How much of a puff is left near an edge of the strip (0 to 1). `gap` is from its centre to the edge, `reach` its drawn radius that way, `over`
+ * the length of the fade, all px: it is gone by the time its own edge gets there, so the strip's edge never cuts it straight.
+ */
+export const edgeFade = (gap: number, reach: number, over: number) => smooth(clamp((gap - reach) / over, 0, 1));
+/**
+ * A cloud the stack goes through. `reach`: how near its middle the stack must pass (in half widths); `ahead`: how far under its middle the nose
+ * is when it begins to part (the air ahead of the nose opens it); `part`: how far the two pieces go, against the pack's travel; then (ms after)
+ * when they begin to drift back and how long that takes, when the curled edges begin to lie flat again and how long that takes, and when it is
+ * whole. `tuft`: how often a small piece goes up after the booster, `rise` how much of the way to its bells, `tuftMs` for how long.
+ */
+export const SPLIT = { reach: 0.7, ahead: 10, part: 0.7, shutFrom: 700, shutMs: 2100, flatFrom: 500, flatMs: 1300, end: 2800, tuft: 0.35, rise: 0.6, tuftMs: 1500 } as const;
+/** How far apart the two pieces are, 0 to 1, `ms` after the stack went through: open in a third of a second, shut again over a couple. */
+export const splitGap = (ms: number) => cloudRamp(ms, 0, cloudSplit.openMs) * (1 - cloudRamp(ms, SPLIT.shutFrom, SPLIT.shutMs));
+/** How far their edges are rolled back, 0 to 1. */
+export const splitCurl = (ms: number) => cloudRamp(ms, cloudSplit.curlFromMs, cloudSplit.curlMs) * (1 - cloudRamp(ms, SPLIT.flatFrom, SPLIT.flatMs));
+/** The last burn of a landing: how far its exhaust pushes a cloud's puff aside (px), and the wash along the button: puffs a second, and how high the bells may be over it (px) for all of it and for none. */
+const JET = { push: 22, wash: 34, near: 45, far: 120 } as const;
+/**
+ * The birds: how long after the rocket has parked a pair sets out (s, least and most), how far past the pad's axis (px) one still turns back the way it came when the
+ * engines light, and how often the sky is drawn while they glide over a sleeping page (s between draws: a bird moves about a px a draw, as the fastest cloud does).
+ */
+const BIRDS = { wait: [14, 30], turn: 6, tick: 0.045 } as const;
+/**
+ * When the birds come: at most one pass in a parked spell, in `percent` of the spells, and never in the page's first where the pad crew
+ * comes (that spell is the crew's). Ask as a spell begins: the seconds until the pair sets out, or Infinity for none.
+ */
+export function createBirdPlan(rand: () => number = Math.random) {
+  let spells = 0;
+  return (percent: number, crew: number) => {
+    spells++;
+    if (percent <= 0 || (spells < 2 && crew > 0)) return Infinity;
+    return rand() * 100 < percent ? lerp(BIRDS.wait[0], BIRDS.wait[1], rand()) : Infinity;
+  };
+}
 /** How often the sky is drawn while nothing else moves (ms), and the gap (s) after which it is a new sky. */
 const IDLE_MS = 90, NEW_SKY = 4;
 /** The most the view may move a cloud sideways from its own place, px: the ones far out to the side are not flung about as the rocket goes by. */
@@ -37,10 +105,14 @@ type Billow = { x: number; y: number; vx: number; vy: number; r0: number; r1: nu
 type Spray = { x: number; y: number; vx: number; vy: number; t: number; life: number; w: number; fly: number };
 /** `h` its height and `across` its place, as from the ground; x, y and k as seen now. */
 type Pulse = { across: number; h: number; k: number; x: number; y: number; t: number; flat: number; max: number; life: number; a: number };
-/** A puff of a cloud: its place in it, its size, where it is in its slow swell, and how far a pulse has pushed it. */
-type Bit = { x: number; y: number; r: number; ph: number; dx: number; dy: number };
-/** `x` across from the pad as from the ground, `share` its height (of the climb to the parting), `w` its half width, `deep` how much farther back or nearer than the rest it goes. */
-type Cloud = { x: number; share: number; w: number; near: number; deep: number; v: number; bits: Bit[]; ax: number; ay: number; k: number };
+/** A puff of a cloud: its place in it, its size, how solid it is, where it is in its slow swell, and how far a pulse has pushed it; then as last drawn: where, how big, how much of it. */
+type Bit = { x: number; y: number; r: number; a: number; ph: number; dx: number; dy: number; sx: number; sy: number; sr: number; e: number };
+/**
+ * `x` across from the pad as from the ground, `share` its height (of the climb to the parting), `w` its half width, `deep` how much farther back or nearer than the rest it goes.
+ * `kind` and `shape` say which of the pack's it is. Split by the stack: `ct` is how long ago (s; -1 never, -2 over and whole again), `cut` where
+ * (px from its middle, at its own size), `tuft` whether a small piece went up after the booster, from `tx`.
+ */
+type Cloud = { id: number; x: number; share: number; w: number; kind: number; shape: number; near: number; deep: number; v: number; bits: Bit[]; ax: number; ay: number; k: number; ct: number; cut: number; tuft: number; tx: number };
 
 /**
  * `tick` every `ms`, with no timer at all while the tab is hidden or motion is reduced: the two events bring it back. `onMotion` hears each change
@@ -66,8 +138,17 @@ export function createAtmos(r: Rig) {
   let canvas: HTMLCanvasElement | null = null, g: CanvasRenderingContext2D | null = null, dpr = 1, W = 0, H = 0, left = 0, top = 0;
   let on = false, clear = 1, age = 1e9, owed = 0, thumps = 0, booms = 0, seenLaunch = -1e9, zoomed = 1;
   let lx = NaN, lf = NaN, lw = NaN, drawnAt = -1e9, sky: Cloud[] = [], stale = false, swell = 0, eye = NaN, blank = true;
-  let ink = [28, 27, 25], paper = [252, 251, 247];
+  let ink = [28, 27, 25], paper = [252, 251, 247], inkCss = '#1c1b19';
   let pulses: Pulse[] = [];
+  /** `made`: how many clouds so far; `jet`: how hard a landing's last burn blows (0 to 1, dying away after the cutoff) and from where; `washOwed`: the vapour it owes the button. */
+  let made = 0, jet = 0, jetX = 0, jetY = 0, washOwed = 0, tufted = false, tailDx = 0, tailDy = 0, tailX = 0, tailY = 0;
+  /**
+   * The birds. `flock`: a pair is out; `birdX` the leader's place (window px) and `birdT` how long they have been out (s); `birdDue` how long after
+   * parking (`parked`, s) the next pair sets out; `scare` how long ago the engines lit under them (s, -1: they have not). Each bird, once it has
+   * turned away, keeps the beat, place and side it turned at (`held`, three numbers a bird). `wing`: the frame asked for while they fly.
+   */
+  let flock = false, birdX = 0, birdT = 0, birdDue = Infinity, parked = 0, wasHome = false, scare = -1, wing = 0;
+  const held = new Float32Array(skyBirds.length * 3), birdPlan = createBirdPlan();
   // The smoke and the water are two fixed pools, the live ones first (`nS`, `nW` of them) and the smoke oldest first: nothing is made while it flies.
   const smoke: Billow[] = Array.from({ length: MOST }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r0: 0, r1: 0, t: 0, life: 1, tone: 0, side: 0, out: 0, drag: 0, lift: 0, ease: 0, flat: 1 }));
   const spray: Spray[] = Array.from({ length: WET }, () => ({ x: 0, y: 0, vx: 0, vy: 0, t: 0, life: 1, w: 1, fly: 0.5 }));
@@ -116,7 +197,7 @@ export function createAtmos(r: Rig) {
       layerEl.prepend(canvas); g = canvas.getContext('2d');
       const cs = getComputedStyle(r.docEl);
       ink = rgb(cs.getPropertyValue('--ink') || '#1c1b19', ink); paper = rgb(cs.getPropertyValue('--paper') || '#fcfbf7', paper);
-      puffs.clear();
+      puffs.clear(); inkCss = tone(1, 1);
       // (water is the brightest thing here: whiter than a light page; on a dark one it is the ink's side that is bright)
       const day = paper[0] + paper[1] + paper[2] > ink[0] + ink[1] + ink[2];
       white = day ? -0.04 : 0.84; haze = day ? 0.24 : 0.5;
@@ -131,29 +212,45 @@ export function createAtmos(r: Rig) {
     canvas.style.cssText = `left:${left}px;top:${top}px;width:${W}px;height:${H}px;display:none;visibility:visible`; zoomed = 1; blank = true;
   };
   const show = (yes: boolean) => { if (canvas && blank === yes) { blank = !yes; canvas.style.display = yes ? 'block' : 'none'; } };
-  const end = () => { on = false; nS = nW = 0; flow = wet = 0; pulses = []; show(false); };
+  const end = () => { on = false; nS = nW = 0; flow = wet = 0; pulses = []; flock = false; jet = washOwed = 0; ship.shade.k = 0; show(false); };
 
   /** The ends of a cloud's way, across from the pad as from the ground: in from beyond the window's right edge, out past the strip's left. */
   const way = () => ({ inn: world.dims.cw - world.dims.pad.x + 40 + SIDE, out: -(LEFT + 40 + SIDE) });
-  /** A new cloud at `x`: its own size, shape, pace and depth, at a height the others have left free. */
-  const cloud = (x: number): Cloud => {
-    const [, , w0, n0] = CLOUDS[Math.floor(Math.random() * CLOUDS.length)], w = w0 * (0.8 + Math.random() * 0.5), n = 8 + Math.floor(Math.random() * 5);
+  /** A height for a new cloud at `x` that the others have left free. */
+  const free = (x: number) => {
     let share = 0.5, best = -1;
     for (let i = 0; i < 4; i++) {
       const at = 0.5 + Math.random() * 0.44, room = sky.reduce((m, c) => Math.min(m, Math.abs(c.share - at) + Math.abs(c.x - x) / 900), 1);
       if (room > best) { best = room; share = at; }
     }
-    const bits = Array.from({ length: n }, (_, i) => {
-      const u = (i / (n - 1)) * 2 - 1 + (Math.random() - 0.5) * 0.16, dome = Math.max(0, 1 - u * u);
-      return { x: u * w, y: -(dome * w * 0.12 * Math.random() * 2), r: w * (0.2 + 0.26 * dome * (0.6 + Math.random() * 0.7)), ph: Math.random() * 6.28, dx: 0, dy: 0 };
-    });
-    return { x, share, w, near: clamp(n0 * (0.85 + Math.random() * 0.3), 0.8, 1.7), deep: (Math.random() - 0.5) * 0.24, v: lerp(SKY.pace[0], SKY.pace[1], Math.random()), bits, ax: 0, ay: 0, k: 1 };
+    return share;
   };
+  /** A height just under a slower, farther cloud a little way ahead of `x`, for one that is to catch it up, pass in front of it and part from it; -1 where there is none to catch. */
+  const under = (x: number) => {
+    for (const t of sky) if (t.kind < 2 && t.x < x - 30 && t.x > x - 220 && t.share - BAND[t.kind] < 0.06) return BAND[t.kind] - 0.015 - 0.03 * Math.random();
+    return -1;
+  };
+  /** A new cloud at `x`: its height says which kind it is; its own size, shape, pace and depth. */
+  const cloud = (x: number): Cloud => {
+    const after = Math.random() < SKY.meet ? under(x) : -1, share = after < 0 ? free(x) : after, kind = cloudKind(share), { fam, big, pace, near } = KINDS[kind];
+    const w = fam.w * big * (0.85 + Math.random() * 0.4), q = w / fam.w, ph = Math.random() * 6.28;
+    // (not the shape another of its kind has now, where there is one to spare)
+    let shape = Math.floor(Math.random() * fam.variants.length);
+    for (let i = 1; i < fam.variants.length && sky.some((c) => c.kind === kind && c.shape === shape); i++) shape = (shape + 1) % fam.variants.length;
+    // (a wisp's puffs swell together, so the gaps in it stay open; the others' each in its own time)
+    const bits = fam.variants[shape].map(([bx, by, br, a], i) => ({ x: bx * q, y: by * q, r: br * q, a, ph: kind ? Math.random() * 6.28 : ph + i * 0.3, dx: 0, dy: 0, sx: 0, sy: 0, sr: 0, e: 0 }));
+    // (one sent after another goes at its kind's best pace, to get there)
+    const v = after < 0 ? lerp(SKY.pace[0], SKY.pace[1], Math.random()) * pace : SKY.pace[1] * pace * 1.15;
+    return { id: ++made, x, share, w, kind, shape, near: lerp(near[0], near[1], Math.random()), deep: (Math.random() - 0.5) * 0.24, v, bits, ax: 0, ay: 0, k: 1, ct: -1, cut: 0, tuft: 0, tx: 0 };
+  };
+  /** They are drawn the farthest first: a nearer one goes by in front of a farther one. */
+  const order = () => sky.sort((a, b) => a.kind - b.kind || a.near - b.near);
   /** A whole new sky, already on its way: the clouds spread over the strip, no two alike. */
   const seed = () => {
     const { inn, out } = way(), n = SKY.few + Math.floor(Math.random() * (SKY.many - SKY.few + 1));
-    sky = [];
+    sky = []; flock = false;
     for (let i = 0; i < n; i++) sky.push(cloud(lerp(out, inn, (i + 0.15 + Math.random() * 0.7) / n)));
+    order();
   };
   /** How far along its way a cloud is: 0 at the back (coming in), 1 at the front (leaving). */
   const along = (c: Cloud, inn: number, out: number) => clamp((inn - c.x) / (inn - out) + c.deep, 0, 1);
@@ -173,13 +270,60 @@ export function createAtmos(r: Rig) {
       pX += (dx / d) * f; pY += (dy / d) * f * 0.7;
     }
   };
-  const shove = (x: number, y: number) => { push(x, y); return [pX, pY] as const; };
+  /** One of a cloud's puffs, or of a split one's curled edge or its tuft: the shade under, or the paper over it. */
+  const daub = (pass: number, a: number, lit: number, x: number, y: number, r: number) => {
+    if (pass) stamp(0, cloudPasses.lightAlpha * a, x, y - r * 0.3, r * 1.35, r * 0.6);
+    else stamp(cloudPasses.shade + 0.2 * lit, cloudPasses.shadowAlpha * a, x, y, r * 1.7, r * 0.72);
+  };
+  /**
+   * The two edges of a split cloud, rolled up and back on themselves (the pack's lip, the same few puffs for each side, mirrored, the smaller
+   * piece's smaller), and the small piece that goes up after the booster and falls back: three puffs, one after another.
+   */
+  const torn = (c: Cloud, pass: number, ms: number, gap: number, a: number) => {
+    const curl = splitCurl(ms);
+    if (curl > 0.01) for (let side = -1; side <= 1; side += 2) {
+      const dx = SPLIT.part * cloudTravel(side as -1 | 1, c.w, c.cut) * gap, d = (c.w / 38) * (side * c.cut > 0 ? 0.81 : 1);
+      for (let i = 0; i < cloudSplit.lip.length; i++) {
+        const p = cloudSplit.lip[i], r = p[2] * d * (0.5 + 0.5 * curl) * c.k, x = c.ax + (c.cut + dx - side * p[0] * d * curl) * c.k, y = c.ay + p[1] * d * curl * c.k;
+        daub(pass, a * p[3] * curl * edgeFade(x - left, r * 1.7, FADE.left), 0, x, y, r);
+      }
+    }
+    if (c.tuft && ms < SPLIT.tuftMs) for (let i = 0; i < 3; i++) {
+      const m = ms - i * 70, go = cloudRamp(m, 0, 420) * (1 - cloudRamp(m, 520, 900));
+      if (go <= 0.01) continue;
+      // (from the cloud's top part of the way to the bells, which are leaving it fast: up after them, and back as it lets go)
+      const x0 = c.ax + c.tx * c.k, y0 = c.ay - 6 * c.k, up = SPLIT.rise * go * (1 - 0.2 * i);
+      daub(pass, a * 0.9 * Math.sqrt(go), 0, x0 + (tailX - x0) * up + Math.sin(m / 190 + i) * 1.6 * c.k, y0 + (Math.min(y0, tailY + 12 * c.k) - y0) * up, (4.8 - i) * (c.w / 38) * c.k);
+    }
+  };
+  /** A bird's outline: four curves through the pack's twelve points for its pose, filled. `turn` mirrors it (1 or -1), `bank` leans it into its turn. */
+  const outline = (bird: (typeof skyBirds)[number], beat: number, bank: number, x: number, y: number, size: number, turn: number) => {
+    if (!g) return;
+    const kx = size * turn;
+    g.beginPath(); g.moveTo(x + kx * birdPoint(bird, beat, 0, bank), y + size * birdPoint(bird, beat, 1, bank));
+    for (let i = 2; i < 24; i += 6) {
+      const to = (i + 4) % 24;
+      g.bezierCurveTo(x + kx * birdPoint(bird, beat, i, bank), y + size * birdPoint(bird, beat, i + 1, bank), x + kx * birdPoint(bird, beat, i + 2, bank), y + size * birdPoint(bird, beat, i + 3, bank), x + kx * birdPoint(bird, beat, to, bank), y + size * birdPoint(bird, beat, to + 1, bank));
+    }
+    g.fill();
+  };
+  /** A pair sets out from beyond the window's right edge. */
+  const fly = () => { flock = true; birdX = world.dims.cw + 8; birdT = 0; scare = -1; held.fill(NaN); if (!wing) wing = requestAnimationFrame(glide); };
+  // While the birds are out the sky is drawn about twenty times a second, not the idle pace's eleven (at that they would hop) and not every frame (the whole
+  // sky is drawn each time, and they are slow); the page's own loop does it when it is awake. Nothing runs when they are not out.
+  const glide = () => {
+    wing = 0;
+    if (!flock) return;
+    const gap = (performance.now() - drawnAt) / 1000;
+    if (!r.loop.raf && gap >= BIRDS.tick) frame(Math.min(gap, 0.25));
+    if (flock && !wing) wing = requestAnimationFrame(glide);
+  };
 
   /** Each frame, after the ship has moved (and now and then while nothing moves: the sky goes on drifting). */
   const frame = (dt: number) => {
     drawnAt = performance.now();
     const launched = ship.phase === 'chase' && seq.s.booster && ship.launchT > -1e8;
-    if (launched && ship.launchT !== seenLaunch) { seenLaunch = ship.launchT; age = 0; owed = 0; thumps = booms = 0; wake = 0; heads(); }
+    if (launched && ship.launchT !== seenLaunch) { seenLaunch = ship.launchT; age = 0; owed = 0; thumps = booms = 0; wake = 0; heads(); if (flock) scare = 0; }
     if (!seq.s.booster || seq.s.mode !== 'fly' || world.tune.atmos <= 0 || !world.dims.pad.ok || r.openRef.current) { if (on) end(); return; }
     if (!canvas || Math.abs(world.dims.pad.x - lx) > 0.5 || Math.abs(geo.artY(29.56) - lf) > 0.5 || world.dims.cw !== lw) layout();
     if (!g) return;
@@ -233,6 +377,21 @@ export function createAtmos(r: Rig) {
         }
       }
     } else owed = 0;
+    // The last burn of a landing blows down on what is under it: `jet` is how hard, from the bells (after the cutoff it dies away, not at once).
+    const burn = ship.phase === 'land' && ship.stage === 'flip' && ship.thrNow > 0, tall = geo.bodyHalf() * ship.sCur * ship.zK;
+    jet += ((burn ? clamp(ship.thrNow / (0.4 * world.tune.main), 0, 1) : 0) - jet) * (1 - Math.exp(-dt / (burn ? 0.15 : 0.35)));
+    if (burn) { jetX = ship.x; jetY = ship.y + tall; } else if (jet < 0.01) jet = 0;
+    // Close over the pad it reaches the button: a little pale vapour runs out along its upper edge to both sides. No more comes once the
+    // engine is cut and the ship hangs still in the arms; what is out runs on and is gone in about half a second.
+    if (burn) {
+      const tight = clamp((world.dims.cw - pad.x) / 90, 0.5, 1);
+      washOwed += dt * Math.min(1, k) * JET.wash * jet * smooth(clamp((JET.far - (foot - jetY) / f) / (JET.far - JET.near), 0, 1));
+      while (washOwed >= 1) {
+        washOwed -= 1;
+        const side = Math.random() < (tight < 1 ? 0.62 : 0.5) ? -1 : 1;
+        billow(pad.x + side * (2 + 4 * Math.random()), foot - 1.5 - 2 * Math.random(), side * (55 + 75 * Math.random()) * (side > 0 ? tight : 1), -4 * Math.random(), 2, 4.5 + 3 * Math.random(), 0.55 + 0.4 * Math.random(), 0, side * (4 + 5 * Math.random()), 2.6, 1.5 + 3 * Math.random(), 1.2, 0.5, 0.04 + 0.05 * Math.random());
+      }
+    } else washOwed = 0;
     while (stacked && thumps < THUMPS.length && age > THUMPS[thumps]) { thumps++; pulses.push({ across: 0, h: 4, k: 1, x: pad.x, y: foot - 4, t: 0, flat: 0.85, max: 330, life: 1.5, a: 0.9 }); }
     while (stacked && booms < BOOMS.length && rise > BOOMS[booms]) { booms++; pulses.push({ across: ship.x - pad.x, h: (foot - ship.y - 12) / f, k: 1, x: ship.x, y: ship.y + 12, t: 0, flat: 0.6, max: 130, life: 1, a: 1 }); }
     for (const p of pulses) {
@@ -244,20 +403,26 @@ export function createAtmos(r: Rig) {
     // The clouds go on across whatever else happens, each at its own steady pace: in over the right edge small and far back, leftward and nearer
     // all the way, out past the left. One that has left comes in again as a new cloud.
     const { inn, out } = way();
+    let born = false;
     for (let i = 0; i < sky.length; i++) {
       const c = sky[i];
       c.x -= c.v * lerp(0.8, 1.25, along(c, inn, out)) * dt;
-      if (c.x < out) sky[i] = cloud(inn + Math.random() * 50);
+      if (c.x < out) { sky[i] = cloud(inn + Math.random() * 50); born = true; }
     }
+    if (born) order();
     // Seen from the pad and on the way up and down: small ahead of the rocket, big as it goes by, then left behind with the pad. Gone once it is up and
     // away (a second after it heads on, or when it has hung about low down for a while), and there again for the way home, as a new sky.
     const there = ship.phase !== 'chase' || (launched && age <= 7 && ship.arc.s <= 0.75);
     clear = there ? Math.min(1, clear + dt / 0.9) : Math.max(0, clear - dt / 1.2);
     const thin = clear * cloudsLeft(rise) * Math.min(1, k);
     if (thin <= 0.004) {
-      stale = true;
+      stale = true; ship.shade.k = 0;
       if (!nS && !nW && !pulses.length) { show(false); return; }
     } else if (stale) { stale = false; seed(); }
+    // A parked spell begins: whether two birds will cross in it, and when. They set out only under a whole sky with nothing about to happen.
+    if (home !== wasHome) { wasHome = home; parked = 0; birdDue = home && extrasOn() ? birdPlan(world.tune.birds, world.tune.crew) : Infinity; }
+    if (home) parked += dt;
+    if (!flock && home && parked >= birdDue && thin > 0.9 && mayLaunch(seq.s) && !seq.s.pre && cnt.cd === 'idle' && !r.blocked()) { birdDue = Infinity; fly(); }
     show(true);
     g.setTransform(dpr, 0, 0, dpr, -left * dpr, -top * dpr);
     g.clearRect(left, top, W, H);
@@ -265,21 +430,63 @@ export function createAtmos(r: Rig) {
       // Their way down past the rocket begins gently: none of it while the stack is still on the pad, all of it by the time it is well up
       // (and the other way round as it comes home), so nothing lurches when it lifts.
       const sweep = smooth(clamp(rise / 0.6, 0, 1));
+      // (a ship coming down upright through them is in their shade as each goes by: `unit` is a px of its length as it is drawn)
+      const upright = ship.phase === 'land' && ship.stage === 'flip', unit = Math.max(0.01, (world.tune.size / 24) * ship.shown * Math.cos((ship.ang * Math.PI) / 180));
+      let dark = 0;
       for (const c of sky) {
         const z = along(c, inn, out), s = seen(view, 0, c.share * world.tune.stageUp * lerp(0.9, 1, z), c.near, (c.near + CLOUD_SWEEP) * sweep);
         // (sideways the view spreads them from the pad's axis as the rocket comes up to them, but only so far)
         c.ax = pad.x + s.across + c.x + SIDE * Math.tanh((c.x * 0.55 * c.near * (s.k - 1)) / SIDE); c.ay = foot - s.height; c.k = s.k * lerp(SKY.back, SKY.front, z);
+        // The stack's nose comes up under a cloud with some body to it, near enough its middle: it is split there, once. (A wisp, or one the
+        // stack only brushes, is pushed by the pulses and no more.)
+        if (c.ct >= 0) { c.ct += dt; if (c.ct * 1000 >= SPLIT.end) c.ct = -2; }
+        else if (c.ct === -1 && stacked && c.kind > 0 && thin > 0.3) {
+          const off = (ship.x - c.ax) / c.k;
+          if (Math.abs(off) < SPLIT.reach * c.w && ship.y - tall < c.ay + SPLIT.ahead * c.k && ship.y > c.ay - 20 * c.k) {
+            c.ct = 0; c.cut = cloudCut(off, c.w); c.tx = off; c.tuft = tufted || (extrasOn() && Math.random() < SPLIT.tuft) ? 1 : 0; tufted = false;
+            // (where the bells are from the ship's middle, for a piece that goes after them)
+            if (c.tuft) { const n = geo.nozzle(0); tailDx = n.x - ship.x; tailDy = n.y - ship.y; }
+          }
+        }
+        if (upright) {
+          const off = Math.abs(ship.x - c.ax) / (0.58 * c.w * c.k), at = (ship.y - c.ay) / unit;
+          if (off < 1 && Math.abs(at) < 24) {
+            const d = smooth(1 - Math.abs(at) / 24) * smooth(clamp((1 - off) / 0.4, 0, 1)) * thin * KINDS[c.kind].dark;
+            if (d > dark) { dark = d; ship.shade.y = at; }
+          }
+        }
       }
-      for (const pass of [0, 1]) for (const c of sky) for (const b of c.bits) {
-        // (each puff swells and settles a little, slowly, so a cloud is never quite the same shape)
-        const r = b.r * c.k, x = c.ax + (b.x + Math.sin(swell * 0.31 + b.ph) * 0.05 * c.w) * c.k, y = c.ay + (b.y + Math.cos(swell * 0.23 + b.ph * 1.7) * 0.03 * c.w) * c.k;
-        if (x + r * 1.7 < left || y - r > foot) continue;
-        const [sx, sy] = shove(x, y);
-        // pushed aside as a pulse goes through (leaning into it, not jumping), drifting back slowly
-        if (!pass) { const back = Math.exp(-dt / 0.55), to = 1 - Math.exp(-dt / 0.12); b.dx = Math.abs(sx) > Math.abs(b.dx) ? b.dx + (sx - b.dx) * to : b.dx * back; b.dy = Math.abs(sy) > Math.abs(b.dy) ? b.dy + (sy - b.dy) * to : b.dy * back; }
-        const lit = Math.min(1, Math.hypot(sx, sy) / 5), edge = smooth(clamp((x - left) / 40, 0, 1));
-        if (pass) stamp(0, 0.6 * thin * edge, x + b.dx, y + b.dy - r * 0.3, r * 1.35, r * 0.6);
-        else stamp(0.24 + 0.2 * lit, 0.42 * thin * edge, x + b.dx, y + b.dy, r * 1.7, r * 0.72);
+      ship.shade.k = upright ? ship.shade.k + (dark - ship.shade.k) * (1 - Math.exp(-dt / 0.08)) : 0;
+      // Each cloud whole, the farthest first: the shade of its puffs, then the paper over them. A puff is pushed aside as a pulse goes through
+      // (leaning into it, not jumping) and by a landing's exhaust, and drifts back slowly; each swells and settles a little, slowly, so a
+      // cloud is never quite the same shape. The two pieces of a split one are moved apart whole, thinner and flatter toward the gap.
+      const back = Math.exp(-dt / 0.55), to = 1 - Math.exp(-dt / 0.12);
+      tailX = ship.x + tailDx; tailY = ship.y + tailDy;
+      for (const c of sky) {
+        const ms = c.ct >= 0 ? c.ct * 1000 : -1, gap = ms < 0 ? 0 : splitGap(ms);
+        for (const b of c.bits) {
+          let bx = b.x, by = b.y, br = b.r;
+          if (gap > 0) {
+            const edge = Math.max(0, 1 - Math.abs(bx - c.cut) / (0.48 * c.w)) * gap;
+            bx += SPLIT.part * cloudTravel(bx < c.cut ? -1 : 1, c.w, c.cut) * gap; by *= 1 - 0.7 * edge; br *= 1 - 0.38 * edge;
+          }
+          const r = br * c.k, x = c.ax + (bx + Math.sin(swell * 0.31 + b.ph) * 0.05 * c.w) * c.k, y = c.ay + (by + Math.cos(swell * 0.23 + b.ph * 1.7) * 0.03 * c.w) * c.k;
+          if (x + r * 1.7 < left || y - r > foot) { b.e = 0; continue; }
+          push(x, y);
+          const lit = Math.min(1, Math.hypot(pX, pY) / 5);
+          if (jet > 0) {
+            const ex = x - jetX, ey = y - jetY;
+            if (ey > -40 && ey < 120 && Math.abs(ex) < 80) { const blow = JET.push * jet * Math.exp(-(((ey - 28) / 34) ** 2) - (ex / 26) ** 2); pX += (ex / (Math.abs(ex) + 6)) * blow; pY += 0.3 * blow; }
+          }
+          b.dx = Math.abs(pX) > Math.abs(b.dx) ? b.dx + (pX - b.dx) * to : b.dx * back; b.dy = Math.abs(pY) > Math.abs(b.dy) ? b.dy + (pY - b.dy) * to : b.dy * back;
+          b.sx = x + b.dx; b.sy = y + b.dy; b.sr = r;
+          // (it is gone by the time its own edge reaches the strip's left or top, or the button's: none is ever cut straight. The right edge is the window's.)
+          b.e = b.a * thin * edgeFade(b.sx - left, r * 1.7, FADE.left) * edgeFade(b.sy - top, r * 0.72, FADE.top) * edgeFade(foot - b.sy, r * 0.72, FADE.foot);
+          daub(0, b.e, lit, b.sx, b.sy, r);
+        }
+        if (gap > 0) torn(c, 0, ms, gap, thin);
+        for (const b of c.bits) if (b.e > 0) daub(1, b.e, 0, b.sx, b.sy, b.sr);
+        if (gap > 0) torn(c, 1, ms, gap, thin);
       }
     }
     // the smoke, older under newer: a dark edge below, pale on top. It belongs to the pad: it fills out in its first second, goes on swelling
@@ -298,7 +505,7 @@ export function createAtmos(r: Rig) {
     }
     nS = kept;
     // (the flame lights what is near it: paler, and from the flame's side)
-    const glow = stacked ? smooth(clamp(age / 0.6, 0, 1)) : 0, bells = Math.max(0, up) / f;
+    const glow = stacked ? smooth(clamp(age / 0.6, 0, 1)) : 0, bells = Math.max(0, up) / f, brink = world.dims.pill.ok ? world.dims.pill.l + OFF_EDGE.lead : -1e9;
     for (let i = 0; i < nS; i++) {
       const b = smoke[i], q = b.t / b.life, Rp = lerp(b.r0, b.r1, 1 - (1 - Math.min(1, b.t / (b.side ? 0.5 + b.r1 * 0.07 : 0.9))) ** 3) * (1 + 0.06 * b.t), R = Rp * f;
       if (b.side) {
@@ -306,7 +513,8 @@ export function createAtmos(r: Rig) {
         if ((b.x - edge) * b.side < 0) b.x += (edge - b.x) * give;
       }
       push(axis + (b.x - pad.x) * f, base + (b.y - foot) * f);
-      const x = axis + (b.x - pad.x) * f + pX, y = Math.min(base + (b.y - foot) * f + pY, foot - R * 1.3 * b.flat), a = Math.min(1, b.t / 0.12) * (1 - q) ** 1.1;
+      // (it stands on the button; left of the button's edge its floor rises away: offEdge)
+      const x = axis + (b.x - pad.x) * f + pX, ry = R * 1.3 * b.flat, y = Math.min(base + (b.y - foot) * f + pY, foot - ry - offEdge(brink - x, ry)), a = Math.min(1, b.t / 0.12) * (1 - q) ** 1.1;
       const lit = glow * clamp(1 - Math.hypot(b.x - pad.x, foot - b.y - bells) / 60, 0, 1), to = b.side || (b.x < pad.x ? -1 : 1);
       stamp(b.tone + 0.22 - 0.13 * lit, 0.8 * a, x, y, R * 1.3, R * 1.3 * b.flat);
       stamp(b.tone * 0.5 * (1 - 0.6 * lit), 0.76 * a, x + R * lerp(-0.26, -0.24 * to, lit), y - R * lerp(0.36, 0.14, lit) * b.flat, R * 0.86, R * 0.86 * b.flat);
@@ -324,9 +532,11 @@ export function createAtmos(r: Rig) {
         if (kept !== i) { spray[i] = spray[kept]; spray[kept] = s; }
         kept++;
         const q = s.t / s.life, v = Math.hypot(s.vx, s.vy) || 1, fly = 1 - smooth(clamp(q / s.fly, 0, 1)), mist = 3.5 + 8 * q;
-        const len = lerp(mist, 3 + v * 0.06, fly) * f, wid = lerp(mist * 0.62, s.w, fly) * f, a = Math.min(1, s.t / 0.04) * (1 - q) ** 1.3 * Math.min(1, k);
+        const len = lerp(mist, 3 + v * 0.06, fly) * f, wid = lerp(mist * 0.62, s.w, fly) * f, x = axis + (s.x - pad.x) * f, past = brink - x;
+        // (the mist lies on the button too: past its left edge it thins to nothing and its floor rises, like the smoke's)
+        const a = Math.min(1, s.t / 0.04) * (1 - q) ** 1.3 * Math.min(1, k) * (past > 0 ? 1 - smooth(clamp(past / OFF_EDGE.mist, 0, 1)) : 1);
         if (a < 0.004) continue;
-        const x = axis + (s.x - pad.x) * f, y = Math.min(base + (s.y - foot) * f, foot - wid), c = s.vx / v, n = s.vy / v;
+        const y = Math.min(base + (s.y - foot) * f, foot - wid - offEdge(past, wid)), c = s.vx / v, n = s.vy / v;
         g.setTransform(c * dpr, n * dpr, -n * dpr, c * dpr, (x - left) * dpr, (y - top) * dpr);
         // (its shade lies under it, whichever way it flies)
         g.globalAlpha = 0.8 * a; g.drawImage(puff(haze), n * wid * 0.7 - len * 1.35, c * wid * 0.7 - wid * 1.5, len * 2.7, wid * 3);
@@ -346,6 +556,32 @@ export function createAtmos(r: Rig) {
       g.beginPath(); g.arc(0, 0, R + w, 0, 7); g.arc(0, 0, r0, 0, 7, true); g.fill('evenodd'); g.restore();
     }
     g.globalCompositeOperation = 'source-over';
+    // The birds, over it all: in from the right under the clouds, a few beats and a long glide, the smaller one behind and a little higher,
+    // out through the strip's left like the clouds. When the engines light under them each turns, one a moment after the other, banks up and
+    // away from the stack (back the way it came, if it had not yet passed the pad) and is gone within a second.
+    if (flock) {
+      birdT += dt; birdX -= birdSpeed * dt;
+      if (scare >= 0) scare += dt;
+      let gone = 0;
+      g.fillStyle = inkCss;
+      for (let i = 0; i < skyBirds.length; i++) {
+        const bird = skyBirds[i], since = scare < 0 ? -1 : scare * 1000 - bird.delayMs, h = i * 3;
+        let x = birdX + bird.dx, y = foot - bird.height + Math.sin(birdT * 0.9 + i * 2) * 1.4, beat = birdBeat(bird, birdT * 1000), bank = 0, size = 1, a: number = bird.opacity, turn = 1;
+        if (since >= 0) {
+          if (held[h] !== held[h]) { held[h] = beat; held[h + 1] = x; held[h + 2] = y; }
+          let j = 1;
+          while (j < birdEscape.length - 1 && birdEscape[j][0] < since) j++;
+          const e0 = birdEscape[j - 1], e1 = birdEscape[j], u = clamp((since - e0[0]) / (e1[0] - e0[0]), 0, 1);
+          turn = held[h + 1] > pad.x + BIRDS.turn ? -1 : 1; beat = held[h];
+          x = held[h + 1] + turn * lerp(e0[1], e1[1], u); y = held[h + 2] + lerp(e0[2], e1[2], u); bank = lerp(e0[3], e1[3], u); size = lerp(e0[4], e1[4], u); a *= lerp(e0[5], e1[5], u);
+          if (u >= 1) { gone++; continue; }
+        } else if (x + 7 < left) { gone++; continue; }
+        g.globalAlpha = a * edgeFade(x - left, 6, FADE.left) * Math.min(1, k);
+        outline(bird, beat, bank, x, y, size, turn);
+      }
+      g.globalAlpha = 1;
+      if (gone === skyBirds.length) flock = false;
+    }
   };
   // While nothing else moves the page's own loop is asleep: the sky is drawn from here, a few times a second (its drift is slow), and not at all in a
   // hidden tab, with motion reduced (no timer runs then) or where the rocket does not fly. After a long gap it is a new sky, but not after reduced motion.
@@ -356,7 +592,23 @@ export function createAtmos(r: Rig) {
     if (gap > NEW_SKY) stale = true;
     frame(Math.min(gap, 0.25));
   }, IDLE_MS, document, matchMedia('(prefers-reduced-motion: reduce)'), (reduced) => { if (reduced && on) end(); drawnAt = performance.now(); });
-  if (process.env.NODE_ENV !== 'production') (window as unknown as { __air?: () => unknown }).__air = () => ({ far: world.far, eye, y: ship.y, size: (ship.sCur * ship.zK) / geo.sPad(), sky: sky.map((c) => [c.ax, c.ay, c.k]) });
+  // Dev checks: `__air()` says where the clouds are (and each one's kind, puffs as last drawn and split, the birds, the landing's jet and the
+  // shade on the hull). `__air.seed()` is a new sky; `__air.raw()` the clouds themselves; `__air.birds()` sends a pair now; `__air.split(tuft, x)`
+  // puts a low or middle cloud in the stack's way and holds it there, so the next launch splits it (`tuft`: and a piece follows the booster).
+  if (process.env.NODE_ENV !== 'production') (window as unknown as { __air?: unknown }).__air = Object.assign(
+    () => ({ far: world.far, eye, y: ship.y, size: (ship.sCur * ship.zK) / geo.sPad(), sky: sky.map((c) => [c.ax, c.ay, c.k]), ids: sky.map((c) => c.id), kinds: sky.map((c) => c.kind), split: sky.map((c) => c.ct), puffs: sky.map((c) => c.bits.map((b) => [b.sx, b.sy, b.e])), birds: flock ? { x: birdX, t: birdT, scare } : null, jet, smoke: nS, shade: { ...ship.shade }, strip: { left, top, foot: lf } }),
+    {
+      seed: () => { if (on) seed(); },
+      raw: () => sky,
+      birds: () => { if (on) fly(); return flock; },
+      split: (tuft = false, x = 4) => {
+        const c = sky.find((q) => q.kind === 2) ?? sky.find((q) => q.kind === 1);
+        if (!c) return false;
+        c.x = x; c.v = 0.5; c.ct = -1; tufted = tuft;
+        return true;
+      },
+    },
+  );
   /** Smoke or a pulse still in the air (the sky alone keeps nothing awake). */
-  return { frame, end, busy: () => nS > 0 || nW > 0 || pulses.length > 0, dispose: () => { quiet(); end(); canvas?.remove(); canvas = null; delete (window as unknown as { __air?: unknown }).__air; } };
+  return { frame, end, busy: () => nS > 0 || nW > 0 || pulses.length > 0, dispose: () => { quiet(); cancelAnimationFrame(wing); end(); canvas?.remove(); canvas = null; delete (window as unknown as { __air?: unknown }).__air; } };
 }

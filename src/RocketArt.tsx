@@ -490,7 +490,8 @@ export function PadBack() {
         <path className="pad__outline" d="M30.54 21.41H.12V24.47H30.54ZM39.06 24.47V18Q39.06 15.2 36.26 15.2H30.54V24.47Z" />
         <path className="pad__ink" d="M30.54 21.41H.12V24.47H30.54Z M39.06 24.47V18Q39.06 15.2 36.26 15.2H30.54V24.47Z" />
         <path className="pad__paper" d="M37.36 16.9H32.24V21.41H37.36Z" />
-        {[2.8, 10, 18.8, 26, 34.8].map((cx) => <circle className="pad__ink" key={cx} cx={cx} cy="26.93" r="2.63" />)}
+        {/* each wheel is a part of its own inside the truck's: the stage widens it under a load (core/scene TYRES) */}
+        {[2.8, 10, 18.8, 26, 34.8].map((cx, i) => <circle className="pad__ink pad__tyre" data-pad={`tyre${i}`} key={cx} cx={cx} cy="26.93" r="2.63" />)}
       </Part>
     </span>
     </>

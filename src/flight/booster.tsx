@@ -6,6 +6,8 @@
 import type { Ref, RefObject } from 'react';
 import { BOOSTER_OUTLINE, BoosterBody, RocketFlame } from '../RocketArt';
 import { scrollTarget } from '../ScrollTarget';
+import { lookAheadMs } from '../assets/fins';
+import { partMs as STAGE_MS } from '../assets/staging-light';
 import type { BoosterFrame } from '../booster3d';
 import { BELLS, type BoosterPath, CARRY_STEP, type Carry, HOLD_PX, type PathInput, PIVOT_GAP, REACH, boosterFromShip, carried, carryCap, carryOver, catchPose, createBoosterClock, createBoosterPath, cuePuffs, STAGING, staging, ventPuffs } from '../core/boosterPath';
 import { bargePlan, extrasOn, nearMiss } from '../core/extras';
@@ -26,6 +28,8 @@ const LEAD = 300;
 const GROUND_Y = 29.56;
 /** After the window changes size the page may go on settling for this long, ms; a move of the arms or the deck of more than MOVED px in a frame is the window's doing until then. */
 const SETTLE_MS = 600, MOVED = 2;
+/** How far ahead of the body the grid fins look, s (the 3D booster's steering). */
+const FIN_AHEAD = lookAheadMs / 1000;
 
 export type BoosterEls = { halo: SVGGElement; stack: SVGGElement; flame: SVGGElement; fall: HTMLDivElement; fallFlame: SVGGElement };
 type Refs = { [K in keyof BoosterEls]: RefObject<BoosterEls[K] | null> };
@@ -147,7 +151,7 @@ export function createBooster(r: Rig) {
       vent(t, s);
       if (gl && ship.r3d) {
         ride(false);
-        send(gl, { stacked: true, finFold: 0, finTilt: 0, throttle: clamp(look.th, 0, 1) * st.throttle, spread: st.spread, flash: st.flash, shade: look.shade, t: t / 1000, ground }, later);
+        send(gl, { stacked: true, finFold: 0, finTilt: 0, throttle: clamp(look.th, 0, 1) * st.throttle, spread: st.spread, flash: st.flash, stage: STAGE_MS + 1000 * s, light: world.tune.stageLight, shade: look.shade, t: t / 1000, ground }, later);
         return;
       }
       send(gl, null, later);
@@ -175,6 +179,9 @@ export function createBooster(r: Rig) {
       send(gl, {
         stacked: false, x: b.x, y: b.y, u: b.u, a: b.a, z: b.z, roll: b.roll, finFold: 0, finTilt: b.tilt,
         throttle: b.throttle, spread: b.spread, flash: staging(since(t)).flash, shade: b.shade, t: t / 1000, puffs: fall.puffs, ground,
+        // for the 3D booster's own looks: the staging light's clock, and what its fins steer by (the turn a moment ahead, the clock, the burn's time)
+        stage: STAGE_MS + 1000 * since(t), light: world.tune.stageLight,
+        turn: fall.path.turnRate(fall.clock.p, FIN_AHEAD), flown: fall.clock.p * fall.path.duration * 1000, burnAt: fall.path.burnAt * 1000, steer: world.tune.finSteer,
       }, later);
       return;
     }
@@ -298,6 +305,8 @@ export function createBooster(r: Rig) {
       if (resized || (t < fall.settleBy && Math.hypot(way.x - fall.ax, way.y - fall.ay) > MOVED))
         fall.carry = carryOver(p, where(fall), where(fall, p - CARRY_STEP), path.at(p), path.at(p - CARRY_STEP), path.duration / fall.path.duration);
       fall.key = way.key; fall.path = path;
+      // (the sea counts down to touchdown for its wash, and let go of the count when the window changed: what is left of the new way)
+      if (fall.sea) sea.expect(((1 - p) * path.duration * 1000 * world.tune.homePace) / 100, true);
     }
     fall.ax = way.x; fall.ay = way.y;
     // Nothing hurries a landing at sea.

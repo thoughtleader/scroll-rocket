@@ -5,6 +5,7 @@ import { scrollTarget } from '../ScrollTarget';
 import type { Space3D } from '../planet3d';
 import { clamp, easeIO, lerp, smooth, wrap } from '../core/math';
 import { GEAR_VIEW, orbitSeen, orbitSettled, orbitShade, orbitTall } from '../core/orbit';
+import { heatStart } from '../assets/hull-light';
 import { STACK } from '../core/scene';
 import type { Rig } from './rig';
 
@@ -26,6 +27,31 @@ export function createDraw(r: Rig) {
   // seen or not, so it is paused (data-live="0") whenever the plasma is at 0.
   const streaksLive = (on: boolean) => { const v = on ? '1' : '0'; if (plasmaEl.getAttribute('data-live') !== v) plasmaEl.setAttribute('data-live', v); };
 
+  // The stretch of the belly that is hot, in the drawing's y (nose 0): the sheath's two strokes are dashed down to it and a streak shows once the heat has
+  // reached where it leaves the hull. The sheath's length at each y is measured once, here, from its own path; written only when the stretch has moved.
+  const sheath = Array.from(plasmaEl.querySelectorAll<SVGPathElement>('.rocket__sheath path')), streaks = Array.from(plasmaEl.querySelectorAll<SVGPathElement>('.rocket__streak'));
+  /** Where each streak leaves the hull (the drawing's y), in the artwork's order. */
+  const STREAK_Y = [4.2, 27.5, 10, 18];
+  const edge: [number, number][] = [];
+  try { const p = sheath[0], n = p.getTotalLength(); for (let i = 0; i <= 40; i++) edge.push([p.getPointAtLength((n * i) / 40).y, (n * i) / 40]); } catch { /* no path geometry here: the whole sheath, as it was */ }
+  const along = (y: number) => {
+    if (y <= edge[0][0]) return 0;
+    for (let i = 1; i < edge.length; i++) if (y <= edge[i][0]) return lerp(edge[i - 1][1], edge[i][1], (y - edge[i - 1][0]) / Math.max(1e-6, edge[i][0] - edge[i - 1][0]));
+    return edge[edge.length - 1][1];
+  };
+  let spanA = -1, spanB = -1, streaksOn = 15;
+  const heatSpan = (fore: number, aft: number) => {
+    if (edge.length < 2) return;
+    const a = Math.round(along(fore) * 4) / 4, b = Math.round(along(aft) * 4) / 4, whole = a <= 0 && b >= edge[edge.length - 1][1];
+    if (a !== spanA || b !== spanB) {
+      spanA = a; spanB = b;
+      for (const p of sheath) { p.style.strokeDasharray = whole ? '' : `${Math.max(0.01, b - a).toFixed(2)} 999`; p.style.strokeDashoffset = whole ? '' : (-a).toFixed(2); }
+    }
+    let on = 0;
+    for (let i = 0; i < streaks.length; i++) if (STREAK_Y[i] >= fore - 1 && STREAK_Y[i] <= aft + 1) on |= 1 << i;
+    if (on !== streaksOn) { streaksOn = on; streaks.forEach((s, i) => { s.style.visibility = on & (1 << i) ? '' : 'hidden'; }); }
+  };
+
   // ---- the roll program: once per launch, a beat after it leaves the pad, it rolls (tuned: amount in turns, duration, delay) ----
   // Art only (RocketArt rocketRollArt): the window slides round, the fins trade width, the steel of the far side comes into view. Physics never sees it.
   const finB = Array.from(hullEl.querySelectorAll<SVGPathElement>('.rocket__rfins--back path'));
@@ -36,8 +62,10 @@ export function createDraw(r: Rig) {
   let wearShown = 0;
   /** `now`: written whatever it was (a new ship's none, or the host may have drawn its icon anew). A whole mark is always written, so the parked ship shows it right in. */
   const drawWear = (now = false) => {
-    if (!now && (ship.scorch === wearShown || (Math.abs(ship.scorch - wearShown) < 0.04 && ship.scorch % 1 !== 0))) return;
-    wearShown = ship.scorch;
+    // (the wear the hull's light shows, core/wear: a flight's new mark waits for the heat to go, then comes in as its last edge cools)
+    const wear = ship.hull.wear;
+    if (!now && (wear === wearShown || (Math.abs(wear - wearShown) < 0.04 && wear % 1 !== 0))) return;
+    wearShown = wear;
     for (const el of [rocketEl, document.querySelector<HTMLElement>(at.current.icon)]) el?.style.setProperty('--ship-wear', wearShown.toFixed(2));
   };
   const drawRoll = (force = false) => {
@@ -220,7 +248,7 @@ export function createDraw(r: Rig) {
         art.sent = gl3;
         gl3.setRocket({
           // (a launch is looked at from close in, world.zoom: bigger, and that much farther from the pad's foot)
-          x: world.dims.pad.x + (xw - world.dims.pad.x) * world.zoom, y: artY(29.56) + (ship.y + ship.fxNow.oy - artY(29.56)) * world.zoom, u: (size / 24) * ship.sCur * world.zoom, a, roll: art.phi, vx: ship.vx, vy: ship.vy, shade, wear: ship.scorch, park: ship.orbit.on ? orbitSettled(ship.orbit) && !ship.visited : undefined, show: !ship.orbit.on || (orbitSettled(ship.orbit) && orbitSeen(ship.orbit, scrollTarget.pos.r, GEAR_VIEW, world.dims.cw, world.dims.vh, ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.5 * scrollTarget.pos.r)), dim: ship.orbit.on ? orbitShade(ship.orbit, ship.x, ship.y, scrollTarget.pos.r) : 0,
+          x: world.dims.pad.x + (xw - world.dims.pad.x) * world.zoom, y: artY(29.56) + (ship.y + ship.fxNow.oy - artY(29.56)) * world.zoom, u: (size / 24) * ship.sCur * world.zoom, a, roll: art.phi, vx: ship.vx, vy: ship.vy, shade, wear: ship.hull.wear, hull: ship.hull, park: ship.orbit.on ? orbitSettled(ship.orbit) && !ship.visited : undefined, show: !ship.orbit.on || (orbitSettled(ship.orbit) && orbitSeen(ship.orbit, scrollTarget.pos.r, GEAR_VIEW, world.dims.cw, world.dims.vh, ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.5 * scrollTarget.pos.r)), dim: ship.orbit.on ? orbitShade(ship.orbit, ship.x, ship.y, scrollTarget.pos.r, world.dims.cw) : 0, alarm: ship.alarm,
           fx: sx, fy: sy, fo: flameOp * lit,
           fl3: { len: lenQ, wid: widBase, th, dying, e, brake: ship.fxNow.brake || burn, flick: world.tune.flameFlick, core: world.tune.flameCore, parts: world.tune.flameParts }, puffs: puffQ.splice(0),
           bare: ship.orbit.on, bankOn: world.r3dBankCfg >= 0.5 && !ship.orbit.on, depthOn: world.r3dDepthCfg >= 0.5 && !ship.orbit.on, zf: ship.zf, zN: ship.zN, zr: ship.zR, fade: world.r3dFadeCfg >= 0.5 ? 0.3 * ship.zf : 0, t: t / 1000, tilt: ship.orbit.on ? clamp((Math.atan2(ship.orbit.vz, Math.hypot(ship.vx, ship.vy)) * 180) / Math.PI, -50, 50) * smooth(clamp(ship.orbit.age / 0.6, 0, 1)) * Math.cos(Math.PI * smooth(ship.orbit.flip)) : ship.phase === 'chase' && ship.xf.ph !== 0 ? clamp(ship.angV * 0.06, -38, 38) : 0,
@@ -229,10 +257,13 @@ export function createDraw(r: Rig) {
     }
     drawWear();
     // Re-entry heat along the belly: strongest at speed, flickering, gone when it turns upright.
-    if (ship.plasmaCur > 0.01) {
+    // It starts at the leading shoulder and spreads along the belly with the glow on the hull (core/wear heatStep): the sheath is drawn over that stretch only.
+    const hl = ship.hull, hot = hl.spread >= 0;
+    if (ship.plasmaCur > 0.01 && (hot || hl.gain <= 0 || ship.plasmaCur >= heatStart)) {
       streaksLive(true);
       plasmaEl.style.opacity = Math.min(1, ship.plasmaCur * 1.25 * (0.85 + Math.random() * 0.15)).toFixed(2);
       plasmaEl.style.setProperty('--pl', ship.plasmaCur.toFixed(2));
+      heatSpan(hot ? hl.fore : 0, hot ? hl.aft : 99);
     } else { streaksLive(false); plasmaEl.style.opacity = '0'; }
     // Only the rocket's own small hit area takes the pointer, and not while it is on or near the pad (the pill is there) or setting down.
     const hit = !stacked && !(ship.orbit.on && ship.orbit.z < 0) && (ship.phase === 'chase' || (ship.phase === 'land' && ship.stage === 'flop')) && dp > 40;

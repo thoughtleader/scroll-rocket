@@ -11,9 +11,10 @@
 import { PAD_BOX } from '../RocketArt';
 import type { PadAnchors } from '../anchors';
 import type { PadMode, PadState, PadWork } from '../core/pad';
-import { watchWear } from '../core/wear';
-import { MAST_FULL, type Pose, REST, TOWER_KEYS, UMBILICAL, WORK, countLeft, giveFor, hoseAt, restPose, towerTween, workPose } from '../core/scene';
+import { clamp } from '../core/math';
 import { DEFAULTS } from '../core/tune';
+import { watchWear } from '../core/wear';
+import { MAST_FULL, type Pose, REST, TOWER_KEYS, TYRES, UMBILICAL, WORK, countLeft, giveFor, hoseAt, restPose, towerTween, tyreSpread, workPose } from '../core/scene';
 import { type PadHost, createPadHost } from './padHost';
 
 const FLY = '(min-width: 768px) and (hover: hover)', STILL = '(prefers-reduced-motion: reduce)';
@@ -21,7 +22,9 @@ const FLY = '(min-width: 768px) and (hover: hover)', STILL = '(prefers-reduced-m
 const padMode = (): PadMode => (!matchMedia(FLY).matches ? 'compact' : matchMedia(STILL).matches ? 'static' : 'fly');
 
 const TOWER_PARTS = ['mast', 'footing', 'carriage', 'beam', 'front', 'umbilical'] as const;
-const VEHICLE_PARTS = ['deck', 'mount', 'lintel', 'truck', 'bed', 'booster', 'halo', 'ship'] as const;
+/** The truck's wheels, left to right: each widens under the load about its own middle (they are inside the truck's part and go where it goes). */
+const TYRE_PARTS = ['tyre0', 'tyre1', 'tyre2', 'tyre3', 'tyre4'] as const;
+const VEHICLE_PARTS = ['deck', 'mount', 'lintel', 'truck', 'bed', 'booster', 'halo', 'ship', ...TYRE_PARTS] as const;
 type Part = (typeof TOWER_PARTS)[number] | (typeof VEHICLE_PARTS)[number];
 
 /** Something under way: `clock` ms into it at `t0`, running `speed` times as fast as written. */
@@ -41,9 +44,13 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
 
   // This layout's lengths: px per unit, how far right of the pad the truck is out of sight, and what the arms give under a caught booster.
   let u = 0.589, off = 100, give = giveFor(u, 1);
+  /** How far the tyres spread under the booster (the --rocket-truck-load tune: 1 as shipped, 0 not at all; more than 1.2 and neighbours would touch). */
+  let load: number = DEFAULTS.truckLoad;
   const measure = () => {
     if (!glyph) return;
-    const scale = parseFloat(getComputedStyle(pill).getPropertyValue('--rocket-pad-scale')) || 0.86;
+    const cs = getComputedStyle(pill), tuned = parseFloat(cs.getPropertyValue('--rocket-truck-load'));
+    const scale = parseFloat(cs.getPropertyValue('--rocket-pad-scale')) || 0.86;
+    load = clamp(Number.isFinite(tuned) ? tuned : DEFAULTS.truckLoad, 0, 1.2);
     u = ((glyph.offsetHeight || 20) / 29.2) * scale;
     const r = glyph.getBoundingClientRect();
     // seen from high up the whole pad is smaller, so the window's edge is more of its units away
@@ -72,6 +79,8 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
       case 'booster':
       case 'halo': return { transform: move(p.boosterX, p.booster), opacity: String(p.boosterShown) };
       case 'ship': return { transform: `translate(${(p.shipX * u).toFixed(2)}px, ${((p.ship - REST) * u).toFixed(2)}px)` };
+      // wider only: its height and its place on the road are kept
+      default: return { transform: `scaleX(${(1 + TYRES.share[TYRE_PARTS.indexOf(part)] * p.tyres * load).toFixed(3)})` };
     }
   };
 
@@ -260,6 +269,15 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
   if (process.env.NODE_ENV !== 'production') (window as unknown as { __umbilical?: unknown }).__umbilical = {
     go: () => { hoseOff(); letGo = true; retarget(host.s); }, back: () => { hoseOff(); letGo = false; retarget(host.s); }, at: () => pose().hose,
   };
+  // Dev checks only: the truck stands at the pad for a moment and its tyres take the load again, `gain` times as far and `slow` times as long.
+  if (process.env.NODE_ENV !== 'production') (window as unknown as { __truck?: { load(gain?: number, slow?: number): void } }).__truck = {
+    load: (gain = 1, slow = 1) => {
+      measure();
+      const ms = 700 * slow, n = Math.ceil(ms / FRAME), shown = { ...restPose(host.s), truckShown: 1, deck: 1 };
+      for (const part of ['deck', 'truck', 'bed'] as const) els[part]?.animate([style(part, shown), style(part, shown)], { duration: ms });
+      TYRE_PARTS.forEach((part, i) => els[part]?.animate(Array.from({ length: n + 1 }, (_, f) => ({ transform: `scaleX(${(1 + TYRES.share[i] * tyreSpread((ms * f) / n / slow - 150) * gain * load).toFixed(3)})` })), { duration: ms }));
+    },
+  };
 
   return {
     host,
@@ -280,6 +298,7 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
       stopTimers();
       hoseOff();
       delete (window as unknown as { __umbilical?: unknown }).__umbilical;
+      delete (window as unknown as { __truck?: unknown }).__truck;
       veh = stop(veh);
       tow = stop(tow);
       for (const el of Object.values(els)) el?.removeAttribute('style');

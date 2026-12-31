@@ -8,14 +8,26 @@
  * show a booster a screen away from it with the stretch of a wide lens). On the first free frames the difference between where it was
  * stacked and where the path says it is dies away, so parting has no jump.
  *
- * Draw calls: halo, hull, bells, fins (merged, rebuilt only when they move), the two flame shells, the exhaust puffs, and the staging flash.
- * The hull, fin and bell materials are the ship's own shaders with the ship's uniforms (light, palette), with the look's weight their own.
+ * Draw calls: halo, hull, bells, fins (merged, rebuilt only when they move), the two flame shells, the exhaust puffs, the bells' glow after
+ * cutoff, and the staging flash. The hull, fin and bell materials are the ship's own shaders with the ship's uniforms (light, palette), with
+ * the look's weight their own.
+ *
+ * Hot staging (assets/staging-light), about 300 ms on the staging clock: a white light deep in the ring, seen through the opening that faces
+ * us and then the ones beside it; a narrow glint that crosses the steel under the ring the way the hull is rolling; the two side jets; and
+ * the ship's exhaust let out as the gap opens (`reveal`). The light and the glint are white and are drawn only inside the ring and on the
+ * hull's own face; the jets are cut where they would cross the hull, so the steel stays steel and the pink stays on the exhaust.
+ *
+ * Steering (assets/fins): on its way home the fins swing about their stalks a moment before the body turns, most of all just before the
+ * landing burn, and come back as it settles. The pair across the screen shows it, whichever pair the roll has put there.
  */
 import {
   BoxGeometry, BufferGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh,
   type Object3D, PerspectiveCamera, Quaternion, Scene, Shape, ShapeGeometry, ShaderMaterial, Vector3, type WebGLRenderer,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { finAngle, finDemand } from './assets/fins';
+import { looks } from './assets/looks';
+import { frontOpening, ring, stageValue } from './assets/staging-light';
 import { createFlame3D, FLAME_LEN, type Flame3, type Puff3 } from './flame3d';
 import { HALF_LEN, PIVOT_GAP, REACH } from './core/boosterPath';
 import { wear } from './core/wear';
@@ -117,7 +129,13 @@ function haloGeometry() {
   return { geo, body };
 }
 
-/** The staging flash: two short tongues out of the ring's sides, accent with a pale heart. They start inside the hull, which hides their roots. */
+/** The glint's surface stands this far off the hull, and the staging clock's cue is over at this many ms. */
+const GLINT_R = R_HULL + 0.06, CUE_MS = 300;
+/**
+ * The staging flash, one mesh whose y = 0 is the middle of the ring's openings. `aHeart` says which part a vertex is: 0 and 1 the two short
+ * tongues out of the ring's sides, accent with a pale heart; 2 the light inside the ring, a sheet across its middle that only the openings
+ * show; 3 the glint, a strip of the hull's near face under the ring.
+ */
 function flashGeometry() {
   const pos: number[] = [], heart: number[] = [];
   const tongue = (pts: [number, number][], sg: number, c: number, z: number) => {
@@ -127,28 +145,77 @@ function flashGeometry() {
     tongue([[3, 0.9], [9, 1.5], [14, 0], [9, -1.5], [3, -0.9]], sg, 0, 0);
     tongue([[3, 0.45], [8, 0.7], [10.8, 0], [8, -0.7], [3, -0.45]], sg, 1, 0.1);
   }
+  const quad = (a: [number, number, number], b: [number, number, number], c: [number, number, number], d: [number, number, number], kind: number) => {
+    for (const q of [a, b, c, a, c, d]) { pos.push(...q); heart.push(kind); }
+  };
+  // the sheet of light: from the deck up the cavity, the ring's inside width
+  const y0 = ring.deckY - ring.holeY, y1 = y0 + ring.cavityL, w = ring.cavityR;
+  quad([-w, y0, 0], [w, y0, 0], [w, y1, 0], [-w, y1, 0], 2);
+  // the glint's strip: the near half of the hull, as high as the glint is
+  const g0 = ring.glintY - ring.glintHalfH - ring.holeY, g1 = ring.glintY + ring.glintHalfH - ring.holeY, N = 16;
+  for (let k = 0; k < N; k++) {
+    const a = (-80 + (160 * k) / N) * D2R, b = (-80 + (160 * (k + 1)) / N) * D2R;
+    const ax = GLINT_R * Math.sin(a), az = GLINT_R * Math.cos(a), bx = GLINT_R * Math.sin(b), bz = GLINT_R * Math.cos(b);
+    quad([ax, g0, az], [bx, g0, bz], [bx, g1, bz], [ax, g1, az], 3);
+  }
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(pos, 3));
   g.setAttribute('aHeart', new Float32BufferAttribute(heart, 1));
   return g;
 }
 const FLASH_VS = /* glsl */ `
-  attribute float aHeart; uniform float uK; varying float vH; varying float vS;
+  attribute float aHeart; uniform float uK; varying float vH; varying float vS; varying vec2 vAt;
   void main() {
     vH = aHeart;
     vec3 p = position;
     float out_ = max(abs(p.x) - 5.0, 0.0);
     vS = out_ / 9.0;
-    p.x = sign(p.x) * (min(abs(p.x), 5.0) + out_ * uK);
-    p.y *= 0.5 + 0.5 * uK;
+    // only the tongues stretch
+    if (aHeart < 1.5) {
+      p.x = sign(p.x) * (min(abs(p.x), 5.0) + out_ * uK);
+      p.y *= 0.5 + 0.5 * uK;
+    }
+    vAt = p.xy;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }
 `;
 const FLASH_FS = /* glsl */ `
   precision highp float;
-  uniform vec3 uA, uB; uniform float uOpacity; varying float vH; varying float vS;
-  void main() { gl_FragColor = vec4(mix(uA, uB, vH), uOpacity * (1.0 - 0.6 * vS)); }
+  uniform vec3 uA, uB, uGain; uniform float uOpacity, uCut, uLight, uRoll, uFront, uGlintX, uGlint; varying float vH; varying float vS; varying vec2 vAt;
+  void main() {
+    vec4 c;
+    if (vH < 1.5) {
+      // the jets, cut where they would cross the hull: the pink stays outside it
+      if (abs(vAt.x) < uCut) discard;
+      c = vec4(mix(uA, uB, vH), uOpacity * (1.0 - 0.6 * vS));
+    } else if (vH < 2.5) {
+      // the light in the ring: which opening this is seen through, counted from the one that faced us at first light
+      float i = floor((asin(clamp(vAt.x / ${R_HULL.toFixed(1)}, -1.0, 1.0)) - uRoll) / ${(ring.pitchDeg * D2R).toFixed(5)} + 0.5);
+      float d = abs(mod(i - uFront + 5.0, 10.0) - 5.0);
+      c = vec4(vec3(1.0), uLight * (d < 0.5 ? uGain.x : (d < 1.5 ? uGain.y : uGain.z)));
+    } else {
+      // the glint: a narrow upright streak, soft at its sides and ends
+      float g = (1.0 - smoothstep(0.25, ${ring.glintHalfW.toFixed(2)}, abs(vAt.x - uGlintX))) * (1.0 - smoothstep(0.75, ${ring.glintHalfH.toFixed(2)}, abs(vAt.y - (${(ring.glintY - ring.holeY).toFixed(2)}))));
+      c = vec4(vec3(1.0), uGlint * g);
+    }
+    if (c.a < 0.004) discard;
+    gl_FragColor = c;
+  }
 `;
+
+/**
+ * The staging cue's latch, on the staging clock (ms; the parting is at assets/staging-light's partMs). It runs only when the clock is seen
+ * to cross its start: a clock that arrives part way through (the stack was held for height, a frame was missed) leaves the cue out, as do
+ * reduced motion and a strength of 0. Returns 0 while it is out, 2 on the frame it begins and 1 while it runs on.
+ */
+export function stageCue(was: { on: boolean; ms: number }, ms: number | undefined, strength: number, reduced: boolean): 0 | 1 | 2 {
+  if (ms === undefined || !(ms >= 0 && ms <= CUE_MS) || !(strength > 0) || reduced) return 0;
+  return was.on ? 1 : ms < 60 && was.ms < 0 ? 2 : 0;
+}
+/** How much of the ship's own exhaust shows on the staging clock: nothing until the gap opens, when the cue runs; all of it otherwise. */
+export const exhaustReveal = (on: boolean, ms: number | undefined) => (on && ms !== undefined && ms >= 0 && ms <= CUE_MS ? stageValue(ms, 9) : 1);
+/** The fins' tilt for a turn rate (deg/s clockwise, a moment ahead), the path clock and the burn's time on it (ms), and the tuned strength: never past 75 degrees. */
+export const finSteer = (turn: number, flown: number, burnAt: number, strength: number) => clamp(finDemand(turn, flown, burnAt) * strength, -75, 75);
 
 // ---- the module ----
 type At = {
@@ -169,6 +236,10 @@ export type BoosterFly = At & { x: number; y: number; u: number; a: number; z: n
 /** What the flight hands the planet each frame (Space3D.setBooster): stacked under the ship, or its own body at a pose from core/boosterPath. */
 export type BoosterFrame = Omit<At, 'camD'> & {
   finFold: number; finTilt: number; throttle: number; spread: number; flash?: number;
+  /** The staging clock, ms (the parting at 120), and the strength of the light in the ring (0: the flash alone, as before). */
+  stage?: number; light?: number;
+  /** Steering, on the way home: the body's turn a moment ahead (deg/s clockwise), the path clock and the landing burn's time on it (ms), and the strength (0: fins flat). Without `turn` the fins take `finTilt`. */
+  turn?: number; flown?: number; burnAt?: number; steer?: number;
 } & ({ stacked: true } | { stacked: false; x: number; y: number; u: number; a: number; z: number; roll: number });
 /** The strip the canvas covers: its left edge in the window, its size, the camera's distance. */
 export type BoosterView = { left: number; cw: number; ch: number; camD: number };
@@ -184,6 +255,8 @@ export interface Booster3D {
   stack(ship: Group, at: BoosterStack): void;
   /** Free: call once per frame; then `paint`. */
   fly(at: BoosterFly): void;
+  /** How much of the ship's own exhaust to draw this frame, 0 to 1: held back while the staging light is the cue, let out as the gap opens. */
+  reveal(f: BoosterFrame | null, reduced?: boolean): number;
   /** One frame of the flight's: fins, engines, then `stack` or `fly`; hidden for null, or stacked with no ship drawn. */
   apply(f: BoosterFrame | null, ship: { group: Group; x: number; y: number; roll: number } | null, camD: number, reduced?: boolean): void;
   hide(): void;
@@ -218,7 +291,10 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
   const v3 = (c: [number, number, number]) => new Vector3(c[0], c[1], c[2]);
   const flashMat = new ShaderMaterial({
     vertexShader: FLASH_VS, fragmentShader: FLASH_FS, transparent: true, depthWrite: false, side: DoubleSide,
-    uniforms: { uA: { value: v3(env.pal.accent) }, uB: { value: v3(env.pal.core) }, uOpacity: { value: 0 }, uK: { value: 0 } },
+    uniforms: {
+      uA: { value: v3(env.pal.accent) }, uB: { value: v3(env.pal.core) }, uOpacity: { value: 0 }, uK: { value: 0 }, uCut: { value: 0 },
+      uLight: { value: 0 }, uGain: { value: new Vector3() }, uRoll: { value: 0 }, uFront: { value: 0 }, uGlintX: { value: 0 }, uGlint: { value: 0 },
+    },
   });
 
   // ---- meshes ----
@@ -239,17 +315,22 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
   rolling.add(hull, bells, finMesh, soot.mesh);
   const flash = new Mesh(flashGeometry(), flashMat);
   flash.position.y = 19.7; flash.renderOrder = 5; flash.visible = false; flash.frustumCulled = false;
-  const flame = createFlame3D(env.pal);
+  // the five bells' mouths, for the glow after cutoff: it rolls with them
+  const flame = createFlame3D(env.pal, BELLS_AT.map(([x, z]) => [x, z, 1.75, 1.46] as const));
+  rolling.add(flame.glow);
+  flame.glow.position.y = -HALF_LEN;
   root.add(halo, rolling, flame.group, flash);
   root.visible = false;
   const scene = new Scene(), camera = new PerspectiveCamera(20, 1, 100, 6000);
 
   // ---- fins ----
-  let finFold = NaN, finTilt = NaN;
+  let finFold = NaN;
+  /** Each fin's turn about its own stalk as last built, deg: right, left, front, back. */
+  const finA = [NaN, NaN, NaN, NaN];
   const m4 = new Matrix4(), m = new Matrix4(), v = new Vector3();
-  function setFins(fold: number, tilt: number) {
-    if (Math.abs(fold - finFold) < 1e-3 && Math.abs(tilt - finTilt) < 0.05) return;
-    finFold = fold; finTilt = tilt;
+  function setFins(fold: number, a0: number, a1: number, a2: number, a3: number) {
+    if (Math.abs(fold - finFold) < 1e-3 && Math.abs(a0 - finA[0]) < 0.05 && Math.abs(a1 - finA[1]) < 0.05 && Math.abs(a2 - finA[2]) < 0.05 && Math.abs(a3 - finA[3]) < 0.05) return;
+    finFold = fold; finA[0] = a0; finA[1] = a1; finA[2] = a2; finA[3] = a3;
     const n = base.p.length / 3;
     // right, left, front, back: each turned to its azimuth, hinged at the hull
     [0, 180, -90, 90].forEach((az, k) => {
@@ -257,8 +338,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
         .multiply(m.makeTranslation(R_HULL + 0.35 * fold, FIN_Y, 0))
         .multiply(m.makeRotationY((fold * Math.PI) / 2))
         .multiply(m.makeTranslation((-FIN / 2) * fold, 0, 0))
-        // the two side fins tilt the same way on screen
-        .multiply(m.makeRotationX((az === 180 ? -1 : 1) * tilt * (1 - fold) * D2R));
+        .multiply(m.makeRotationX(finA[k] * D2R));
       for (let i = 0; i < n; i++) {
         const j = (k * n + i) * 3;
         v.fromArray(base.p, i * 3).applyMatrix4(m4).toArray(finP.array as Float32Array, j);
@@ -268,23 +348,70 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
     finP.needsUpdate = finN.needsUpdate = true;
     haloG.geo.setDrawRange(0, fold > 0.5 ? haloG.body : Infinity);
   }
-  setFins(0, 0);
+  /** One tilt for all four: the two side fins tilt the same way on screen. */
+  const tiltFins = (fold: number, tilt: number) => { const a = tilt * (1 - fold); setFins(fold, a, -a, a, a); };
+  tiltFins(0, 0);
+  /** Steering: the tilt asked for (NaN: none, the fins take the frame's own), and the fold it goes with. */
+  let steerTilt = NaN, steerFold = 0;
+  /** The fins for the roll the hull is drawn at: the pair across the screen takes the tilt. */
+  const steerFins = (rollDeg: number) => setFins(steerFold, finAngle(steerTilt, 0, rollDeg, steerFold), finAngle(steerTilt, 1, rollDeg, steerFold), finAngle(steerTilt, 2, rollDeg, steerFold), finAngle(steerTilt, 3, rollDeg, steerFold));
 
   // ---- engines ----
   let throttle = 0, spread = 0, flashK = 0, len = 0;
   const f3: Flame3 = { len: 0, wid: 1, th: 0, dying: 0, e: 0.8, brake: false, flick: 1, core: 0.62, parts: 1 };
+  /** Which burn the flame is: the climb in air, the last of it after parting high up, and the landing burn (flame3d's looks). */
+  let landing = false;
+  // ---- the staging cue: its clock and strength this frame, whether it runs, the opening that faced us at first light and which way the hull was rolling ----
+  let stageMs: number | undefined, light = 0, rollSeen = NaN, rollT = NaN, rollDir = 1;
+  const cue = { on: false, ms: NaN, front: 0, dir: 1 };
+  /** Dev checks: hold the staging light at a moment of its clock (ms) and the fins at a tilt (deg), and read what is drawn. */
+  const hook: { stage?: number; tilt?: number; state(): unknown } = {
+    state: () => ({ stage: stageMs, cue: { ...cue }, light, fins: [...finA], flame: flame.look(), free }),
+  };
+  if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') (window as unknown as { __booster3d?: unknown }).__booster3d = hook;
+  /** The staging light for this frame, at the roll the hull is drawn at. */
+  function stageLight(at: At) {
+    const u = flashMat.uniforms, roll = rolling.rotation.y;
+    // which way the near face is moving: read off successive frames, kept while it stands still
+    if (at.t !== rollT) {
+      const d = roll - rollSeen;
+      if (Math.abs(d) > 1e-5 && Math.abs(d) < 1) rollDir = Math.sign(d);
+      rollSeen = roll; rollT = at.t;
+    }
+    if (hook.stage !== undefined) { cue.on = true; cue.ms = hook.stage; cue.front = frontOpening(roll / D2R); cue.dir = rollDir; }
+    else {
+      const next = stageCue(cue, stageMs, light, !!at.reduced);
+      if (next === 2) { cue.front = frontOpening(roll / D2R); cue.dir = rollDir; }
+      cue.on = next > 0; cue.ms = stageMs ?? NaN;
+    }
+    // the jets are cut at the hull whenever the light is in use, so the pink never lies on the steel
+    u.uCut.value = light > 0 ? R_HULL : 0;
+    if (!cue.on) { u.uLight.value = u.uGlint.value = 0; u.uK.value = 0.35 + 0.65 * flashK; u.uOpacity.value = flashK; }
+    else {
+      const ms = cue.ms, k = light > 0 ? light : 1;
+      u.uLight.value = stageValue(ms, 1) * k;
+      (u.uGain.value as Vector3).set(stageValue(ms, 2), stageValue(ms, 3), stageValue(ms, 4));
+      u.uRoll.value = roll; u.uFront.value = cue.front;
+      u.uGlintX.value = cue.dir * stageValue(ms, 5); u.uGlint.value = stageValue(ms, 6) * k * at.shade * (1 - (at.fade ?? 0));
+      u.uK.value = stageValue(ms, 7); u.uOpacity.value = stageValue(ms, 8);
+    }
+    flash.visible = u.uOpacity.value > 0.01 || u.uLight.value > 0.01 || u.uGlint.value > 0.01;
+  }
   /** Place the flame and step its puffs: `rx, ry` is the window point on the camera's axis, `by` the booster's middle, `u` its px per unit. */
   function burn(at: At, rx: number, ry: number, by: number, u: number, a: number, fz: number) {
     len = throttle <= 0.005 ? 0 : (lerp(0.5, 2.0, throttle) + 0.4 * spread * throttle) * Math.min(1, throttle / 0.12);
+    // in air the cluster's plume is a long lance (flame3d narrows it; the length is ours, before the ground stops it)
+    f3.burn = landing ? 'landing' : free ? 'high' : 'air';
+    if (!free) len *= 1 + 0.3 * looks.flame;
     const down = Math.cos(a * D2R);
     if (at.ground !== undefined && down > 0.3) len = Math.min(len, Math.max(0.1, (at.ground - by - HALF_LEN * u * down) / (down * u * FLAME_LEN)));
     f3.len = len; f3.wid = lerp(0.5, 1.75, spread); f3.th = throttle * 1.15; f3.brake = throttle > 0.8 && spread > 0.5;
     const opacity = Math.min(1, throttle / 0.1) * (1 - 0.5 * (at.fade ?? 0));
-    flame.update(f3, { t: at.t, opacity, reduced: !!at.reduced, base: -HALF_LEN });
+    // the lit bells' width: the middle one alone, out to the whole cluster
+    flame.update(f3, { t: at.t, opacity, reduced: !!at.reduced, base: -HALF_LEN, noz: lerp(1.75, 6.35, spread) });
     root.updateWorldMatrix(true, true);
     flame.tick({ t: at.t, f: f3, opacity, reduced: !!at.reduced, fz, rx, ry, ppu: u, rocket: root, base: -HALF_LEN, puffsIn: at.puffs, hide: false });
-    flash.visible = flashK > 0.01;
-    flashMat.uniforms.uK.value = 0.35 + 0.65 * flashK; flashMat.uniforms.uOpacity.value = flashK;
+    stageLight(at);
     uShade.value = at.shade; uFade.value = at.fade ?? 0;
   }
 
@@ -301,11 +428,13 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
     if (!root.visible) return;   // the planet asks on every draw
     root.visible = false;
     flame.tick({ t: -1, f: f3, opacity: 0, reduced: true, fz: 1, rx: 0, ry: 0, ppu: 1, rocket: root, base: -HALF_LEN, hide: true });
+    flame.rest();
+    cue.on = false; cue.ms = NaN; rollSeen = rollT = NaN;
   }
 
   const api: Booster3D = {
     get free() { return free; },
-    fins: setFins,
+    fins: tiltFins,
     engines(th, sp, fl = 0) { throttle = clamp(th, 0, 1); spread = clamp(sp, 0, 1); flashK = clamp(fl, 0, 1); },
     stack(group, at) {
       if (free) { free = false; from = null; carry = null; }
@@ -316,6 +445,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
       if (group.parent && flame.puffs.parent !== group.parent) group.parent.add(flame.puffs);
       root.visible = true;
       rolling.rotation.y = at.roll * D2R;
+      if (!Number.isNaN(steerTilt)) steerFins(at.roll);
       root.updateWorldMatrix(true, false);
       root.matrixWorld.decompose(P, Q, S);
       const fz = at.camD / (at.camD - P.z), x = at.x + P.x * fz, y = at.y - P.y * fz, u = S.x * fz;
@@ -355,14 +485,22 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
       root.scale.setScalar(u / fz);
       root.quaternion.copy(target);
       if (carry && w > 0) root.quaternion.premultiply(part.identity().slerp(carry.q, w));
-      rolling.rotation.y = (at.roll + (carry?.roll ?? 0) * w) * D2R;
+      const roll = at.roll + (carry?.roll ?? 0) * w;
+      rolling.rotation.y = roll * D2R;
+      if (!Number.isNaN(steerTilt)) steerFins(roll);
       seen.x = x; seen.y = y; seen.u = u;
       burn(at, x, y, y, u, at.a, fz);
     },
+    reveal: (f, reduced) => (!f || reduced || f.reduced || hook.stage !== undefined ? 1 : exhaustReveal(cue.on, f.stage)),
     apply(f, under, camD, reduced) {
       if (!f || (f.stacked && !under)) { hide(); return; }
-      api.fins(f.finFold, f.finTilt);
+      // steering: the fins are built in `stack` or `fly`, once the roll they are seen at is known
+      steerFold = f.finFold;
+      steerTilt = hook.tilt !== undefined ? hook.tilt : f.turn !== undefined && !f.stacked ? finSteer(f.turn, f.flown ?? 0, f.burnAt ?? Number.POSITIVE_INFINITY, f.steer ?? 1) : NaN;
+      if (Number.isNaN(steerTilt)) api.fins(f.finFold, f.finTilt);
       api.engines(f.throttle, f.spread, f.flash);
+      stageMs = f.stage; light = clamp(f.light ?? 0, 0, 1);
+      landing = !f.stacked && f.flown !== undefined && f.burnAt !== undefined && f.flown >= f.burnAt;
       soot.set(wear());
       const still = reduced || f.reduced;
       if (f.stacked && under) api.stack(under.group, { ...f, camD, reduced: still, x: under.x, y: under.y, roll: under.roll });
@@ -402,6 +540,8 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
     },
     roots: () => [root, flame.puffs],
     dispose() {
+      const held = typeof window !== 'undefined' ? (window as unknown as { __booster3d?: unknown }) : null;
+      if (held && held.__booster3d === hook) delete held.__booster3d;
       root.removeFromParent(); flame.puffs.removeFromParent(); soot.dispose();
       haloG.geo.dispose(); hull.geometry.dispose(); bells.geometry.dispose(); lattice.dispose(); finGeo.dispose(); flash.geometry.dispose();
       hullMat.m.dispose(); finMat.m.dispose(); bellMat.m.dispose(); flashMat.dispose(); flame.dispose();

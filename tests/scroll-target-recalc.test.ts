@@ -15,8 +15,10 @@ describe('ScrollTarget re-reads its config on events, not on a timer', () => {
     expect(source).not.toMatch(/setInterval\([^)]*layout\(/);
   });
 
-  it('keeps the quick liftoff check, which only schedules a frame', () => {
-    expect(source).toMatch(/setInterval\(\(\) => \{ if \(\(scrollTarget\.flying \? 1 : 0\) !== slideTo\) schedule\(\); \}, 100\)/);
+  it('keeps the quick liftoff check, which only schedules a frame, on a timer that stops in a hidden tab and with motion reduced', () => {
+    expect(source).toMatch(/const liftCheck = \(\) => \{ if \(\(scrollTarget\.flying \? 1 : 0\) !== slideTo\) schedule\(\); \};/);
+    expect(source).toMatch(/quietTicker\(liftCheck, 100, document, matchMedia\('\(prefers-reduced-motion: reduce\)'\), liftCheck\)/);
+    expect(source).not.toMatch(/setInterval\(/);
   });
 
   it('re-reads on resize, on a page change, when the pill comes in or moves, and on the event the host names', () => {

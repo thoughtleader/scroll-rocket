@@ -4,6 +4,7 @@
  * y down); times are ms from the start of the piece of work. The player (stage/padStage) and the flight read this and nothing else.
  */
 import { umbilical } from '../assets/pad-details';
+import { detailAt, tyreLoad } from '../assets/small-details';
 import type { PadState, PadWork } from './pad';
 import { clamp, lerp, smooth } from './math';
 
@@ -43,6 +44,8 @@ export type Pose = {
   /** The pad's booster. */
   boosterX: number; booster: number; boosterShown: number;
   truckX: number; truckShown: number;
+  /** How far the load on the bed spreads the truck's tyres: 0 unladen. A share of each tyre's width, before its own share of the weight (TYRES). */
+  tyres: number;
   /** Height of the mount's table. */
   mount: number;
   /** The truck's road, 0 away to 1 out. */
@@ -60,9 +63,9 @@ export type Pose = {
 
 /** The parts the tower's channel moves; the rest belong to the vehicles. */
 export const TOWER_KEYS = ['mast', 'arms', 'swing', 'shipHeld', 'boosterHeld', 'hose'] as const;
-export const VEHICLE_KEYS = ['shipX', 'ship', 'boosterX', 'booster', 'boosterShown', 'truckX', 'truckShown', 'mount', 'deck'] as const;
+export const VEHICLE_KEYS = ['shipX', 'ship', 'boosterX', 'booster', 'boosterShown', 'truckX', 'truckShown', 'tyres', 'mount', 'deck'] as const;
 
-const EMPTY: Pose = { shipX: 0, ship: SHIP_SEAT, boosterX: 0, booster: GROUND, boosterShown: 0, truckX: 0, truckShown: 0, mount: 0, deck: 0, mast: 0, arms: ARMS_LOW, swing: 0, shipHeld: 0, boosterHeld: 0, hose: 1 };
+const EMPTY: Pose = { shipX: 0, ship: SHIP_SEAT, boosterX: 0, booster: GROUND, boosterShown: 0, truckX: 0, truckShown: 0, tyres: 0, mount: 0, deck: 0, mast: 0, arms: ARMS_LOW, swing: 0, shipHeld: 0, boosterHeld: 0, hose: 1 };
 
 /** The pose a state stands in when no work is running. */
 export function restPose(s: PadState): Pose {
@@ -105,6 +108,18 @@ const road = (t: number, out: Span, back: Span) => ease(t, out) * (1 - ease(t, b
 const GIVE_PX = 2.5, GIVE_MOST = 4.5;
 export const giveFor = (u: number, far: number) => Math.min(GIVE_PX / far, GIVE_MOST) / u;
 
+/**
+ * The truck takes the caught booster's weight on its tyres: they spread sideways as the arms set it down on the bed, give back and stay a little
+ * spread while it drives off (assets/small-details). Each wheel widens about its own middle and keeps its height, so it still stands on the road:
+ * the truck, its bed and the booster on it do not move up or down. `share` is each wheel's part of the load, left to right (the booster stands over
+ * the first three; the cab's wheel carries next to none). The weight comes on `lead` ms before the load changes hands, as the booster's last half
+ * px of the way down ends on the bed, and the pack's beat is played `slow` times as long: a wheel is 3 px across at the pad's size, and the beat as
+ * delivered was over in six frames. So it is done just as the truck begins to pull away.
+ */
+export const TYRES = { share: tyreLoad.weight, slow: 1.75, lead: 80 } as const;
+/** How far the tyres are spread `ms` after the weight came on (under 0: not yet). */
+export const tyreSpread = (ms: number) => detailAt(tyreLoad.track, ms / TYRES.slow);
+
 /** The one table. Each piece of work: its whole length, when the load changes hands, and the windows of its moves (ms). */
 export const WORK = {
   delivery: { ms: 1160, hand: 640, roadOut: [0, 220], drive: [30, 570], leave: [640, 1000], roadIn: [940, 1160] },
@@ -128,7 +143,7 @@ export function workPose(work: PadWork, ms: number, off: number, give = giveFor(
     const held = ms < T.release[0];
     return {
       ...EMPTY, truckX, truckShown: ms > T.drive[0] && ms < T.leave[1] ? 1 : 0, deck: road(ms, T.roadOut, T.roadIn),
-      booster: GROUND - h, boosterX: ms < T.leave[0] ? 0 : truckX, boosterShown: ms < T.leave[1] ? 1 : 0,
+      booster: GROUND - h, boosterX: ms < T.leave[0] ? 0 : truckX, boosterShown: ms < T.leave[1] ? 1 : 0, tyres: tyreSpread(ms - T.hand + TYRES.lead),
       mast: MAST_FULL, arms: armsOnBooster(GROUND - (held ? h : BED)), swing: lerp(1, OPEN, ease(ms, T.release)), boosterHeld: 1 - ease(ms, [T.release[0], T.release[0] + 110]),
     };
   }

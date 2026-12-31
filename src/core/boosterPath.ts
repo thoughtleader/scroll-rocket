@@ -263,7 +263,16 @@ export function createBoosterPath(i: PathInput) {
     return { from: t0 / T, to: t1 / T };
   };
 
-  return { duration, at, cues, cuesBetween, flipFrom };
+  /**
+   * How fast the body is turning `ahead` seconds after clock `p`, degrees a second clockwise, without a click's extra turn: what the grid
+   * fins steer by, a moment before the body follows (assets/fins).
+   */
+  const turnRate = (p: number, ahead = 0) => {
+    const t = clamp(unit(p) * T + ahead, 0, T), l = Math.max(0, t - 0.008), h = Math.min(T, t + 0.008);
+    return h > l ? (angleAt(h) - angleAt(l)) / (h - l) : 0;
+  };
+
+  return { duration, at, cues, cuesBetween, flipFrom, turnRate, /** When the landing burn lights, seconds in. */ burnAt };
 }
 export type BoosterPath = ReturnType<typeof createBoosterPath>;
 

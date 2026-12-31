@@ -1,6 +1,7 @@
 /** The rocket's state, one object for each part of it. Pure data: the frame loop owns the objects, the functions that work on them live beside it. */
 import { createOrbit } from './orbit';
 import { DEFAULTS, type Tune, type Tuned } from './tune';
+import { createHullLight } from './wear';
 
 export type Man = { kind: 'tumble' | 'side' | 'flip'; t0: number; dur: number; dir: number; n: number; acc: number };
 export type Fx = { spin: number; ox: number; oy: number; thrust: number; flame: number | null; brake: boolean };
@@ -50,6 +51,19 @@ export const createShip = () => ({
   man: null as Man | null, manCount: 0, fxNow: NO_FX, jinkT: -1e9, near: 0,
   // The shy sidestep: the home point shifts (eased) away from a resting cursor and stays there; one sidestep per cooldown.
   shyOff: 0, shyTgt: 0, shyCool: -1e9, Tact: 0, Rx: 0, Ry: 0, rcsT: { r: -1e9 }, trailT: -1e9, homeAskT: -1e9,
+  // The roll the hull shows on top of the roll program's, deg: the orbit's turn up over the poles (core/orbit `bank`), eased away where the orbit ends under it.
+  bank: 0,
+  // The step aside from a piece of wreckage coming down the hull (assets/dodge; flight/sats starts it, flight/flight makes it): its clock, ms (-1: none), the
+  // way it steps in the window (a unit vector) and how far, px, the side of the hull that is (1 its right, -1 its left), how many of its thruster ticks have
+  // fired, and when it was called off (clock ms, -1: it was not), from when what is left of it eases away. The step itself is in `fxNow` with the rest.
+  dodge: { ms: -1, nx: 0, ny: 0, px: 0, side: 1, jets: 0, offT: -1 },
+  // The two things of an orbit that keep well apart (core/orbit orbitQuiet): when the turn up over the poles was last being announced or made, and when
+  // satellites were last on their way out (the flight's clock, ms; -1: not on this flight). Each waits for a quiet stretch after the other. `wait`: this flight
+  // opens with the satellites and they have still to come, so the turn waits for them (flight/sats writes it; core/orbit turnWaits).
+  apart: { turnT: -1, satsT: -1, wait: false },
+  // How startled the ship is, 0 to 1: up as a piece of wreckage comes for it and it steps aside, back to 0 as it settles on its orbit again. Whatever draws
+  // the porthole may open its iris by this much of the way from rest to wide.
+  alarm: 0,
   // The propellant budget: it burns, then coasts. One axis is a little state machine: 0 coast, 1 main burn, 2 braking burn.
   bAx: { m: 0, dir: 0, vc: 0, a: 0, endT: -1e9 } as Ax, bAy: { m: 0, dir: 0, vc: 0, a: 0, endT: -1e9 } as Ax,
   // Every burn is logged [clock ms, axis, kind]; dv is the propellant used (px/s of velocity change, main engine included).
@@ -69,6 +83,12 @@ export const createShip = () => ({
   stowHoldT: -1, // when a departure from a park began waiting for the bay to stow (stepChase)
   // The small touches (flight/touches): the probe's kicks answered so far (-1: none read yet), and the phase the drawn ships' marks were last written in ('' : it has none of its own yet).
   kickSeen: -1, scarsIn: '' as '' | 'pad' | 'chase' | 'land', worn: false,
+  // The light on its hull (core/wear): the heat of a flight home, which the flight steps (flight/touches), with the two faint things that pass over it: the
+  // shade of a low cloud it comes down through (`shade`, below) and the planet's reflection along the steel on a close pass (the planet's own uniform: planet3d).
+  hull: createHullLight(),
+  // The shade of a cloud on the hull as the ship comes down through the low sky (flight/atmos writes it; whatever lights the hull may read it): `k` how
+  // deep (0: none, 1: right under the middle of a heavy cloud), `y` where along the hull the cloud's middle is (drawing units from the ship's own middle, toward the nose).
+  shade: { k: 0, y: 0 },
   scrolledOutT: -1, // when a scroll arrived while the bay was still out: the departure it asks for waits for the stow however long the thumb takes to leave the dead band
   tThumbPrev: 0, coughEnd: 0, coughNext: 0, smokeAcc: 0,
   // How it is drawn, which the flight reads too. r3d: the 3D flier has it. Depth scale: zf is how far into the scene it is (0 on the pad's plane, 1 at the planet's depth),
@@ -100,3 +120,28 @@ export type Vapor = ReturnType<typeof createVapor>;
 /** The self-launch (flight/countdown.ts): dwell -> count -> liftoff. The grace is the wait after the pointer leaves mid-count. */
 export const createCount = () => ({ cd: 'idle' as 'idle' | 'dwell' | 'count', cdDwell0: 0, cd0: 0, cdGraceEnd: -1, cdBlock: false, cdUi: false, heat: 0 });
 export type Count = ReturnType<typeof createCount>;
+
+/**
+ * What the flight and the drawn ship tell each other about the gear's jobs (there is one ship, so one record; nothing here steps or draws by itself).
+ * flight/sats asks, sets the switches and offers a panel; rocketParts3d takes what is asked when it can, moves the panel and says how it ended; sats3d
+ * draws the panel and the satellite's pulse.
+ */
+export const gear = {
+  /** What the flight would like the gear to do at its next chance: 0 nothing, 1 a relay through the satellites, 2 catch the panel offered below. Back to 0 as the gear takes it up. */
+  ask: 0 as 0 | 1 | 2,
+  /** How the one taken up ended: 0 not yet, 1 done (the relay went round, the panel is inside), 2 it did not come off. */
+  did: 0 as 0 | 1 | 2,
+  /** The gear looks for real things to work on (0: it works as it did without), and how many salvages in 100 are to miss. */
+  jobs: 1, miss: 30,
+  /** Dev checks: the gear to bring out next (1 dish, 2 probe, 3 arm), a panel to be set at the start of its pass whatever is about, and how that pass ends (0 by chance, 1 caught, 2 missed). */
+  force: 0, staged: false, fate: 0 as 0 | 1 | 2,
+  /** The satellite that shows a white pulse (-1: none) and how white, 0 to 1. */
+  lit: -1, white: 0,
+  /**
+   * The panel: `on` 0 none, 1 offered (still piece `i` of the swarm), 2 taken out of the swarm and moved by the ship, 3 let go, to be a piece of the swarm again.
+   * Offered or let go: where it is from the planet's middle and how fast it passes the ship, px and px/s as the swarm has them. Taken: where it is in the planet's
+   * scene, and how far the claw that has it has turned it on the page, rad.
+   */
+  panel: { on: 0 as 0 | 1 | 2 | 3, i: -1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0, roll: 0, turn: 0, rate: 0, size: 1 },
+};
+export type Gear = typeof gear;

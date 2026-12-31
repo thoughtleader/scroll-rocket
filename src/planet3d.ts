@@ -21,7 +21,7 @@
  */
 import {
   BufferGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, Mesh, PerspectiveCamera,
-  Quaternion, RingGeometry, Scene, Shape, ShapeGeometry, ShaderMaterial, SphereGeometry, Vector2, Vector3, WebGLRenderer, BufferAttribute,
+  Quaternion, RingGeometry, Scene, Shape, ShapeGeometry, ShaderMaterial, SphereGeometry, Vector2, Vector3, Vector4, WebGLRenderer, BufferAttribute,
   PlaneGeometry, Points,
 } from 'three';
 import { BLAST, DUST_STRIDE, SHARD_STRIDE, type MoonFx } from './moonBlast';
@@ -29,8 +29,13 @@ import { createRocketParts, noseProfile } from './rocketParts3d';
 import { createFlame3D, type Flame3, type Puff3 } from './flame3d';
 import { createBooster3D, type BoosterFrame } from './booster3d';
 import { createSaucer3D, type SaucerFrame } from './saucer3d';
-import type { Swarm } from './core/swarm';
-import { createSats3D } from './sats3d';
+import { swarmBusy, type Swarm } from './core/swarm';
+import type { HullLight } from './core/wear';
+import { extrasOn } from './core/extras';
+import { moonShadow } from './assets/planet-day';
+import { detailAt, planetEcho } from './assets/small-details';
+import { createSats3D, solid } from './sats3d';
+import { fragments, moonPieces } from './assets/wreckage';
 import { scrollTarget } from './ScrollTarget';
 import { webglAvailable } from './webglProbe';
 import type { RocketParts } from './rocketParts3d';
@@ -98,6 +103,15 @@ export type PlanetFrame = {
   light: number; ringTilt: number; ringContrast: number; steps: number;
   /** The 3D behaviours, each its own switch. */
   tiltOn: boolean; termOn: boolean; shadowOn: boolean; limbOn: boolean; glintOn: boolean;
+  /**
+   * The day: the planet, its ring and its moons have a light of their own, which follows the reader down the page (the ship keeps `light`). Its angle
+   * (deg; absent: `light`), the gain on the ring's shadow on the disc (absent: 1), how much of the bands' ink is held back, how far every tone of the light
+   * is brought back toward the surface's colour and how far the night side is lightened (each 0 to 1, absent: 0), and how strong the moons' shadows on the
+   * planet and the ring are (0 or absent: none).
+   */
+  dayLight?: number; ringShade?: number; pale?: number; soft?: number; lift?: number; moonCast?: number;
+  /** How strong the planet's reflection on the ship's steel is on a close pass (0 or absent: never). */
+  echo?: number;
   /** Time, s (precession, the moons' tumble). */
   t: number;
   /** A clicked moon (moonBlast): its flash, shards and dust, and each moon's own scale and opacity. Absent: nothing is broken. */
@@ -134,8 +148,12 @@ export type RocketFrame = {
   show?: boolean;
   /** How deep in the planet's shadow it is, 0 to 1: it goes dark as it passes behind. */
   dim?: number;
+  /** How startled it is, 0 to 1 (a piece of wreckage is coming for it: flight/flight's step aside): the porthole opens that much of the way to wide. */
+  alarm?: number;
   /** What its flights home have left on the tiles, 0 (new) to 3. */
   wear?: number;
+  /** The heat of a flight home on the hull, and a reflection and a shadow passing over it (core/wear HullLight); absent: none of it. */
+  hull?: HullLight;
   /** Debug only (pin): draw it in the planet's wide camera as it was first drawn, to compare the takeoff stretch. */
   oneCam?: boolean;
   /** Atmospheric fade with depth, 0 (none) to 1 (into the paper). */
@@ -228,6 +246,23 @@ const GLSL_RING = /* glsl */ `
   }
 `;
 
+/** A moon's shadow on the planet and on the ring: the point is behind the moon as the light sees it, within the moon's radius of the line through it along the light. */
+const GLSL_CAST = /* glsl */ `
+  uniform vec4 uMoonCast[2];   // each moon from the planet's centre, disc radii (xyz), and its radius (w; 0: it casts nothing)
+  uniform float uCastK;        // the shadow's depth (0: none)
+  float moonCast(vec3 p) {
+    if (uCastK <= 0.0) return 0.0;
+    float s = 0.0;
+    for (int i = 0; i < 2; i++) {
+      vec4 m = uMoonCast[i];
+      vec3 v = m.xyz - p;
+      float a = dot(v, uL);
+      if (m.w > 0.0 && a > 0.0) s = max(s, 1.0 - smoothstep(${moonShadow.core.toFixed(2)} * m.w, ${moonShadow.edge.toFixed(2)} * m.w, length(v - a * uL)));
+    }
+    return s * uCastK;
+  }
+`;
+
 const SPHERE_VS = /* glsl */ `
   varying vec3 vObj; varying vec3 vN; varying vec3 vW;
   void main() {
@@ -243,10 +278,11 @@ const SPHERE_FS = /* glsl */ `
   precision highp float;
   varying vec3 vObj; varying vec3 vN; varying vec3 vW;
   uniform vec3 uLit, uMuted, uInk, uAccent, uZone, uZoneCloud, uZoneWave;
-  uniform float uSpin, uZoneA, uZoneB, uShadow, uLimb;
+  uniform float uSpin, uZoneA, uZoneB, uShadow, uLimb, uPale, uSoft, uLift;
   uniform vec3 uRingN, uCam;
   ${GLSL_COMMON}
   ${GLSL_RING}
+  ${GLSL_CAST}
 
   float wrapd(float a) { return mod(a + PI, 2.0 * PI) - PI; }
   float stripe(float lat, float lo, float hi, float aa) {
@@ -284,11 +320,12 @@ const SPHERE_FS = /* glsl */ `
     // bands (fixed in latitude), then the streaks that turn with the surface: all on the sphere, so they curve and foreshorten toward the limb
     float bands = stripe(lat, 28.7, 38.3, aa) + stripe(lat, -1.1, 13.9, aa) + stripe(lat, -21.1, -14.1, aa) + stripe(lat, -53.1, -36.9, aa);
     vec3 col = uLit;
-    col = mix(col, uInk, 0.16 * clamp(bands, 0.0, 1.0));
+    float surf = 1.0 - uPale;   // the morning at the top of the page: the bands and streaks are fainter
+    col = mix(col, uInk, 0.16 * surf * clamp(bands, 0.0, 1.0));
     float ls = lon - uSpin;
     float st = 0.0;
     for (int i = 0; i < 9; i++) st = max(st, feat(ls, lat, STREAKS[i], aa));
-    col = mix(col, uInk, 0.2 * st);
+    col = mix(col, uInk, 0.2 * surf * st);
 
     // the accent band: lighter accent, its weather layers sliding at their own speeds (the churn)
     float zm = smoothstep(-17.5 * D2R, -10.5 * D2R, lat) * (1.0 - smoothstep(0.0, 5.7 * D2R, lat));
@@ -315,8 +352,13 @@ const SPHERE_FS = /* glsl */ `
     float t = -dot(n, uRingN) / (abs(lr) < 0.02 ? 0.02 : lr);
     float rr = length(n + t * uL);
     float cv; float rd = bandDensity(rr, 0.02, cv);
-    float ringSh = uShadow > 0.5 && t > 0.0 ? rd : 0.0;
-    gl_FragColor = vec4(toonLight(col, uMuted, uInk, dot(n, uL), ringSh), 1.0);
+    float ringSh = t > 0.0 ? rd * uShadow : 0.0;
+    float d = dot(n, uL);
+    vec3 c = toonLight(col, uMuted, uInk, d, max(ringSh, moonCast(n)));
+    // a wide night side is kept a grey beside the text: some of its ink is taken back
+    if (uLift > 0.0 && uTerm > 0.5) { float e = fwidth(d) * 0.9 + 0.07; c = mix(c, col, uLift * (1.0 - smoothstep(-e, e, d))); }
+    // a broad, pale light (the morning): every tone sits nearer the surface's own colour
+    gl_FragColor = vec4(mix(c, col, uSoft), 1.0);
   }
 `;
 
@@ -337,6 +379,7 @@ const RING_FS = /* glsl */ `
   uniform float uOpacity, uGap, uFar, uTiltS, uShadow, uGlint, uGlintA;
   ${GLSL_COMMON}
   ${GLSL_RING}
+  ${GLSL_CAST}
   void main() {
     float r = length(vLocal);
     float aa = fwidth(r) * 0.7 + 1e-4;
@@ -351,7 +394,7 @@ const RING_FS = /* glsl */ `
     // the back half fades in tone, not in focus
     float near = clamp(vUnit.z / (max(r, 0.5) * max(uTiltS, 0.05)) * 0.5 + 0.5, 0.0, 1.0);
     float farK = mix(uFar, 1.0, near);
-    vec3 col = mix(uRing, uInk, shadow * 0.55);
+    vec3 col = mix(uRing, uInk, max(shadow, moonCast(vUnit)) * 0.55);
     float a = dens * uOpacity * farK;
     float g = gap * uGap * farK;
     // the glint: a bright dash riding the outer edge of the near half
@@ -542,6 +585,8 @@ export function shardPlan(seed: number, n: number) {
     geos.push(geo);
   }
   g.dispose();
+  // Three of them, spread round the moon, are whole stones of three sizes (assets/wreckage) in place of a cluster of its faces: what is left of a moon reads as stone. No more pieces than before.
+  moonPieces.forEach((name, i) => { const k = Math.floor((i * n) / moonPieces.length); if (i < n) { geos[k].dispose(); geos[k] = solid(fragments[name].positions); } });
   const plan = { geos, cents };
   shardPlans.set(key, plan);
   return plan;
@@ -615,21 +660,26 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     uContrast: { value: 1 },
   };
 
+  // The planet, its ring and its moons take their light from here: the same table, with a direction of its own that follows the reader down the page
+  // (the day). The ship, the satellites and the saucer keep U's, so they look the same wherever the page is.
+  const PU = { ...U, uL: { value: U.uL.value.clone() } };
+  const CU = { uMoonCast: { value: [new Vector4(), new Vector4()] }, uCastK: { value: 0 } };
+
   const sphereMat = new ShaderMaterial({
     vertexShader: SPHERE_VS, fragmentShader: SPHERE_FS,
     uniforms: {
-      ...U,
+      ...PU, ...CU,
       uLit: { value: v3(pal.lit) }, uMuted: { value: v3(pal.muted) }, uInk: { value: v3(pal.ink) }, uAccent: { value: v3(pal.accent) },
       uZone: { value: v3(pal.zone) }, uZoneCloud: { value: v3(pal.zoneCloud) }, uZoneWave: { value: v3(pal.zoneWave) },
       uSpin: { value: 0 }, uZoneA: { value: 0 }, uZoneB: { value: 0 }, uRingN: { value: new Vector3(0, 1, 0) }, uCam: { value: new Vector3(0, 0, 1300) },
-      uShadow: { value: 1 }, uLimb: { value: 0 },
+      uShadow: { value: 1 }, uLimb: { value: 0 }, uPale: { value: 0 }, uSoft: { value: 0 }, uLift: { value: 0 },
     },
   });
   // The ring writes depth where it is drawn, so the rocket's flame (drawn after it) can sit behind it; the opaque rocket and the sphere are drawn first and win or lose by depth.
   const ringMat = new ShaderMaterial({
     vertexShader: RING_VS, fragmentShader: RING_FS, transparent: true, depthWrite: true, side: DoubleSide,
     uniforms: {
-      ...U,
+      ...PU, ...CU,
       uRing: { value: v3(pal.ring) }, uInk: { value: v3(pal.ink) }, uPaper: { value: v3(pal.paper) },
       uOpacity: { value: 0.92 }, uGap: { value: 0.3 }, uFar: { value: 0.58 }, uTiltS: { value: 0.25 },
       uShadow: { value: 1 }, uGlint: { value: 0 }, uGlintA: { value: 0 },
@@ -637,11 +687,11 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   });
   const lipMat = new ShaderMaterial({
     vertexShader: MOON_VS, fragmentShader: LIP_FS, side: DoubleSide,
-    uniforms: { ...U, uCol: { value: v3(pal.ring) }, uMuted: { value: v3(pal.muted) }, uInk: { value: v3(pal.ink) } },
+    uniforms: { ...PU, uCol: { value: v3(pal.ring) }, uMuted: { value: v3(pal.muted) }, uInk: { value: v3(pal.ink) } },
   });
   const moonMats = [0, 1].map(() => new ShaderMaterial({
     vertexShader: MOON_VS, fragmentShader: MOON_FS,
-    uniforms: { ...U, uMoon: { value: v3(pal.moon) }, uMuted: { value: v3(pal.muted) }, uInk: { value: v3(pal.ink) }, uPC: { value: new Vector3() }, uPR: { value: 32 }, uAlpha: { value: 1 } },
+    uniforms: { ...PU, uMoon: { value: v3(pal.moon) }, uMuted: { value: v3(pal.muted) }, uInk: { value: v3(pal.ink) }, uPC: { value: new Vector3() }, uPR: { value: 32 }, uAlpha: { value: 1 } },
   }));
 
   const planet = new Group();
@@ -687,7 +737,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       const mm = moonMats[mo].uniforms;
       const mat = new ShaderMaterial({
         vertexShader: MOON_VS, fragmentShader: MOON_FS, side: DoubleSide, transparent: true, depthWrite: false,
-        uniforms: { ...U, uMoon: mm.uMoon, uMuted: mm.uMuted, uInk: mm.uInk, uPC: mm.uPC, uPR: mm.uPR, uAlpha: { value: 1 } },
+        uniforms: { ...PU, uMoon: mm.uMoon, uMuted: mm.uMuted, uInk: mm.uInk, uPC: mm.uPC, uPR: mm.uPR, uAlpha: { value: 1 } },
       });
       const mesh = new Mesh(undefined, mat);
       mesh.frustumCulled = false; mesh.visible = false; mesh.rotation.order = 'XYZ';
@@ -748,6 +798,9 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   const RU = {
     uShade: { value: 0 }, uFade: { value: 0 }, uInk: { value: v3(pal.ink) }, uPaper: { value: v3(pal.paper) }, uMuted: { value: v3(pal.muted) }, uBandC: { value: v3(pal.band) },
   };
+  // The small marks a hull shader may draw (assets/small-details, smallSurface): xy is the planet's reflection on the steel (its model y, its strength), zw another
+  // mark's. It rides in the table every hull material is made from; whoever comes first makes it.
+  const uSmall = ((RU as Record<string, { value: unknown }>).uSmall ??= { value: new Vector4() }) as { value: Vector4 };
   const flatMat = (c: [number, number, number], order: number) => {
     const m = new ShaderMaterial({ vertexShader: FLAT_VS, fragmentShader: FLAT_FS, side: DoubleSide, transparent: order > 0, depthWrite: order === 0, uniforms: { uCol: { value: v3(c) }, uOpacity: { value: 1 } } });
     return m;
@@ -789,6 +842,35 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   (dbg as { draw?: () => void }).draw = () => { stale = true; paint(); };
   const tmpW = new Vector3(), tmpP = new Vector3(), tmpE = new Vector3(), tmpN = new Vector3(), tmpA = new Vector3(), Z = new Vector3(0, 0, 1);
   const qb = new Quaternion(), qh = new Quaternion(), ql = new Quaternion();
+
+  // What else is going on round the planet (the saucer, satellites and their pieces, something out of the hatch, a broken moon): the rare quiet events
+  // (here and in the star field) wait for none of it. Asked only when one of them might start, not every frame.
+  (dbg as { busy?: () => boolean }).busy = () => !!saucerF || (!!satsS && swarmBusy(satsS)) || parts.deployed() || !!planetF?.fx;
+
+  // ---- the planet's reflection on the ship's steel (assets/small-details, planetEcho) ----
+  // On a close pass in front of the planet, with the steel side toward the eye, a pale bowed limb crosses the steel once (a sweep of under a second), at most
+  // once a pass and with a long rest after. Never under a motion trace or with motion reduced. This only publishes where the limb is (uSmall.xy): the hull's
+  // shader draws it.
+  const ECHO_MS = planetEcho.track[planetEcho.track.length - 1][0];
+  let echoT0 = -1, echoNext = 0, echoSpent = false, echoSeen = 0, echoForce = false;
+  const stepEcho = (rf: RocketFrame, pf: PlanetFrame | null, rz: number, camD: number, rollDeg: number) => {
+    const t = rf.t * 1000, k = pf?.echo ?? 0;
+    if (t < echoSeen) { echoT0 = -1; echoNext = 0; }   // another flight: its clock starts over
+    echoSeen = t;
+    const near = !!pf && rz > pf.zp && Math.hypot(rf.x - pf.cx, rf.y - pf.cy) <= planetEcho.maxR * pf.Rw * (camD / (camD - pf.zp));
+    if (!near) echoSpent = false;
+    const turned = Math.abs(((rollDeg % 360) + 540) % 360 - 180) >= planetEcho.minRollDeg;
+    if (echoT0 < 0 && k > 0 && (echoForce || (near && !echoSpent && t >= echoNext && !!rf.bare && turned && (rf.fl3?.th ?? 1) < 0.05 && !parts.deployed() && extrasOn() && !flameReduced()))) { echoT0 = t; echoSpent = true; echoForce = false; }
+    if (echoT0 >= 0 && t - echoT0 >= ECHO_MS) { echoT0 = -1; echoNext = t + planetEcho.cooldownMs; }
+    if (echoT0 < 0 || k <= 0) { uSmall.value.y = 0; return; }
+    uSmall.value.x = detailAt(planetEcho.track, t - echoT0, 1, true);
+    uSmall.value.y = k * detailAt(planetEcho.track, t - echoT0, 2);
+  };
+  // Dev: where the reflection is and how strong, and start it now, whatever the ship is doing.
+  if (process.env.NODE_ENV !== 'production') {
+    (dbg as { echo?: () => { y: number; k: number; next: number } }).echo = () => ({ y: uSmall.value.x, k: uSmall.value.y, next: echoNext });
+    (dbg as { echoNow?: () => void }).echoNow = () => { echoForce = true; };
+  }
 
   const BASE_R: RocketFrame = { x: 0, y: 0, u: 1, a: 0, roll: 0, vx: 0, vy: 0, shade: 0, fx: 1, fy: 0.001, fo: 0, bankOn: false, depthOn: false, zf: 0, zN: 0, zr: 0, fade: 0, t: 0 };
 
@@ -843,9 +925,11 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     if (pf) {
       const az = (pf.light * Math.PI) / 180;
       U.uL.value.set(-Math.cos(az), 0.3, Math.sin(az)).normalize();
+      const dz = ((pf.dayLight ?? pf.light) * Math.PI) / 180;
+      PU.uL.value.set(-Math.cos(dz), 0.3, Math.sin(dz)).normalize();
       U.uSteps.value = Math.max(2, Math.round(pf.steps));
       U.uTerm.value = pf.termOn ? 1 : 0;
-      U.uContrast.value = pf.ringContrast;
+      U.uContrast.value = pf.ringContrast * (1 - 0.8 * (pf.pale ?? 0));   // in the pale morning the ring's bands are nearer one grey; they are clear by the first third
       planet.visible = true;
       planet.position.set(0, 0, pf.zp);
       planet.scale.setScalar(pf.Rw);
@@ -862,7 +946,10 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       sphereMat.uniforms.uSpin.value = pf.spin;
       sphereMat.uniforms.uZoneA.value = pf.zoneA;
       sphereMat.uniforms.uZoneB.value = pf.zoneB;
-      sphereMat.uniforms.uShadow.value = pf.shadowOn ? 1 : 0;
+      sphereMat.uniforms.uShadow.value = pf.shadowOn ? pf.ringShade ?? 1 : 0;
+      sphereMat.uniforms.uPale.value = pf.pale ?? 0;
+      sphereMat.uniforms.uSoft.value = pf.soft ?? 0;
+      sphereMat.uniforms.uLift.value = pf.lift ?? 0;
       ringMat.uniforms.uShadow.value = pf.shadowOn ? 1 : 0;
       sphereMat.uniforms.uLimb.value = pf.limbOn ? 1 : 0;
       ringMat.uniforms.uGlint.value = pf.glintOn ? 1 : 0;
@@ -880,6 +967,14 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
         (moonMats[i].uniforms.uPC.value as Vector3).set(0, 0, pf.zp);
       }
       applyFx(pf);
+      // the moons' shadows: where each moon is and how big, for the planet's and the ring's shaders (a moon that is forming casts a smaller one)
+      const ck = pf.moonCast ?? 0;
+      CU.uCastK.value = ck * moonShadow.strength;
+      for (let i = 0; i < moons.length; i++) {
+        const m = moons[i], c = CU.uMoonCast.value[i];
+        if (ck > 0 && m.visible) c.set(m.position.x / pf.Rw, m.position.y / pf.Rw, (m.position.z - pf.zp) / pf.Rw, (m.scale.x * moonMats[i].uniforms.uAlpha.value) / pf.Rw);
+        else c.w = 0;
+      }
     } else {
       planet.visible = false;
       for (const m of moons) m.visible = false;
@@ -943,8 +1038,9 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       dbg.bank = bank;
       spin.rotation.y = ((rf.roll + (rf.bankOn ? bank : 0)) * Math.PI) / 180;
       RU.uShade.value = rf.shade; RU.uFade.value = rf.fade;
+      stepEcho(rf, pf, rz, camD, (spin.rotation.y * 180) / Math.PI);
       parts.update({
-        rf, pf, quat: qb, spinRoll: spin.rotation.y, X: oneCam ? 0 : X, Y: oneCam ? 0 : Y, rz, fz, scale: rocket.scale.x, left, cw, ch, camD, rocket, stowReq: scrollTarget.stow.req, cargo: scrollTarget.stow.cargo,
+        rf, pf, quat: qb, spinRoll: spin.rotation.y, X: oneCam ? 0 : X, Y: oneCam ? 0 : Y, rz, fz, scale: rocket.scale.x, left, cw, ch, camD, rocket, stowReq: scrollTarget.stow.req, cargo: scrollTarget.stow.cargo, sats: pf ? satsS : null,
         toWorld: (px, py, z) => { const f = camD / (camD - z); return tmpW.set((px - left - curCX) / f, -(py - curCY) / f, z); },
         toScreen: (w) => { const f = camD / (camD - w.z); return { x: w.x * f + curCX + left, y: curCY - w.y * f }; },
       });
@@ -960,12 +1056,13 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       }
       // the flame: the frame's jitter-free plume (a pinned debug frame without one: from the old scales); noise time is the frame's t, so a pin can step it
       const f3: Flame3 = rf.fl3 ?? { len: rf.fy, wid: rf.fx, th: Math.min(1.25, Math.pow(Math.max(0, rf.fy - 0.12) / 4.2, 1 / 1.1)), dying: 0, e: 1, brake: false, flick: 1, core: 0.62, parts: 1 };
-      const fo = rf.fo * (1 - 0.5 * rf.fade);
       const reduced = flameReduced();
+      // (at hot staging the booster holds the ship's exhaust back until the gap between them opens)
+      const fo = rf.fo * (1 - 0.5 * rf.fade) * booster.reveal(boosterF, reduced);
       flame3.update(f3, { t: rf.t, opacity: fo, reduced, base: PIVOT_Y - 28 });
       rocket.updateMatrixWorld(true);
       flame3.tick({ t: rf.t, f: f3, opacity: fo, reduced, fz, rx: rf.x, ry: rf.y, ppu: rocket.scale.x * fz, rocket, base: PIVOT_Y - 28, puffsIn: rf.puffs, hide: oneCam });
-    } else { scrollTarget.stow.open = false; rocket.visible = false; flame3.tick({ t: 0, f: BASE_R.fl3 ?? { len: 0.001, wid: 1, th: 0, dying: 0, e: 1, brake: false, flick: 1, core: 0.62, parts: 1 }, opacity: 0, reduced: true, fz: 1, rx: 0, ry: 0, ppu: 1, rocket, base: 0, hide: true }); parts.update({ rf: null, pf, quat: qb, spinRoll: 0, X: 0, Y: 0, rz: 0, fz: 1, scale: 1, left, cw, ch, camD, rocket, toWorld: (px, py, z) => tmpW.set(px - left - curCX, -(py - curCY), z), toScreen: (w) => ({ x: w.x + curCX + left, y: curCY - w.y }) }); }
+    } else { uSmall.value.y = 0; echoT0 = -1; scrollTarget.stow.open = false; rocket.visible = false; flame3.tick({ t: 0, f: BASE_R.fl3 ?? { len: 0.001, wid: 1, th: 0, dying: 0, e: 1, brake: false, flick: 1, core: 0.62, parts: 1 }, opacity: 0, reduced: true, fz: 1, rx: 0, ry: 0, ppu: 1, rocket, base: 0, hide: true }); parts.update({ rf: null, pf, quat: qb, spinRoll: 0, X: 0, Y: 0, rz: 0, fz: 1, scale: 1, left, cw, ch, camD, rocket, toWorld: (px, py, z) => tmpW.set(px - left - curCX, -(py - curCY), z), toScreen: (w) => ({ x: w.x + curCX + left, y: curCY - w.y }) }); }
 
     saucer.apply(pf ? saucerF : null, { left, cx: curCX, cy: curCY, camD, t: pf?.t ?? 0 }); // only with the planet: without it the axis moves onto the rocket
     sats.apply(pf ? satsS : null, pf, { left, cx: curCX, cy: curCY, camD });

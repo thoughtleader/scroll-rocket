@@ -6,7 +6,8 @@ comes home, belly first, flips and lands on the button.
 
 A few clouds drift over the pad the whole time. A ship that has been in orbit a good while turns upright, opens its nose and lets out three
 or four satellites; rocks are pulled into their orbit and break them up, and the pieces stay there and can hit more, the ship included (a new
-one is then brought to the pad). A white visitor that tries its beam on the ship, a satellite or a moon is there too, off unless you set
+one is then brought to the pad). The ship also turns its orbit up over the planet's poles, its steel side rolling into view. The satellites
+and that turn take turns to come first, flight by flight, and keep a minute and a half apart: a short flight shows one of them, a long stay both. A white visitor that tries its beam on the ship, a satellite or a moon is there too, off unless you set
 `--rocket-alien`. Some boosters land on a barge at sea beside the button, where there is room for one. When the ship heads home the planet gathers
 in what goes round it and leaves the way it came.
 
@@ -110,6 +111,8 @@ The rocket's behaviour is read from custom properties on `:root`. None has to be
 | `--rocket-smoke` | 1 | smoke, 0 for none |
 | `--rocket-crew`, `--rocket-alien` | 50, 0 | chance in percent of a pad visitor and of the visitor in orbit (off by default; it tries its beam on the ship, a satellite or a moon; the ship gets away) |
 | `--rocket-barge` | 35 | boosters in 100 that land on the barge at sea (never the first; only where there is room for the sea) |
+| `--rocket-sea-react` | 1 | how strongly the sea answers a landing on the barge: a wash beside the deck, a crest off each end of the hull, a wake as it leaves, and the mast's lamp; 0 for none |
+| `--rocket-truck-load` | 1 | how far the truck's tyres spread under the caught booster it collects, 0 for not at all |
 | `--rocket-launch-zoom` | 1 | how far the view comes in on the stack at ignition (1: not at all) |
 | `--rocket-stage-at` | 4000ms | how long after liftoff the ship parts from the booster: longer is a slower, heavier climb |
 | `--rocket-stage-up` | 225 | how high above the pad they part, px |
@@ -117,14 +120,34 @@ The rocket's behaviour is read from custom properties on `:root`. None has to be
 | `--rocket-swell` | 0.7 | how much bigger the rocket gets halfway up, where its arc swings toward you |
 | `--rocket-lean` | 5 | how far the whole stack leans over once past the tower, degrees |
 | `--rocket-bow` | 75 | how far out the ship alone curves on its way to the planet, px |
+| `--rocket-polar-turn` | 1 | how much of its roll the ship shows as it turns its orbit up over the planet's poles (its steel side comes round, side jets start and stop it): 0 for a change with no announcement, up to 1.3 |
+| `--rocket-polar-close` | 0 | 1 brings the first pass of that turn close in, in front of the ring, before it goes out to its orbit |
 | `--rocket-atmos` | 1 | the clouds over the pad, launch smoke and the shimmer the engines send through them, 0 for none |
 | `--rocket-deluge` | 1 | the water that floods the pad from just before the engines light until the stack has left, 0 for none |
 | `--rocket-frost` | 1 | the flakes of frost a stack sheds as it leaves the pad: 0 for none, under 1 fewer, up to 2 bigger |
+| `--rocket-hull-light` | 1 | the light on the ship's hull: the heat of a flight home, a pale glow (paper white and light grey, never orange: the plasma beside the hull keeps the warm colours) that travels along the belly and cools into that flight's mark, the hull coming out of the planet's shadow a surface at a time, a reflection or a cloud's shadow passing over it. 0 for none of it, under 1 fainter, up to 2 a brighter glow |
+| `--rocket-strike` | 1 | how much harder the first rock's strike on a satellite flashes than the strikes after it, 0 for the same flash as the rest |
+| `--rocket-glint` | 5 | one satellite in this many catches the light on a panel as it unfolds (the third let out, then every fifth), 0 for none |
+| `--rocket-dodge` | 60 | chance in percent that the ship tries to step aside from the piece of wreckage that comes for it: side thrusters, a step off the piece's way, a slow way back (one try in five pushes too little and is struck all the same; a ship that has stepped clear once is not let off again until one has been lost). 0 for never: it is always struck |
+| `--rocket-gear-jobs` | 1 | the gear works on real things: the dish follows a passing satellite and loses it behind the planet, the probe goes to a moon, looks it over and comes back, the arm looks over a wear mark on the hull. 0 for the gear as it was without |
+| `--rocket-relay` | 35 | chance in percent, once the satellites are out, that a signal goes round: a short white pulse on the dish, on two satellites in turn, then in the porthole (0 for none) |
+| `--rocket-salvage` | 50 | chance in percent that a ship which outlives a broken satellite reaches for one of its panels as it drifts past and takes it aboard (0 for none) |
+| `--rocket-salvage-miss` | 30 | how many of those tries in 100 close on nothing |
+| `--rocket-birds` | 15 | chance in percent, per parked spell, that two birds cross the low sky (never in the first spell where the pad crew comes; 0 for none) |
 | `--rocket-reuse` | 5 | catches before a clean booster |
 | `--rocket-nearmiss` | 20 | catches in 100 that nearly miss |
 | `--rocket-cam` | 0 | 1 opens a camera view beside the falling booster on hover |
+| `--rocket-fin-steer` | 1.7 | how far the falling booster's grid fins swing just before it turns, 0 for fins that stay flat |
+| `--rocket-stage-light` | 1 | the white light inside the staging ring and its glint on the booster as the ship lights, 0 for none |
+| `--rocket-flame-looks` | 1 | how much the flame changes shape by setting (first ignition, in air, above the clouds, braking, landing), 0 for one shape |
+| `--rocket-cooling` | 1 | the glow left in the engine bells just after cutoff, 0 for none |
 | `--target-size`, `--target-scale` | 92, 3 | the planet's size |
 | `--target-3d`, `--rocket-3d` | 1, 1 | 0 keeps the flat drawings |
+| `--target-day` | 1 | how far the planet's light follows the reader down the page: morning at the top, a night side that grows through the last third, a lit limb at the end; 0 keeps the fixed `--target-light` |
+| `--target-moon-shadow` | 1 | how dark the small shadow is that a moon throws on the planet and its ring as it passes the light, 0 for none |
+| `--rocket-echo` | 1 | the planet's reflection crossing the ship's steel side on a close pass, 0 for none |
+| `--stars-pass` | 1 | how far a star on the ship's path brightens before the ship passes in front of it (once a flight at most), 0 for none |
+| `--stars-meteor` | 20 | chance in percent of one far meteor in a flight with a long quiet orbit, 0 for none |
 
 The full list is in `src/core/tune.ts` (`--rocket-*`), `src/ScrollTarget.tsx` and `src/starfield3d.ts` (`--target-*`, `--moon-*`,
 `--stars-*`).

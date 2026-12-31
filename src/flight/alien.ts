@@ -8,7 +8,7 @@
  */
 import { scrollTarget } from '../ScrollTarget';
 import { createAlienPlan } from '../core/extras';
-import { orbitSettled, orbitTug } from '../core/orbit';
+import { orbitSettled, orbitTug, orbitTurning } from '../core/orbit';
 import { clamp, easeOut, lerp, smooth } from '../core/math';
 import type { Space3D } from '../planet3d';
 import type { SaucerFrame } from '../saucer3d';
@@ -142,8 +142,8 @@ export function createAlien(r: Rig, sats: Sats | null = null, rand: () => number
 
   /** May it set out now? Only in a settled chase with the planet out and room beside the ship. */
   const ready = () => ship.phase === 'chase' && !ship.landWanted && ship.r3d && !seq.s.stacked && !r.booster.busy() && !!scrollTarget.gl && scrollTarget.shown && scrollTarget.pos.r > 1;
-  /** A ship in orbit is settled once it has slowed, and worth going after as it comes round in front, out to the left of the planet: the slow end of its orbit is ahead of it. */
-  const settled = () => (ship.orbit.on ? orbitSettled(ship.orbit) && !scrollTarget.stow.busy && !scrollTarget.stow.cargo && ship.poiseK === 0 && ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.7 * scrollTarget.pos.r : ship.ctl.station);
+  /** A ship in orbit is settled once it has slowed, and worth going after as it comes round in front, out to the left of the planet: the slow end of its orbit is ahead of it. Not while it turns up over the poles: that roll is its own moment. */
+  const settled = () => (ship.orbit.on ? orbitSettled(ship.orbit) && !orbitTurning(ship.orbit) && !scrollTarget.stow.busy && !scrollTarget.stow.cargo && ship.poiseK === 0 && ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.7 * scrollTarget.pos.r : ship.ctl.station);
   const near = (x: number, y: number) => !!mind.mouse && Math.hypot(mind.mouse.x - x, mind.mouse.y - y) < SHY;
 
   /** Each frame, before the ship is drawn, so that one render takes both. */
