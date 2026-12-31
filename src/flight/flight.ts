@@ -40,6 +40,8 @@ export function createFlight(r: Rig) {
   const { endCountUi } = r.count;
   /** Where the turn up over the poles stood at the last frame (core/orbit `turn`), for the log. */
   let turnWas = 0;
+  /** Whether it was in orbit at the last frame of the chase, for the host's `orbit` moment. */
+  let orbiting = false;
 
   // The click manoeuvre. Each one runs on top of whatever the rocket is doing, then it carries on.
   const manFx = (t: number): Fx => {
@@ -208,6 +210,7 @@ export function createFlight(r: Rig) {
       else if (turnWas === 1) logEv(t, 'the turn up over the poles is called off');
     }
     turnWas = ob.on ? ob.turn : 0;
+    if (ob.on !== orbiting) { orbiting = ob.on; if (orbiting) r.tell('orbit'); } // (a flight's first frames have no orbit yet, so each flight tells of its own)
     if (ob.on && orbitTurning(ob)) ship.apart.turnT = t;
     if (ob.on && ob.turn === 2 && ob.jets < PULSES) {
       const ms = ob.turnT * 1000;
@@ -290,6 +293,7 @@ export function createFlight(r: Rig) {
     if (ship.dodge.ms >= 0 && ship.dodge.offT < 0) ship.dodge.offT = t;
     ship.phase = 'land'; ship.arc.s = 1; ship.orbit.on = false; ship.homeSize = ship.shown; ship.goAround = false; ship.landWanted = false; ship.touched = false; ship.thrNow = 0; ship.acc = 0; ship.man = null; ship.fxNow = NO_FX; ship.xf.ph = 0; ship.xf.want = 0;
     logEv(t, `land begins (${ship.landWhy}${ship.landQuick ? ', quick' : ''}) scrollY=${Math.round(scrollY)} max=${Math.round(mind.maxScroll)} userAge=${Math.round(t - mind.userT)} navAge=${Math.round(t - mind.navT)}`);
+    orbiting = false; // (called back by a scroll from high up it may be in orbit again within one frame: that orbit is told too)
     ship.x0 = ship.x; ship.y0 = ship.y; ship.anchorY = thumb(); ship.landT = t;
     // (what is left of the roll of a turn up over the poles goes home with the roll program, from where it is)
     art.phi += ship.bank; ship.bank = 0;

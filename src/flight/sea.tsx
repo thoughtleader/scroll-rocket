@@ -16,8 +16,8 @@ import { clamp } from '../core/math';
 import { BOX, LINES, MARK, type Matrix, PERIOD, REACT, SEA, type SeaPlace, WATERLINE, crestAt, etaStep, fanAt, lampAt, onDeck, ripplesAt, seaAt, slid, washClock, waterAt, waterClock, wavePath } from '../core/sea';
 import { DEFAULTS } from '../core/tune';
 
-/** `react`: how strongly the water answers the landing (the --rocket-sea-react tune; 0: not at all, and the lamp stays dark). */
-type Shown = SeaPlace & { u: number; wear: string; react: number };
+/** `react`: how strongly the water answers the landing (the --rocket-sea-react tune; 0: not at all, and the lamp stays dark). `lamp`: the lit lamp's size (--rocket-sea-lamp). */
+type Shown = SeaPlace & { u: number; wear: string; react: number; lamp: number };
 
 /** What the flight tells the sea and asks of it; <Sea> draws it. */
 export function createSea() {
@@ -54,8 +54,8 @@ export function createSea() {
       driftMs = SEA.driftMs;
       eta = etaAtLand = null;
       // (the flight has just read the page's style for the booster's wear: this read costs no layout)
-      const react = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--rocket-sea-react'));
-      shown = { ...place, u, wear, react: clamp(Number.isFinite(react) ? react : DEFAULTS.seaReact, 0, 2) };
+      const style = getComputedStyle(document.documentElement), react = Number.parseFloat(style.getPropertyValue('--rocket-sea-react')), lamp = Number.parseFloat(style.getPropertyValue('--rocket-sea-lamp'));
+      shown = { ...place, u, wear, react: clamp(Number.isFinite(react) ? react : DEFAULTS.seaReact, 0, 2), lamp: clamp(Number.isFinite(lamp) ? lamp : DEFAULTS.seaLamp, 0.5, 2.5) };
       // (set here, by the sea that is in use: React's strict mode makes a second one that is thrown away)
       if (process.env.NODE_ENV !== 'production') (window as unknown as { __sea?: () => unknown }).__sea = peek;
       tell();
@@ -117,7 +117,7 @@ const ART = { x: -45, y: -52, w: 90, h: 64 } as const;
 const MID = 8;
 
 /** A wide deck seen a little from above with the landing circle on it, a narrower hull under it, and the booster once it stands there. */
-function Barge({ u, booster, dot, lamp }: { u: number; booster: React.Ref<SVGGElement>; dot: React.Ref<SVGCircleElement>; lamp: React.Ref<SVGPathElement> }) {
+function Barge({ u, booster, dot, lamp }: { u: number; booster: React.Ref<SVGGElement>; dot: React.Ref<SVGCircleElement>; lamp: React.Ref<SVGGElement> }) {
   return (
     <svg className="rocket-sea__art" viewBox={`${ART.x} ${ART.y} ${ART.w} ${ART.h}`} width={ART.w} height={ART.h} style={{ left: ART.x, top: ART.y }} focusable="false">
       {/* hull, under the overhanging deck */}
@@ -131,12 +131,16 @@ function Barge({ u, booster, dot, lamp }: { u: number; booster: React.Ref<SVGGEl
       {/* a deckhouse and a mast, at the ends */}
       <path className="rocket-sea__plate" d="M-28.5 -15.8H-22.5V-9.6H-28.5Z" />
       <path className="pad__ink" d="M-27.3 -14.4h3.6v1.5h-3.6z M23 -9.6h5v-2.2h-5z M25 -20h0.9v8.6h-0.9z M23.6 -18.2h3.7v0.8h-3.7z" />
-      {/* the mast's lamp: an ink dot, and the lit one that takes its place once the booster is secured */}
+      {/* the mast's lamp: an ink dot, and (below) the lit one that takes its place once the booster is secured */}
       <circle ref={dot} className="pad__ink" cx="25.45" cy="-20.4" r="1.1" />
-      <path ref={lamp} className="rocket-sea__lamp" d={seaInk.light.d} display="none" />
       <g ref={booster} opacity="0" transform={`translate(0 ${MARK}) scale(${u}) translate(-12 ${-(5.7 + HALF_LEN)})`}>
         <path className="pad__outline pad__outline--fly" d={BOOSTER_OUTLINE} />
         <BoosterBody />
+      </g>
+      {/* the lit lamp, in a faint halo of its own colour. It stands clear of the booster, and comes after it so that the booster's group stays the art's first */}
+      <g ref={lamp} display="none">
+        <circle className="rocket-sea__lamp rocket-sea__lamp--halo" r={1.4 * REACT.halo} />
+        <path className="rocket-sea__lamp" d={seaInk.light.d} />
       </g>
     </svg>
   );
@@ -151,7 +155,7 @@ function Strip({ sea, at }: { sea: SeaControl; at: Shown }) {
   const tide = useRef<HTMLDivElement>(null), clip = useRef<HTMLDivElement>(null), barge = useRef<HTMLDivElement>(null);
   const booster = useRef<SVGGElement>(null), lines = useRef<Array<SVGSVGElement | null>>([]);
   const ink = useRef<Array<SVGElement | null>>([]), dot = useRef<SVGCircleElement>(null);
-  const { left, width, react } = at;
+  const { left, width, react, lamp: lampSize } = at;
 
   useLayoutEffect(() => {
     let raf = 0, lampLit = false;
@@ -193,7 +197,7 @@ function Strip({ sea, at }: { sea: SeaControl; at: Shown }) {
       put(CREST_L, crestAt(w.water, -1, axis, s.t, react, M));
       put(CREST_R, crestAt(w.water, 1, axis, s.t, react, M));
       // the lit lamp takes the ink dot's place
-      const lamp = lampAt(w.water, M), lit = lamp > 0.004;
+      const lamp = lampAt(w.water, M, lampSize), lit = lamp > 0.004;
       put(LAMP, lamp);
       if (lit !== lampLit) { lampLit = lit; dot.current!.setAttribute('display', lit ? 'none' : 'inline'); }
     };
@@ -211,7 +215,7 @@ function Strip({ sea, at }: { sea: SeaControl; at: Shown }) {
       removeEventListener('resize', resize);
       detach();
     };
-  }, [sea, width, react]);
+  }, [sea, width, react, lampSize]);
 
   // the barge's own line and the nearer one lie over it
   const water = (front: boolean) => (
@@ -234,6 +238,8 @@ function Strip({ sea, at }: { sea: SeaControl; at: Shown }) {
             <g key={i} ref={(e) => { ink.current[i] = e; }} display="none">
               <path className="rocket-sea__foam" d={seaInk.crest.foam} />
               <path className="rocket-sea__stroke rocket-sea__stroke--ink" strokeWidth={seaInk.crest.width} vectorEffect="non-scaling-stroke" d={seaInk.crest.d} />
+              {/* the paper only hides the old wave: what a reader takes for foam is the spray off the peak */}
+              <path className="rocket-sea__spray" d={REACT.spray} />
             </g>
           ))}
         </svg>

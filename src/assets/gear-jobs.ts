@@ -90,9 +90,19 @@ export const relay = [
   [2950, 3050, 3160, 3380, 1,    1.93],
 ] as const;
 
-export function relayWhite(ms: number, stop: 0 | 1 | 2 | 3): number {
-  const k = relay[stop];
-  return k[4] * gearEase(ms, k[0], k[1]) * (1 - gearEase(ms, k[2], k[3]));
+// Each light stays at its full `hold` times as long as the table has it (a tenth of a second at full is a flicker on a body a few px across).
+// Its start is kept, so the four still come in the table's uneven beat; `relayHoldMost` is the longest hold at which no two are on at once.
+export const relayHoldMost = Math.min(...[0, 1, 2].map((s) => 1 + (relay[s + 1][0] - relay[s][3]) / (relay[s][2] - relay[s][1]))) - 0.5;
+const relayMore = (stop: 0 | 1 | 2 | 3, hold: number) => (relay[stop][2] - relay[stop][1]) * (Math.max(1, Math.min(relayHoldMost, hold)) - 1);
+
+/** When light `stop` is dark again, ms. */
+export function relayDark(stop: 0 | 1 | 2 | 3, hold = 1): number {
+  return relay[stop][3] + relayMore(stop, hold);
+}
+
+export function relayWhite(ms: number, stop: 0 | 1 | 2 | 3, hold = 1): number {
+  const k = relay[stop], more = relayMore(stop, hold);
+  return k[4] * gearEase(ms, k[0], k[1]) * (1 - gearEase(ms, k[2] + more, k[3] + more));
 }
 
 // The dark backing stays confined to each receiver. White is vec3(1).

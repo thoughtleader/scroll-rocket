@@ -1,6 +1,6 @@
 import { type ComponentType, type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CatchTower, ICON_BOX, PadBack, PadBooster, PadFront, PadUnder, RocketBody, RocketHalo } from '@thoughtleader/scroll-rocket/art';
-import type { Rocket } from '@thoughtleader/scroll-rocket/flight';
+import type { Rocket, RocketEvent, RocketHandle } from '@thoughtleader/scroll-rocket/flight';
 import { type PadStage, createPadStage } from '@thoughtleader/scroll-rocket/pad';
 import { ScrollTarget } from '@thoughtleader/scroll-rocket/target';
 
@@ -33,6 +33,13 @@ export function Demo() {
   const button = useRef<HTMLButtonElement>(null);
   const icon = useRef<SVGSVGElement>(null);
   const stage = useRef<PadStage | null>(null);
+  // What the rocket tells of (`onEvent`, experimental): each flight of this visit as one line, shown in the Menu. And its ref, for the buttons at the top.
+  const flight = useRef<RocketHandle>(null);
+  const [flights, setFlights] = useState<string[][]>([]);
+  const onEvent = (e: RocketEvent) => {
+    if (e.flight < 1 || e.name === 'countdown') return; // (a countdown belongs to the flight it starts, which has no number yet)
+    setFlights((was) => was.toSpliced(e.flight - 1, 1, [...(was[e.flight - 1] ?? []), e.name.replaceAll('-', ' ') + (e.detail ? ` (${e.detail})` : '')]));
+  };
 
   // 1. The pad, before the first paint. The flight is handed its `host`.
   useLayoutEffect(() => {
@@ -112,8 +119,13 @@ export function Demo() {
   return (
     <>
       <main className="page">
-        <h1>scroll-rocket</h1>
+        <h1 data-rocket-mark="Top">scroll-rocket</h1>
         <p>Scroll down and the rocket on the button takes off. Stop, then move the pointer toward the button, and it comes in to land.</p>
+        <p>
+          Or ask it: <button type="button" onClick={() => flight.current?.launch()}>Launch</button>{' '}
+          <button type="button" onClick={() => flight.current?.home()}>Bring it home</button>{' '}
+          {(['satellites', 'rocks', 'barge'] as const).map((cue) => <button key={cue} type="button" data-cue={cue} onClick={() => flight.current?.cue(cue)}>{cue === 'barge' ? 'Next booster to the barge' : cue === 'rocks' ? 'Rocks' : 'Satellites'}</button>)}
+        </p>
         {Array.from({ length: SECTIONS }, (_, i) => (
           <section key={i}>
             <h2>Section {i + 1}</h2>
@@ -172,6 +184,7 @@ export function Demo() {
       {open && (
         <div className="panel" role="dialog" aria-label="Menu">
           <p>A panel of your own goes here. While it is open the rocket stays home.</p>
+          {flights.length === 0 ? <p>No flights yet this visit.</p> : <ol style={{ paddingInlineStart: '1.25rem' }}>{flights.map((f, i) => <li key={i}>{f.join(', ')}</li>)}</ol>}
           <button type="button" onClick={() => setOpen(false)}>
             Close
           </button>
@@ -187,6 +200,8 @@ export function Demo() {
           pathname="/"
           anchors={BOOSTER ? ON_BOOSTER : BARE}
           pad={stage.current?.host}
+          ref={flight}
+          onEvent={onEvent}
         />
       )}
     </>

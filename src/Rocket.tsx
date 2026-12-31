@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from 'react';
 import { RocketFlame, RocketHalo, RocketPlasma, RocketRollBody } from './RocketArt';
 import { scrollTarget } from './ScrollTarget';
 import type { RocketAnchors } from './anchors';
 import { createGeometry } from './core/geometry';
+import { orbitDrop } from './core/orbit';
 import { clamp } from './core/math';
+import { mayLaunch } from './core/pad';
 import { createPhysics } from './core/physics';
 import { createCount, createMind, createShip, createVapor, createWorld } from './core/state';
 import { createAlien } from './flight/alien';
@@ -22,14 +24,19 @@ import { createPage } from './flight/page';
 import { endTouches, stepTouches } from './flight/touches';
 import { LOST_MS, createSats } from './flight/sats';
 import { PUFFS, createParticles } from './flight/particles';
-import type { Dbg, Rig } from './flight/rig';
+import { primePaints } from './flight/prime';
+import { type Dbg, type Moment, type Rig, type RocketEvent, type RocketHandle, type RocketPhase, momentNamed, momentOf } from './flight/rig';
 import { Sea, createSea } from './flight/sea';
 import { createVaporFx } from './flight/vapor';
 import { type PadHost, createPadHost } from './stage/padHost';
 
 export type { RocketAnchors };
+export type { RocketCue, RocketEvent, RocketEventName, RocketHandle, RocketPhase } from './flight/rig';
+export { ROCKET_EVENTS } from './flight/rig';
 
 const REDUCED = '(prefers-reduced-motion: reduce)';
+/** With no rocket there is no orbit for the planet's track to keep clear of the button (ScrollTarget `drop`). */
+const noDrop = (_r: number) => 0;
 
 /**
  * A launcher button's rocket. At rest it is the pill's icon (the pill is its landing pad). Scroll and it lifts off from the pad, climbs
@@ -42,7 +49,7 @@ const REDUCED = '(prefers-reduced-motion: reduce)';
  * It is shy of the pointer (RCS jinks), flinches on the pad, and does a manoeuvre when clicked in flight. One rAF loop, only while it moves.
  * It flies at any window width from the breakpoint up (even over content); below it, or under reduced motion, it is the icon alone.
  */
-export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }: {
+export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, onEvent, ref }: {
   /** Whatever the pill opens is open: the rocket is home. */
   open: boolean;
   /** The pill has grown round the glyph. */
@@ -55,6 +62,10 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
   onMount?: () => void;
   /** The pad's sequencer, where the host put a booster on the pad (stage/padStage). Without one the rocket stands on the button alone. */
   pad?: PadHost;
+  /** Told of each public moment of a flight (flight/rig `ROCKET_EVENTS`; experimental), just after the frame it happened in. The window event `rocket:event` carries the same. */
+  onEvent?: (e: RocketEvent) => void;
+  /** `launch()`, `home()` and `cue(name)` (experimental). */
+  ref?: Ref<RocketHandle>;
 }) {
   const layer = useRef<HTMLDivElement>(null);
   // The barge's sea lies under the flight's own layer: it has a layer of its own, there only while there is a sea.
@@ -74,6 +85,9 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
   const padSync = useRef<(() => void) | null>(null);
   const halt = useRef<(() => void) | null>(null);
   const routed = useRef<(() => void) | null>(null);
+  // What the host asks through the ref goes to the flight once it is up (before then, and where it never flies, each answers false).
+  const asks = useRef<RocketHandle | null>(null);
+  useImperativeHandle(ref, () => ({ launch: () => asks.current?.launch() ?? false, home: () => asks.current?.home() ?? false, cue: (name) => asks.current?.cue(name) ?? false }), []);
   const at = useRef(anchors);
   const padRef = useRef(pad);
   const [hasBooster] = useState(() => !!pad?.s.booster);
@@ -99,6 +113,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
   // The parent's `onMount` is a new function each render; read fresh, it is not a dependency, so the rocket below is built
   // once and never rebuilt (listeners, rAF, flight state) when the parent re-renders.
   const mounted = useEffectEvent(() => { onMount?.(); });
+  const heard = useEffectEvent((e: RocketEvent) => { onEvent?.(e); });
   useEffect(() => {
     const layerEl = layer.current, rocketEl = rocket.current, flameEl = flame.current, plasmaEl = plasma.current, splashEl = splash.current, clipEl = clip.current, hullEl = hull.current;
     if (!layerEl || !rocketEl || !flameEl || !plasmaEl || !splashEl || !clipEl || !hullEl) return;
@@ -116,8 +131,19 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       realPrev = r;
       return time.clock;
     };
+    // The one teller of the public moments (flight/rig): the phase goes on <html>, the moment to the host's `onEvent` and to the window as `rocket:event`.
+    // It is called at a moment, never by the frame, and the host hears of it once the frame's own work is done, so nothing of the host's runs inside the flight.
+    let flights = 0, phase: RocketPhase = 'pad', live = true;
+    const say = (m: Moment) => {
+      if (m.phase && m.phase !== phase) docEl.dataset.rocketPhase = phase = m.phase;
+      if (!m.name) return;
+      if (m.name === 'liftoff') flights++;
+      const e: RocketEvent = { name: m.name, flight: flights, phase, t: Math.round(time.clock) };
+      if (m.detail) e.detail = m.detail;
+      queueMicrotask(() => { if (live) { dispatchEvent(new CustomEvent('rocket:event', { detail: e })); heard(e); } });
+    };
     const mlog: { clock: number; wall: number; ev: string }[] = [];
-    const logEv = (t: number, ev: string) => { mlog.push({ clock: Math.round(t), wall: Math.round(performance.now()), ev }); if (mlog.length > 200) mlog.shift(); };
+    const logEv = (t: number, ev: string) => { mlog.push({ clock: Math.round(t), wall: Math.round(performance.now()), ev }); if (mlog.length > 200) mlog.shift(); const m = momentOf(ev); if (m) say(m); };
 
     const ship = createShip(), world = createWorld(innerHeight, docEl.clientWidth, docEl.scrollHeight), mind = createMind(), vap = createVapor(), cnt = createCount();
     const loop = { last: 0, raf: 0 };
@@ -132,7 +158,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
     // The parts, each built on the ones before it (they reach the later ones through the rig).
     const rig = {
       els: { layerEl, rocketEl, flameEl, plasmaEl, splashEl, clipEl, hullEl, boost, puffEls: puffEls.current },
-      docEl, at, openRef, pillRef, arrivedRef, blocked, dbg, time, now, logEv, ship, world, mind, vap, cnt, loop, seq, sea, start: () => start(),
+      docEl, at, openRef, pillRef, arrivedRef, blocked, dbg, time, now, logEv, tell: (name) => say(momentNamed(name)), cues: {}, ship, world, mind, vap, cnt, loop, seq, sea, start: () => start(),
     } as Rig;
     const geo = (rig.geo = createGeometry({ ship, world, sky: scrollTarget, booster: () => seq.s.booster, stacked: () => seq.s.stacked }));
     const fx = (rig.fx = createParticles(rig));
@@ -153,11 +179,17 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
     const { fueling, setShiver, framePad, vaporLive } = vapor;
     const { drop3d, art } = draw;
     const { measure, thumb, MEASURE_MS } = page;
-    const { cdCancel, cdTick, preTick } = count;
-    const { frameChase, frameLand, finishLand } = flight;
+    const { cdCancel, cdTick, preTick, preStart, towerShown } = count;
+    const { frameChase, frameLand, finishLand, liftoff } = flight;
 
     scrollTarget.arcs = seq.s.booster;
+    // (the planet's track ends where the ship's lowest orbit is clear of the corner button: the planet asks how low that is)
+    scrollTarget.drop = orbitDrop;
     const padDepth = createPadDepth(rig), atmos = createAtmos(rig);
+    // (a flight's first paints, made in the page's quiet moments, with the 3D up, this loop at rest and a flight possible here: flight/prime. Not where
+    // the layer is never shown, and not while a motion-trace harness drives the page: its pictures stay as they were recorded)
+    const unprime = blocked() || '__trace' in window ? () => {}
+      : primePaints(layerEl, plasmaEl, () => !!scrollTarget.gl?.ready(), atmos.prime, () => ship.phase !== 'pad' || !!seq.s.pre, () => !loop.raf && world.eligible);
 
     const frame = () => {
       loop.raf = 0;
@@ -184,7 +216,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       scrollTarget.near = ship.phase === 'chase' && ship.arc.s < 1 ? arcPlanet(ship.arc.s) : 1;
       scrollTarget.flying = ship.phase === 'chase' && !(ship.lostT >= 0 && t - ship.lostT > LOST_MS - 800); // the planet (ScrollTarget) is out only while the rocket chases it
       renderPuffs(t, dt);
-      if (ship.phase === 'pad' && !anyPuff() && !atmos.busy() && !fueling(t) && cnt.cd === 'idle' && !seq.s.pre && !seq.s.launchQueued && !booster.busy()) { layerEl.dataset.show = '0'; setShiver(false); drop3d(); alien.reset(); sats.reset(); return; }
+      if (ship.phase === 'pad' && !anyPuff() && !atmos.busy() && !fueling(t) && cnt.cd === 'idle' && !seq.s.pre && !seq.s.launchQueued && !booster.busy() && !sats.busy() && !alien.busy()) { layerEl.dataset.show = '0'; setShiver(false); drop3d(); alien.reset(); sats.reset(); return; }
       // Staying out for good (idle 0) and drifting to a stop: nothing left to animate.
       if (ship.phase === 'chase' && world.tune.idle <= 0 && ship.ctl.station && Math.abs(ship.vy) < 3 && Math.abs(ship.vx) < 3 && world.tune.orbit <= 0 && !anyPuff() && !ship.man && !seq.s.stacked && !booster.busy() && !alien.busy() && !sats.busy()) return;
       if (!loop.raf) loop.raf = requestAnimationFrame(frame); // (a launch queued during this frame has started the loop again already)
@@ -210,11 +242,36 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
     const unwatch = seq.watch((s, was) => {
       if (s.snaps !== was.snaps) { booster.reset(); padDepth.near(); if (ship.phase !== 'pad') finishLand('pad reset'); }
       if (s.launchQueued && !was.launchQueued) start();
+      if (s.stacked && s.boosterAt === 'pad' && was.boosterAt === 'truck') say(momentNamed('stack-ready')); // the truck has set a stack down (the first of the visit too, where the flight was up to see it)
     });
+    // What the host may ask for through the ref (flight/rig RocketHandle). A launch from the pad, as the countdown makes it (a scrolled page gets the tower's
+    // beat first, as a scroll does; pad work in the way is hurried and the launch follows it, which only a scrolled page lets it do). A flight home as a long idle
+    // makes it: at its own pace, and a scroll still calls it back. And the cues the parts have put on the rig.
+    asks.current = {
+      launch: () => {
+        if (ship.phase !== 'pad' || openRef.current || blocked() || document.hidden || seq.s.pre || seq.s.launchQueued) return false;
+        const t = now();
+        measure(t);
+        if (!world.eligible || world.dims.sh <= world.dims.vh + 4 || (scrollY <= 0 && !mayLaunch(seq.s))) return false;
+        mind.hoverHold = !!mind.mouse && pillDist(mind.mouse.x, mind.mouse.y) < world.tune.home; // (a pointer at the button does not call it straight home again)
+        if (seq.askLaunch()) { if (scrollY > 0 && seq.s.tower === 'off' && world.tune.towerPre > 0 && towerShown()) preStart(t); else liftoff(t); }
+        else if (!seq.s.launchQueued) return false;
+        start();
+        return true;
+      },
+      home: () => {
+        if (ship.phase !== 'chase' || ship.lostT >= 0) return false;
+        if (!ship.landWanted) { ship.landWhy = 'host'; ship.landQuick = false; ship.landWanted = true; }
+        start();
+        return true;
+      },
+      cue: (name) => (Object.hasOwn(rig.cues, name) ? rig.cues[name]!() : false),
+    };
 
     padSync.current = () => { measure(now()); crew.sync(); if (ship.phase !== 'pad') start(); };
     page.readTune();
     rocketEl.style.visibility = 'hidden';
+    docEl.dataset.rocketPhase = phase;
     const unlisten = input.listen();
     measure(now());
     mounted();
@@ -237,8 +294,10 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       unwatch();
       cancelAnimationFrame(loop.raf);
       scrollTarget.flying = false;
+      scrollTarget.drop = noDrop;
       padDepth.near();
       atmos.dispose();
+      unprime();
       booster.reset();
       crew.dispose();
       alien.dispose();
@@ -248,6 +307,8 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad }:
       if (process.env.NODE_ENV !== 'production') for (const k of ['__polar', '__sea']) delete (window as unknown as Record<string, unknown>)[k];
       if (!padRef.current) seq.dispose();
       docEl.removeAttribute('data-rocket-flying');
+      docEl.removeAttribute('data-rocket-phase');
+      live = false; asks.current = null;
       docEl.removeAttribute('data-rocket-fuel');
       docEl.removeAttribute('data-rocket-count');
       drop3d();

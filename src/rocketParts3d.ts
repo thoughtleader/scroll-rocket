@@ -31,7 +31,9 @@ import { cloudShade, declarations, openPause, planetEcho, scarMask, smallSurface
 import { type Point, type Swarm, ahead, lastTurn } from './core/swarm';
 import { tumbleAngle } from './assets/wreckage';
 import { gear } from './core/state';
-import { dish, gearAt, gearEase, inspection, inspectionAz, probe as trip, probeFraction, probeOffset, relay, relayOptics, relayWhite } from './assets/gear-jobs';
+import { flinch, flinchAt } from './assets/dodge';
+import { engineEnd } from './assets/flames';
+import { dish, gearAt, gearEase, inspection, inspectionAz, probe as trip, probeFraction, probeOffset, relay, relayDark, relayOptics, relayWhite } from './assets/gear-jobs';
 import { abandon, canGrip, debrisAt, debrisEase, deliveryDepth, gripLink, salvage } from './assets/salvage';
 
 // ---- tunables (named, so they can be retuned, or the park signals swapped for an explicit flag) ----
@@ -228,11 +230,16 @@ const SCARS = /* glsl */ `
     return col;
   }
 `;
+/**
+ * The stern's end face, in the nozzle's own units (its radius is 3.5): three engine mouths of radius `mouth`, their centres `at` from the axis and a
+ * third of a turn apart, and from `rim` outward a rim a step darker. The mouths leave a ring of the nozzle's own tone between them and the rim.
+ */
+export const STERN = { at: 1.62, mouth: 1.12, rim: 3.1, mouthTone: 0.15, rimTone: 0.32 } as const;
 const fsFor = (common: string, pivotY: number) => /* glsl */ `
   precision highp float;
   varying vec3 vP; varying vec3 vN; varying vec3 vW;
   uniform vec3 uBase, uInk, uPaper, uMuted, uBandC, uAcc;
-  uniform float uShade, uDecal, uFade, uAlpha, uGlow, uAp, uGlintA, uInner, uSkin, uRoll, uFace, uWear, uLift, uDim, uPulse;
+  uniform float uShade, uDecal, uFade, uAlpha, uGlow, uAp, uGlintA, uInner, uSkin, uRoll, uFace, uWear, uLift, uDim, uPulse, uStern;
   uniform vec3 uLook;
   ${declarations}
   ${common}
@@ -308,6 +315,17 @@ const fsFor = (common: string, pivotY: number) => /* glsl */ `
     // in flight: the ink side facing the light lifts toward grey, the shaded side stays ink
     vec3 shaded = mix(col, mix(col, uMuted, 0.5), lit);
     col = mix(col, shaded, uShade);
+    #if KIND == 0
+    // the stern from behind: the nozzle's end face (its own y under -1.05) is not a blank disc but three dark engine mouths in a lighter ring,
+    // the ring's rim a step darker so it has an edge on a pale page (uStern; 0: the plain disc). Its outer wall and radius are as they were.
+    // (uDecal marks the ship's own nozzle: the booster's bells are drawn with a copy of this material, without it)
+    if (uDecal > 0.5 && uStern > 0.0 && vP.y < -1.05) {
+      float sr = length(vP.xz), sa = 0.75 * fwidth(sr) + 1e-3;
+      float sm = min(min(length(vP.xz - vec2(0.0, ${STERN.at.toFixed(2)})), length(vP.xz - vec2(${(STERN.at * 0.866).toFixed(3)}, ${(-STERN.at * 0.5).toFixed(3)}))), length(vP.xz - vec2(${(-STERN.at * 0.866).toFixed(3)}, ${(-STERN.at * 0.5).toFixed(3)})));
+      col = mix(col, mix(uBase, uInk, ${STERN.rimTone.toFixed(2)}), uStern * smoothstep(${STERN.rim.toFixed(2)} - sa, ${STERN.rim.toFixed(2)} + sa, sr));
+      col = mix(col, mix(uInk, uMuted, ${STERN.mouthTone.toFixed(2)}), uStern * (1.0 - smoothstep(${STERN.mouth.toFixed(2)} - sa, ${STERN.mouth.toFixed(2)} + sa, sm)));
+    }
+    #endif
     vec3 R = reflect(-V, n);
     float e = dot(R, Lh);
     #if KIND == 1
@@ -472,7 +490,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   const pal = { ...env.pal };
   const fs = fsFor(env.common, pivotY);
   const shared = { uAcc: { value: v3(pal.accent) }, uAp: { value: 1 }, uGlintA: { value: 0 }, uWear: { value: 0 }, uDim: { value: 0 }, uPulse: { value: 0 }, uLook: { value: new Vector3() },
-    uHot: { value: new Vector4() }, uSun: { value: new Vector4() }, uSmall: { value: new Vector4() }, uScarIndex: { value: -1 }, uRimGain: { value: 0 },
+    uHot: { value: new Vector4() }, uSun: { value: new Vector4() }, uSmall: { value: new Vector4() }, uScarIndex: { value: -1 }, uRimGain: { value: 0 }, uStern: { value: 0 },
     uScarAt: { value: Array.from({ length: SCORCH_MAX * SCARS_EACH }, () => new Vector4()) }, uScarAs: { value: Array.from({ length: SCORCH_MAX * SCARS_EACH }, () => new Vector4()) } };
   /** The marks the uniforms hold; written again only for another ship's. */
   let painted = -1, marks: Scar[] = [];
@@ -496,7 +514,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   const hullMat = mk(1, (p) => v3(p.ink), { decal: 1, inner: 1 });
   const capMat = mk(1, (p) => v3(p.ink), { inner: 1, lift: CUT });
   const finMats = [2, 1, 3, -1].map((face) => mk(2, graphite, { face }));
-  const nozzleMat = mk(0, (p) => v3(p.muted));
+  const nozzleMat = mk(0, (p) => v3(p.muted), { decal: 1 });
   const metalMat = mk(4, metal);
   const freeMat = mk(4, metal, { own: true });
   const lampMat = () => {
@@ -629,6 +647,8 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   // The push from the probe and the look back: how long each has run (s; -1: not on).
   const kick = { n: 0, x: 0, y: 1 };
   let kickT = -1, kickPx = 0, glanceT = -1, glanceDue = -1, escapesSeen = -1;
+  /** The porthole's start at an alarm: ms since the alarm began (-1: none running), and the alarm as it was a frame ago. */
+  let startT = -1, alarmWas = 0;
   let reduced = false, mq: MediaQueryList | null = null;
   try { mq = window.matchMedia('(prefers-reduced-motion: reduce)'); reduced = mq.matches; } catch { /* no matchMedia */ }
   const onMq = () => { reduced = !!mq?.matches; };
@@ -985,18 +1005,19 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
       if (workT > RELAY_LATE) { relayJob = false; endJob(2); }
       else if (workT >= RELAY_AT && dishSat >= 0 && goneT < 0 && slewT >= T_SLEW && seekT <= 0) {
         seekT = 0.25;
-        const b = (c.rf?.show ?? true) && stays(c, dishSat, 1.2) ? pickSat(c, false, dishSat) : -1;
-        if (b >= 0 && stays(c, b, 2.3)) { relayT0 = workT; relayA = dishSat; relayB = b; }
+        // (each satellite must stay in view until its own light is out, however long the lights are held)
+        const b = (c.rf?.show ?? true) && stays(c, dishSat, relayDark(1, gear.hold) / 1000 + 0.01) ? pickSat(c, false, dishSat) : -1;
+        if (b >= 0 && stays(c, b, relayDark(2, gear.hold) / 1000 + 0.05)) { relayT0 = workT; relayA = dishSat; relayB = b; }
       }
       return;
     }
-    const ms = (workT - relayT0) * 1000, sw = c.sats, first = ms < (relay[1][3] + relay[2][0]) / 2;
+    const ms = (workT - relayT0) * 1000, sw = c.sats, hold = gear.hold, first = ms < (relayDark(1, hold) + relay[2][0]) / 2;
     // (a satellite that is gone or hidden before its own light is out: the relay has not come off)
-    const lost = !sw || (ms < relay[1][3] && !(sw.sats[relayA].live && seen(c, sw.sats[relayA]))) || (ms < relay[2][3] && !(sw.sats[relayB].live && seen(c, sw.sats[relayB])));
-    if (lost || ms >= relay[3][3]) { quiet(); relayJob = false; endJob(lost ? 2 : 1); return; }
-    lampWhite = relayWhite(ms, 0);
-    gear.lit = first ? relayA : relayB; gear.white = relayWhite(ms, first ? 1 : 2);
-    shared.uPulse.value = relayWhite(ms, 3);
+    const lost = !sw || (ms < relayDark(1, hold) && !(sw.sats[relayA].live && seen(c, sw.sats[relayA]))) || (ms < relayDark(2, hold) && !(sw.sats[relayB].live && seen(c, sw.sats[relayB])));
+    if (lost || ms >= relayDark(3, hold)) { quiet(); relayJob = false; endJob(lost ? 2 : 1); return; }
+    lampWhite = relayWhite(ms, 0, hold);
+    gear.lit = first ? relayA : relayB; gear.white = relayWhite(ms, first ? 1 : 2, hold);
+    shared.uPulse.value = relayWhite(ms, 3, hold);
   };
 
   // ---- the free probe ----
@@ -1430,10 +1451,17 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     let blinkDepth = 0;
     if (blinkT >= 0) { const b = blinkT; blinkDepth = b < 0.31 ? smooth(b / 0.31) : b < 0.42 ? 1 : 1 - smooth((b - 0.42) / 0.58); }
     shared.uAp.value = apOverride >= 0 ? apOverride : glanceT >= 0 ? glanceAp(glanceT) : apBase * (1 - 0.93 * blinkDepth);
-    // a piece of wreckage coming for it: the iris opens wide with the alarm and goes back as the ship settles (never under a pose held by hand)
-    if (rf?.alarm && apOverride < 0) shared.uAp.value += (1 - shared.uAp.value) * clamp(rf.alarm, 0, 1);
+    // a piece of wreckage coming for it: the iris opens wide with the alarm and goes back as the ship settles (never under a pose held by hand).
+    // The alarm's first moment is a start: the iris pinches and springs wide (assets/dodge flinch), since wide alone is too small a change to see.
+    const alarm = rf?.alarm ?? 0;
+    if (alarm <= 0 || reduced) startT = -1;
+    else if (alarmWas <= 0) startT = 0;
+    else if (startT >= 0) { startT += dt * 1000; if (startT >= flinch.keys[flinch.keys.length - 1][0]) startT = -1; }
+    alarmWas = alarm;
+    if (alarm && apOverride < 0) shared.uAp.value = (shared.uAp.value + (1 - shared.uAp.value) * clamp(alarm, 0, 1)) * (1 - flinch.depth * flinchAt(startT) * clamp(rf?.flinch ?? 1, 0, 1));
     shared.uGlintA.value = c.spinRoll;
     shared.uWear.value = c.rf?.wear ?? 0;
+    shared.uStern.value = clamp(engineEnd.stern, 0, 1);
     if (painted !== scarSeed()) paint(scarSeed());
     // A ship that has been struck turns as it goes, until it comes apart (flight/sats says since when, assets/wreckage how far): its heading, its
     // tilt toward the eye and its roll, on top of the frame's. The deployables and the flame go with the hull.

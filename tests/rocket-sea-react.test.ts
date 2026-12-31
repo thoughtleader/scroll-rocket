@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { seaInk } from '../src/assets/sea';
 import { tyreLoad } from '../src/assets/small-details';
-import { GROUND, TYRES, WORK, restPose, tyreSpread, workPose } from '../src/core/scene';
+import { GROUND, TYRES, WORK, restPose, tyreCarry, tyreSpread, workPose } from '../src/core/scene';
 import { initialPad } from '../src/core/pad';
 import { type Matrix, REACT, SEA, WATERLINE, crestAt, etaStep, fanAt, lampAt, ripplesAt, washClock, waterAt, waterClock } from '../src/core/sea';
 
@@ -145,10 +145,28 @@ describe('the truck takes the caught booster\'s weight', () => {
     expect(y).toBeLessThan(GROUND);
   });
 
-  it('only that truck: unladen at rest and in the other works, and neighbouring tyres never touch at the most a host may ask', () => {
+  it('the trucks a reader sees arrive loaded: spread until the load changes hands, round again as they pull away, and nothing moves up or down', () => {
+    for (const [work, load] of [['delivery', TYRES.stack], ['restack', TYRES.booster]] as const) {
+      const W = WORK[work], y = workPose(work, W.drive[0] + 1, OFF).booster;
+      // spread all the way in and while it stands, the whole stack more than the booster alone
+      for (let ms = 0; ms <= W.hand; ms += 20) expect(workPose(work, ms, OFF).tyres, `${work} ${ms}`).toBe(load);
+      // rounding out as it leaves, and round well before it is out of sight
+      const mid = workPose(work, W.hand + TYRES.ease / 2, OFF).tyres;
+      expect(mid).toBeGreaterThan(0);
+      expect(mid).toBeLessThan(load);
+      for (let ms = W.hand + TYRES.ease; ms <= W.ms; ms += 20) expect(workPose(work, ms, OFF).tyres).toBe(0);
+      expect(W.hand + TYRES.ease).toBeLessThan(W.leave[1] - 100);
+      // the booster keeps its height through the whole of it
+      for (let ms = W.drive[0] + 1; ms <= W.ms; ms += 10) expect(workPose(work, ms, OFF).booster).toBe(y);
+    }
+    expect(TYRES.stack).toBeGreaterThan(TYRES.booster);
+    expect(tyreCarry(0, 500, 0.3)).toBe(0.3);
+    expect(tyreCarry(500 + TYRES.ease, 500, 0.3)).toBe(0);
+  });
+
+  it('unladen at rest, and neighbouring tyres never touch at the most a host may ask', () => {
     expect(restPose(initialPad({ booster: true, mode: 'fly' })).tyres).toBe(0);
-    for (const work of ['delivery', 'restack'] as const) for (let ms = 0; ms <= WORK[work].ms; ms += 20) expect(workPose(work, ms, OFF).tyres).toBe(0);
-    const most = 1.2 * Math.max(...tyreLoad.track.map((k) => k[1]));
+    const most = 1.2 * Math.max(TYRES.stack, TYRES.booster, ...tyreLoad.track.map((k) => k[1]));
     tyreLoad.cx.slice(1).forEach((cx, i) => {
       const gap = cx - tyreLoad.cx[i] - 2 * tyreLoad.radius;
       expect(tyreLoad.radius * (TYRES.share[i] + TYRES.share[i + 1]) * most).toBeLessThan(gap);

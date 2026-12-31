@@ -6,7 +6,7 @@ import type { Rig } from './rig';
 /** Fueling vapor never takes more of the pool than this, so a launch straight out of it still has its smoke. */
 const VAPOR_MAX = 70;
 /** Boil-off: cold vapor, a cool grey (white would vanish on the paper page), soft-edged. */
-const VAPOR = 'radial-gradient(circle closest-side, color-mix(in oklab, color-mix(in oklab, var(--ink) 30%, #eef3f8) 95%, transparent) 0, color-mix(in oklab, color-mix(in oklab, var(--ink) 24%, #eef3f8) 70%, transparent) 50%, transparent 100%)';
+export const VAPOR = 'radial-gradient(circle closest-side, color-mix(in oklab, color-mix(in oklab, var(--ink) 30%, #eef3f8) 95%, transparent) 0, color-mix(in oklab, color-mix(in oklab, var(--ink) 24%, #eef3f8) 70%, transparent) 50%, transparent 100%)';
 
 export function createVaporFx(r: Rig) {
   const { ship, world, mind, vap, cnt, docEl, at, openRef, blocked, seq, now } = r;

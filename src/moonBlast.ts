@@ -143,26 +143,30 @@ export function moonGone(b: Blast, age: number): boolean {
   return b.reduced ? age < b.reformS + BLAST.reducedIn * 0.5 : age < b.reformS + BLAST.gatherT * 0.75;
 }
 
-/** The flash: its size (multiples of the moon's radius) and opacity at `age`; null once it is over. */
-export function flashAt(b: Blast, age: number, out: { k: number; a: number }): boolean {
+/**
+ * The flash: its size (multiples of the moon's radius) and opacity at `age`; null once it is over. `keep`, here and for the pieces and the dust: how much of what
+ * goes round the planet is still out (1: all of it; down to 0 as the planet gathers its moons in to leave). What is left of a broken moon goes in with them,
+ * smaller and fainter all the way to nothing: it is never cut off at full strength.
+ */
+export function flashAt(b: Blast, age: number, out: { k: number; a: number }, keep = 1): boolean {
   if (b.reduced || age < 0 || age >= BLAST.flashT) return false;
   const p = age / BLAST.flashT;
   out.k = 1.2 + 2.2 * easeOut(p);
-  out.a = 0.85 * (1 - p) * (1 - p);
+  out.a = 0.85 * (1 - p) * (1 - p) * keep;
   return true;
 }
 
 const drag = (k: number, a: number) => (1 - Math.exp(-k * a)) / k;
 export type ShardNow = { x: number; y: number; z: number; q: Q; s: number; a: number };
-/** Where shard `sh` is at `age`, its orientation, scale and opacity; false once it has faded out. */
-export function shardAt(sh: Shard, age: number, out: ShardNow): boolean {
+/** Where shard `sh` is at `age`, its orientation, scale and opacity; false once it has faded out. `keep`: see `flashAt` (its place is drawn in toward the planet's middle as the moons' are). */
+export function shardAt(sh: Shard, age: number, out: ShardNow, keep = 1): boolean {
   if (age >= BLAST.debrisT) return false;
   const a = Math.max(0, age), d = drag(BLAST.drag, a);
-  out.x = sh.x0 + sh.vx * d; out.y = sh.y0 + sh.vy * d; out.z = sh.z0 + sh.vz * d;
+  out.x = (sh.x0 + sh.vx * d) * keep; out.y = (sh.y0 + sh.vy * d) * keep; out.z = (sh.z0 + sh.vz * d) * keep;
   const ang = sh.w0 * drag(BLAST.spinDrag, a);
   out.q = qmul(qaxis(sh.ax, sh.ay, sh.az, ang), [sh.qx, sh.qy, sh.qz, sh.qw]);
-  out.s = sh.s * (1 - 0.3 * smooth(a / BLAST.debrisT));
-  out.a = 1 - smooth((a - 0.55) / (BLAST.debrisT - 0.55));
+  out.s = sh.s * (1 - 0.3 * smooth(a / BLAST.debrisT)) * keep;
+  out.a = (1 - smooth((a - 0.55) / (BLAST.debrisT - 0.55))) * keep;
   return out.a > 0.003;
 }
 
@@ -170,10 +174,10 @@ export function shardAt(sh: Shard, age: number, out: ShardNow): boolean {
 export function dustOff(b: Blast, g: Grain, age: number): number {
   return g.off * easeOut(age / BLAST.spreadT) * (1 - smooth(gather(b, age)));
 }
-/** The dust's opacity at `age`: in from 0.15 s, faint, out as the gather completes. */
-export function dustAlpha(b: Blast, age: number): number {
+/** The dust's opacity at `age`: in from 0.15 s, faint, out as the gather completes. `keep`: see `flashAt`. */
+export function dustAlpha(b: Blast, age: number, keep = 1): number {
   if (b.reduced) return 0;
-  return BLAST.dustA * smooth((age - 0.15) / 1.0) * (1 - smooth((gather(b, age) - 0.6) / 0.4));
+  return BLAST.dustA * smooth((age - 0.15) / 1.0) * (1 - smooth((gather(b, age) - 0.6) / 0.4)) * keep;
 }
 /** How far a grain's jitter has closed (1 = still scattered). */
 export const dustLoose = (b: Blast, age: number) => 1 - smooth(gather(b, age));

@@ -607,7 +607,8 @@ export function mountStarfield(ignore?: string): Starfield | null {
     camera.setViewOffset(2 * F, 2 * F, F - pcx, F - pcy, W, H);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
-    renderer.render(scene, camera);
+    // (not with a program that is still linking: the draw would wait for it. On such a load the stars come a few frames late; the still frame draws as before)
+    if (reduce || linked()) renderer.render(scene, camera);
     if (reduce) drawnLook = lookKey();
 
     frameMs.push(performance.now() - t0);
@@ -616,6 +617,17 @@ export function mountStarfield(ignore?: string): Starfield | null {
     if (!reduce) raf = requestAnimationFrame(step);
   };
   const starAlphaTmp = new Float32Array(N), scrX = new Float32Array(N), scrY = new Float32Array(N);
+  // The one program has linked (asked until it has, then known): a flight that starts before the warm-up below has run starts it here. A motion-trace
+  // harness draws from its first frame, as it always has.
+  let linkedOk = '__trace' in window;
+  const linked = () => {
+    if (linkedOk) return true;
+    try {
+      if (!renderer.info.programs?.length) renderer.compile(scene, camera);
+      linkedOk = (renderer.info.programs ?? []).every((p) => (p as unknown as { isReady(): boolean }).isReady());
+    } catch { linkedOk = true; /* a lost context: nothing is drawn anyway */ }
+    return linkedOk;
+  };
 
   const wake = () => { if (!raf && !dead && !ctxLost) { lastNow = 0; raf = requestAnimationFrame(step); } };
   const onResize = () => { resize(); wake(); };

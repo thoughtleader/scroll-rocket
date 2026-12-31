@@ -154,6 +154,8 @@ export const REACT = {
   lead: 500,
   /** The lamp answers this long after touchdown, fades in over `lampIn` and settles from its first flare over `lampOn`, ms. */
   secured: 420, lampIn: 80, lampOn: 260,
+  /** The lit lamp's soft halo, this many times the lamp's radius, and the spray a crest throws off its peak: a few flecks of ink, in the crest's own drawing. */
+  halo: 2.2, spray: 'M2.2 -8.3h1.1v1.1h-1.1z M4.9 -6.2h0.9v0.9h-0.9z M-0.9 -7.2h0.9v0.9h-0.9z M6.6 -3.9h0.8v0.8h-0.8z',
 } as const;
 
 /** The wait for touchdown after a frame of `dt` ms (null: not known, so there is no wash). */
@@ -207,13 +209,14 @@ export function ripplesAt(ms: number, axis: number, k: number, m: Matrix) {
 
 /**
  * The mast's lamp, in the barge's own drawing: dark until the booster is secured, then lit, with a short dip late in each beat (the pad beacon's
- * rhythm). It comes on small, flares a little past its size and settles, so that it reads as an answer.
+ * rhythm). It comes on small, flares a little past its size and settles, so that it reads as an answer. `big` is how many times its drawn size
+ * it is lit at (the --rocket-sea-lamp tune): a lamp under three px across is a pink speck at a reader's size.
  */
-export function lampAt(ms: number, m: Matrix) {
+export function lampAt(ms: number, m: Matrix, big = 1) {
   const on = ms - REACT.secured;
   if (on < 0) return 0;
   const l = seaInk.light, beat = on % l.periodMs, p = clamp(on / REACT.lampOn, 0, 1);
-  const size = seaValue(l.keys, beat, 2) * (1 + 0.3 * Math.sin(Math.PI * p) - 0.5 * (1 - p) ** 2);
+  const size = big * seaValue(l.keys, beat, 2) * (1 + 0.3 * Math.sin(Math.PI * p) - 0.5 * (1 - p) ** 2);
   m[0] = size; m[1] = 0; m[2] = 0; m[3] = size; m[4] = l.x; m[5] = l.y;
   return seaValue(l.keys, beat, 4) * clamp(on / REACT.lampIn, 0, 1);
 }

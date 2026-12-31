@@ -149,7 +149,9 @@ export function createAlien(r: Rig, sats: Sats | null = null, rand: () => number
   /** Each frame, before the ship is drawn, so that one render takes both. */
   const frame = (t: number) => {
     if (off) return;
-    if (ship.phase === 'pad' || blocked() || openRef.current || document.hidden) { reset(); return; }
+    // Not let fly, or the tab is hidden: nothing is drawn. With the flight over or the menu open none sets out; one that is about then is not cut off, it is away
+    // up off the window at once, as when the ship is called home.
+    if (blocked() || document.hidden || ((ship.phase === 'pad' || openRef.current) && !visit)) { reset(); return; }
     if (!visit) {
       if (ship.orbit.on) plan.orbits(ship.orbit.pass, world.tune.alien);
       if (!(plan.due || forced) || !ready() || !(ship.orbit.on ? settled() : forced || (settled() && t - ship.launchT > 3000))) { readyT = -1; return; }
@@ -166,7 +168,7 @@ export function createAlien(r: Rig, sats: Sats | null = null, rand: () => number
     const v = visit, u = (t - v.t0) / 1000;
     v.last = t; ship.visited = true; // (the ship opens no hatch while it is about: rocketParts3d, by way of the frame's `park`)
     if (!scrollTarget.gl) { reset(); return; }
-    if (ship.phase !== 'chase' || ship.landWanted) leave(t, ZIP_HOME * 1000);
+    if (ship.phase !== 'chase' || ship.landWanted || openRef.current) leave(t, ZIP_HOME * 1000);
     let f: SaucerFrame | null;
     if (v.exit) f = exit(v, t);
     else {

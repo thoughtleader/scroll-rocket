@@ -14,11 +14,17 @@
  * piece goes by through the place it left. A push that is too small, or no try at all, and it is struck as before: only the two meeting ends a ship.
  * The satellites and the ship's turn up over the poles keep well apart (core/orbit orbitQuiet), and take turns to come first, flight by flight (orbitOpens): on a
  * flight that opens with the satellites the turn waits for them, on the next they wait for the turn. This counts the flights and says which it is.
+ * What a cloud of pieces brings the ship is dealt from a deck (core/swarm dealFate), a card to a cloud, none twice before all have come: a piece that goes by
+ * close (held to a way beside the ship as the step aside's is held to one through it; the ship makes no push, turns its nose a little toward it and opens its
+ * porthole wide), a salvage, a step aside that clears, or the piece that ends the ship: never the first cloud of a page load, and dealt again until it has ended
+ * one. The piece that ends a ship with no step aside waits until the ship has clear view ahead and room in the window, so that its end is seen whole
+ * (--rocket-hit-view). --rocket-loss 100: no deck, the first cloud of a visit goes for the ship as it did.
  */
 import { scrollTarget } from '../ScrollTarget';
 import { drawnUnder } from '../core/geometry';
 import { ORBIT_LAP, type Opens, SATS_VIEW, orbitOpens, orbitPoint, orbitQuiet, orbitSeen, orbitSettled, orbitView, satsWait, turnWaits } from '../core/orbit';
-import { HUNT, type Obstacle, PAST, type Pivot, type Point, SHIP, SHORT, STAYS, STEPS, ahead, blow, clearSwarm, commit, createSwarm, dodgeDraw, glintDue, hunt, lastTurn, launch, letGo, onLine, passGap, stalk, stepSwarm, swarmBusy, throwRock, turnAway, wreck } from '../core/swarm';
+import { HUNT, type Obstacle, PAST, type Pivot, type Point, SHIP, SHORT, STAYS, STEPS, ahead, blow, clearSwarm, commit, createSwarm, dodgeDraw, glintDue, hunt, lastTurn, launch, letGo, onLine, passGap, stalk, stepSwarm, swarmBusy, swarmStays, throwRock, turnAway, wreck } from '../core/swarm';
+import { ASIDE, NEAR, SALVAGE, STRUCK, createFates, dealFate, returnFate, strikeSeen } from '../core/swarm';
 import { dodge, dodgeDistance } from '../assets/dodge';
 import { breakupMs } from '../assets/wreckage';
 import type { Space3D } from '../planet3d';
@@ -51,6 +57,14 @@ const CLEAR = 1.5, INSIDE = 0.9;
 const LINE_WAIT = 0.5, AGAIN = 2500, TRIES = 3;
 /** The place a piece is sent to on the hull's line is this much further out than the least distance it may be held from, px; the stepping ship keeps this far inside the window, and its middle this far off the planet, px. */
 const LEAD_MORE = 8, ROOM = 30, OFF_PLANET = 10;
+/**
+ * The deck. A piece that is to go by close is held to a way this many times the ship's reach to one side of it, and only if it will come no nearer than this
+ * many. Of the pieces that end a ship this share come with a push that is too short, so that of all its tries one in five still falls short. And what the ship
+ * does about a piece that goes by close: it watches (beside core/swarm's STAYS, SHORT and STEPS).
+ */
+const NEAR_GAP = 1.7, NEAR_LEAST = 1.3, SHORT_OF = dodge.failChance / (1 - dodge.failChance), WATCHES = 3;
+/** What is logged of a cloud's card (core/swarm QUIET to STRUCK). */
+const FATES = ['a cloud of wreckage: it leaves the ship alone', 'a cloud of wreckage: a piece of it is to go by close', 'a cloud of wreckage: a panel of it may be salvaged', 'a cloud of wreckage: the ship is to step clear of a piece', 'a cloud of wreckage: a piece of it is to end the ship'];
 
 export function createSats(r: Rig, rand: () => number = Math.random) {
   const { ship, blocked, world, seq, mind } = r;
@@ -73,6 +87,11 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   // What the ship does about this cloud's piece (core/swarm STAYS, SHORT, STEPS; -1: not drawn yet), how many pieces have found no fair line, when the next may be
   // sent and since when one has been wanted, whether one is held to its pass and since when; and how often this visit it has stepped clear and been lost.
   let plan = -1, tries = 0, tryAt = 0, wantedAt = -1, passing = false, passAt = 0, saves = 0, losses = 0;
+  // The deck this visit's clouds are dealt from and this cloud's card (-1: none, or no deck); whether a ship has been lost under it (a card to end one that has
+  // not is dealt again); how long the piece that is to end the ship has been held back for want of view, s; the side a near pass goes by on and where the place
+  // it goes through lies from the ship, px; and the ship as a thing no piece can strike, for the pieces of a cloud that is not to end it.
+  const fates = createFates(), ghost: Obstacle = { x: 0, y: 0, z: 0, r: 0 };
+  let card = -1, landed = false, hitWait = 0, nearSide = 1, nearX = 0, nearY = 0;
   // how many have been let out this visit, and whether the next is to catch the light whatever its number (dev checks)
   let released = 0, glintNext = false;
   // when the ship was struck (-1: it has not been) and the flight that was: from then it turns, and comes apart `breakupMs` later
@@ -88,8 +107,25 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     gl?.setSats(sw);
   };
   /** There is no cloud of pieces (any more): the next one is a new chance. */
-  const noCloud = () => { doomed = null; cloud = 0; plan = -1; tries = 0; tryAt = 0; wantedAt = -1; };
-  const reset = () => { clearSwarm(sw); left = 0; ship.poise = 0; done = false; forced = false; shutAt = 0; rocksAt = -1; noCloud(); passing = false; bay.cargo = 0; if (space) send(false); };
+  const noCloud = () => { if (card === STRUCK && !landed) returnFate(fates); card = -1; landed = false; hitWait = 0; doomed = null; cloud = 0; plan = -1; tries = 0; tryAt = 0; wantedAt = -1; };
+  /**
+   * A new cloud of pieces: what it brings the ship. A card from the deck: a piece that goes by close, a salvage, a step aside that clears, or the piece that ends
+   * the ship (with or without a push that is too short). With --rocket-loss at 100 there is no deck and it is as it was: the first cloud of a visit goes for the
+   * ship, and once one has been lost three in ten do. With motion reduced the two cards that move the ship or send a piece past it are not in the deck.
+   */
+  const deal = (t: number) => {
+    const tune = world.tune, still = calm.matches;
+    if (tune.loss >= 100) { doomed = !struckEver || rand() < LATER; return; }
+    card = dealFate(fates, rand, still ? 0 : tune.nearPass, tune.gearJobs > 0 && !still ? tune.salvage : 0, still ? 0 : tune.dodge, tune.loss);
+    doomed = card === NEAR || card === ASIDE || card === STRUCK;
+    plan = card === NEAR ? WATCHES : card === ASIDE ? STEPS : card === STRUCK ? (!still && tune.dodge > 0 && rand() < SHORT_OF ? SHORT : STAYS) : -1;
+    r.logEv(t, FATES[card]);
+  };
+  // since when the ship has been home with things still round the planet (-1: it is not)
+  let leftAt = -1;
+  /** The ship's own part is over: nothing more is let out, thrown or aimed. What is out stays where it is. */
+  const quiet = () => { left = 0; ship.poise = 0; done = false; forced = false; shutAt = 0; rocksAt = -1; noCloud(); passing = false; bay.cargo = 0; };
+  const reset = () => { clearSwarm(sw); quiet(); leftAt = -1; if (space) send(false); };
 
   /** What ScrollTarget has in slot `i`, moved to the planet's middle, its depth in px like the swarm's. */
   const look = (i: number, out: Obstacle) => {
@@ -148,6 +184,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     const o = ship.orbit;
     train.far = o.far; train.inc = o.inc; train.ax = o.ax; train.th = o.th;
     wreck(sw, mark, train);
+    landed = true;
     struckEver = true; losses++; passing = false; ship.lostT = t; o.on = false; ship.poise = 0; ship.man = null; ship.landWanted = false; left = 0; rocksAt = -1; shutAt = 0; bay.cargo = 0;
     r.draw.drop3d(); r.draw.streaksLive(false);
     const { rocketEl, plasmaEl, splashEl } = r.els;
@@ -159,21 +196,29 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     ship.lostT = -1; ship.scorch = ship.scorchTo = 0; ship.landWanted = false; ship.homing = false;
     r.flight.finishLand('lost');
     if (seq.s.booster && seq.s.mode === 'fly') seq.send({ type: 'work', work: 'delivery' });
-    reset();
+    quiet(); // (the wreckage is not cut off: it goes with the planet, see `frame`)
   };
 
+  /** A place this far inside the window and the strip: what happens there is seen whole. */
+  const roomy = (x: number, y: number) => x > scrollTarget.glLeft + ROOM && x < world.dims.cw - ROOM && y > ROOM && y < world.dims.vh - ROOM;
+  /** Whether a piece may go by `far` px to side `s` of the hull (`way`: the ship's own place): that place is seen whole and is off the planet. */
+  const besideOk = (s: number, far: number) => roomy(ship.x - way.ay * s * far, ship.y + way.ax * s * far) && Math.hypot(way.x - way.ay * s * far, way.y + way.ax * s * far, way.z) >= scrollTarget.pos.r + OFF_PLANET;
+  /** The side a piece that is to go by close passes on: the one away from the planet, or the other where only that one has room. */
+  const beside = (far: number) => { const out = way.ax * way.y - way.ay * way.x >= 0 ? 1 : -1; return besideOk(out, far) || !besideOk(-out, far) ? out : -out; };
   /**
    * Which way the ship can step off the line of the piece that is coming down its hull, `far` px to one side of the hull: the side on which it stays in the
-   * window and off the planet, and on which the pass ends as it is to (`clear`: the piece goes by with room to spare; not: the ship is still within its reach).
+   * window, off the planet and off the corner button, and on which the pass ends as it is to (`clear`: the piece goes by with room to spare; not: the ship is still within its reach).
    * Left in `step2`; false with no such side yet.
    */
   const stepTo = (far: number, clear: boolean) => {
-    const p = scrollTarget.pos, d = world.dims;
+    const p = scrollTarget.pos, d = world.dims, b = d.pill;
     let best = clear ? CLEAR * mark.r : INSIDE * mark.r;
     step2.side = 0; step2.far = far;
     for (let s = 1; s >= -1; s -= 2) {
       const nx = -way.ay * s, ny = way.ax * s, x = ship.x + nx * far, y = ship.y + ny * far;
       if (x < scrollTarget.glLeft + ROOM || x > d.cw - ROOM || y < ROOM || y > d.vh - ROOM || Math.hypot(way.x + nx * far, way.y + ny * far, way.z) < p.r + OFF_PLANET) continue;
+      // (nor onto the corner button: its orbit keeps clear of that, and so does its step)
+      if (b.ok && x > b.l - ROOM && x < b.r + ROOM && y > b.t - ROOM && y < b.b + ROOM) continue;
       const gap = passGap(sw, nx, ny, far);
       if (clear ? gap >= best : gap < best) { best = gap; step2.side = s; }
     }
@@ -215,7 +260,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   const holdRocks = (t: number) => { if (rocksAt > 0 && rocksAt < t + RELAY_ROCKS) { aimBy += t + RELAY_ROCKS - rocksAt; rocksAt = t + RELAY_ROCKS; } };
   const gearStep = (t: number, dt: number, free: boolean) => {
     const gp = gear.panel, p = scrollTarget.pos, o = ship.orbit, tune = world.tune, piece = gp.i >= 0 ? sw.pieces[gp.i] : null;
-    gear.jobs = tune.gearJobs > 0 && !calm.matches ? 1 : 0; gear.miss = tune.salvageMiss;
+    gear.jobs = tune.gearJobs > 0 && !calm.matches ? 1 : 0; gear.miss = tune.salvageMiss; gear.hold = tune.relayHold;
     // The panel the ship has (or a check has staged): its piece is kept as new, so that it strikes nothing and does not burn away; then it is a piece again where
     // the ship left it, going round with the ship and falling slowly behind; or it is inside the ship, and gone.
     if (gp.on >= 2 || (gp.on === 1 && gear.staged)) {
@@ -242,9 +287,9 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
       }
     }
     // The salvage: its chance once for a cloud of pieces that is not to reach the ship. Then the whole panel nearest the ship, with life enough left, is offered
-    // for as long as it is near and in view, and asked for when the ship has clear view enough ahead.
+    // for as long as it is near and in view, and asked for when the ship has clear view enough ahead. (Under the deck the cloud's card says whether, not a chance.)
     if (doomed === null) salvageOf = salvageDue = false;
-    else if (!salvageOf) { salvageOf = true; salvageDue = !salvaged && doomed === false && gear.jobs > 0 && Math.random() * 100 < tune.salvage; }
+    else if (!salvageOf) { salvageOf = true; salvageDue = !salvaged && doomed === false && gear.jobs > 0 && (card < 0 ? Math.random() * 100 < tune.salvage : card === SALVAGE); }
     if (gear.staged) { if (gp.on === 1 && !taken && free && hatch) want = 2; }
     else if (!taken && !kept) {
       let best = -1, near = SALVAGE_NEAR;
@@ -279,14 +324,22 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     if (ship.phase !== 'chase' || ship.lostT >= 0 || hitAt >= 0 || blocked()) gearOff();
     // (a struck ship that is no longer the one flying, or is not let fly, is not turning)
     if (hitAt >= 0 && (ship.phase !== 'chase' || ship.launchT !== hitFlight || blocked())) unstruck();
-    if (ship.phase === 'pad' || blocked()) { reset(); home = true; slowAt = -1; ship.apart.wait = false; return; }
+    if (ship.phase === 'pad' || blocked()) {
+      // Home. What is still round the planet is not cut off with the flight: it drifts on with nothing aimed at it while the planet gathers it in behind
+      // itself and leaves (ScrollTarget `holds`, sats3d), and is cleared once that is done. Not where nothing is let move, and never for long.
+      if (!blocked() && swarmBusy(sw) && !!scrollTarget.gl && swarmStays(scrollTarget.holds, leftAt < 0 ? 0 : t - leftAt)) {
+        if (leftAt < 0) { leftAt = t; quiet(); }
+        stepSwarm(sw, dt, scrollTarget.pos.r); send(true);
+      } else reset();
+      home = true; slowAt = -1; ship.apart.wait = false; return;
+    }
     // a new flight: it opens with the other of the two than the flight before it did
-    if (home) { home = false; trips++; opens = orbitOpens(opens, opensNext); opensNext = null; r.logEv(t, opens === 'sats' ? 'this flight opens with its satellites' : 'this flight opens with the turn up over the poles'); }
+    if (home) { if (leftAt >= 0) reset(); home = false; trips++; opens = orbitOpens(opens, opensNext); opensNext = null; r.logEv(t, opens === 'sats' ? 'this flight opens with its satellites' : 'this flight opens with the turn up over the poles'); }
     if (slowAt < 0 && orbitSettled(ship.orbit)) slowAt = t;
     const p = scrollTarget.pos, o = ship.orbit, there = !!scrollTarget.gl && scrollTarget.shown && p.r > 1;
     if (ship.lostT >= 0) {
       if (t - ship.lostT >= LOST_MS) over();
-      else if (there) { step(dt, null); send(true); }
+      if (there) { step(dt, null); send(true); }
       return;
     }
     const flying = ship.phase === 'chase' && !ship.landWanted && o.on;
@@ -303,6 +356,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     // Out they come once the ship has been round long enough, has nothing else out, and has enough of its pass in front still ahead for them to be seen leaving it.
     // Not soon after its turn up over the poles: they wait for a long quiet stretch after it, as the turn does after them (core/orbit orbitQuiet).
     const due = !done && slowAt >= 0 && orbitSettled(o) && t - slowAt >= satsWait(opens, trips) && orbitQuiet(ship.apart.turnT, t);
+    if (cued && left === 0 && there && flying && orbitQuiet(ship.apart.turnT, t)) { cued = false; forced = true; } // a host's cue keeps the quiet stretch after the turn up over the poles, as their own wait does
     if (left === 0 && there && flying && (forced || (due && !company && !bay.busy && orbitSeen(o, p.r, SATS_VIEW, world.dims.cw, world.dims.vh, o.z > 0.7 * p.r && x < p.cx + 0.2 * p.r)))) {
       left = FEW + Math.floor(rand() * (MANY - FEW + 1)); next = askedAt = t; done = true; forced = false; first = true;
       // their places: evenly round the orbit, the ship's own among them (s behind it, one after the other)
@@ -350,7 +404,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
       let pieces = 0;
       for (const b of sw.pieces) if (b.live) pieces++;
       if (!pieces) noCloud();
-      else { doomed ??= !struckEver || rand() < LATER; cloud += dt; }
+      else { if (doomed === null) deal(t); cloud += dt; }
       // Only a ship in its slow orbit, seen, going nowhere and with nobody else about can be hit.
       let aim: Obstacle | null = null;
       if (doomed && !gear.panel.on && flying && !company && ship.r3d && !ship.homing && !o.hurry && !seq.s.stacked && seenShip && orbitSettled(o)) {
@@ -358,13 +412,28 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
         // (how big its own pieces will be: px to a unit of its drawing, as it is shown now)
         sw.shipPx = (world.tune.size / 24) * ship.shown;
         aim = mark;
-        const a = (ship.ang * Math.PI) / 180, d = ship.dodge;
+        const a = (ship.ang * Math.PI) / 180, d = ship.dodge, need = world.tune.hitView;
         way.x = ship.x - p.cx; way.y = ship.y - p.cy; way.z = o.z; way.ax = Math.sin(a); way.ay = -Math.cos(a);
+        // A piece that is to go by close: it is brought to, and held to a way through, the place beside the ship and not the ship's own. The side is chosen when a
+        // piece is sent and kept while it is out; the place turns with the hull until the piece is held to its pass, and from then keeps where it lay from the ship.
+        if (plan === WATCHES) {
+          const g = NEAR_GAP * mark.r;
+          if (sw.hunter < 0) nearSide = beside(g);
+          if (!passing) { nearX = -way.ay * nearSide * g; nearY = way.ax * nearSide * g; }
+          way.x += nearX; way.y += nearY;
+        }
         if (sw.hunter < 0 && cloud > HUNT_AFTER && t >= tryAt && d.ms < 0 && d.offT < 0) {
           // One draw for the cloud: whether the ship will try to step aside from its piece, and whether the push will be enough. (Never with motion reduced.)
           if (plan < 0) { plan = calm.matches ? STAYS : dodgeDraw(rand, world.tune.dodge / 100, saves, losses); wantedAt = t; }
+          if (wantedAt === -1) wantedAt = t;
           // No try (or no piece has found a fair line): the nearest piece goes straight onto it, as it always did.
-          if (plan === STAYS || tries >= TRIES) hunt(sw, mark);
+          if (plan === STAYS || tries >= TRIES) {
+            // (the card was a near pass or a step aside and no piece has found a fair line: the cloud is let go by, and the card is not turned into a loss)
+            if (card >= 0 && plan !== STAYS && plan !== SHORT) doomed = false;
+            // It sets off once the ship's end will be seen whole: clear view ahead for the piece's way, the last turn and the flash, and room in the window.
+            else if (strikeSeen(need > 0 ? orbitView(o, p.r, world.dims.cw, world.dims.vh, need) : 0, need, roomy(x, y), hitWait)) { if (hunt(sw, mark)) r.logEv(t, 'a piece of wreckage goes straight for the ship'); }
+            else hitWait += dt;
+          }
           // A try: a piece is brought round to the line of the hull, while the ship has view enough ahead for all of it to be seen.
           else if (orbitView(o, p.r, world.dims.cw, world.dims.vh, DODGE_VIEW) >= DODGE_VIEW
             && stalk(sw, way, Math.min(dodge.maxRangePx - 4, Math.max(dodge.minRangePx, dodge.minRangeRadii * mark.r) + LEAD_MORE), t - wantedAt > WIDE_AFTER ? Infinity : REACH_PX, 2 * mark.r))
@@ -372,6 +441,16 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
         } else if (passing) {
           // (a scroll since moves the planet and the ship with it: the pass is not held to)
           if (mind.lastScroll > passAt) letGo(sw);
+        } else if (plan === WATCHES && sw.hunter >= 0 && sw.way.lead !== 0) {
+          // On a fair line beside the hull, in view, and it will not touch: it is held to its pass from here. The ship makes no push and fires nothing: it turns
+          // its nose a little toward the piece and opens its porthole wide as it goes by (flight/flight, from a step of no length with its thrusters spent).
+          const g = NEAR_GAP * mark.r;
+          if (!ship.man && onLine(sw, mark.r) && inView(sw.pieces[sw.hunter]) && roomy(p.cx + way.x, p.cy + way.y) && orbitView(o, p.r, world.dims.cw, world.dims.vh, PASS_VIEW) >= PASS_VIEW
+            && passGap(sw, way.ay * nearSide, -way.ax * nearSide, g, true) >= NEAR_LEAST * mark.r && commit(sw)) {
+            passing = true; passAt = t;
+            d.ms = 0; d.offT = -1; d.jets = dodge.jetMs.length; d.side = nearSide; d.px = 0; d.nx = d.ny = 0;
+            r.logEv(t, 'a piece of wreckage is to go by close: the ship turns to watch it');
+          } else if (sw.hunt > HUNT + LINE_WAIT) { letGo(sw); tries++; tryAt = t + AGAIN; }
         } else if (sw.hunter >= 0 && sw.way.lead !== 0) {
           // On a fair line, in view, with room to step: it is held to its pass from here, and the ship fires (flight/flight reads `ship.dodge`).
           const piece = sw.pieces[sw.hunter], short = plan === SHORT;
@@ -382,8 +461,12 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
           } else if (sw.hunt > HUNT + LINE_WAIT) { letGo(sw); tries++; tryAt = t + AGAIN; }
         }
       }
+      // The pieces of a cloud that is not to end the ship cannot end it by straying into it: until the piece sent is held to its pass (and all through a near
+      // pass) they are given a ship that nothing strikes. Nor can one stray into it while the piece that is to end it waits for the view (--rocket-hit-view).
+      if (aim && (plan === WATCHES || (card >= 0 && plan === STEPS && !sw.pass.on) || (world.tune.hitView > 0 && sw.hunter < 0))) { ghost.x = mark.x; ghost.y = mark.y; ghost.z = mark.z; aim = ghost; }
       const struck = step(dt, aim);
       if (struck & SHIP) strike(t);
+      else if (struck & PAST && plan === WATCHES) { passing = false; doomed = false; r.logEv(t, 'the piece goes by close and the ship is whole'); }
       else if (struck & PAST) { passing = false; saves++; doomed = false; r.logEv(t, 'the piece goes by: the ship has stepped clear'); }
       else if (passing && !sw.pass.on) callOff(t);
     }
@@ -410,6 +493,10 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   };
   if (!off) { addEventListener('pointerdown', onDown, true); addEventListener('click', onClick, true); }
 
+  // A host's cues (Rocket's ref): the satellites at the next chance in orbit that the quiet rule allows, and the two rocks at the satellites that are out.
+  let cued = false;
+  r.cues.satellites = () => { if (off || !seq.s.booster || blocked() || left > 0 || ship.lostT >= 0 || hitAt >= 0) return false; cued = true; r.start(); return true; };
+  r.cues.rocks = () => { if (off || ship.lostT >= 0 || !sw.sats.some((b) => b.live)) return false; rocksAt = 0; aimBy = 0; thrown = 0; r.start(); return true; };
   // Dev checks for the step aside: `save()` and `fail()` send a piece at the ship now, from the pieces there are, for a full step and for too short a push;
   // `go()` does it as the chances have it (--rocket-dodge, and what the visit has seen). False with no pieces about. `state()` says where it stands.
   // (A piece sent for a check is taken from anywhere, and as many are tried as it takes: the ship is not struck without its step for want of a fair line.)
@@ -424,9 +511,12 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   };
   if (process.env.NODE_ENV !== 'production') dbgD.__dodge = {
     save: () => threat(STEPS), fail: () => threat(SHORT), go: () => threat(-1),
+    // (a piece that is to go by close, and one that is to end the ship with no step: it waits for the view as any does)
+    near: () => threat(WATCHES), strike: () => threat(STAYS),
     state: () => {
       const q = sw.pieces[sw.hunter], p = scrollTarget.pos, d = ship.dodge;
       return {
+        card, hitWait, nearSide, view: orbitView(ship.orbit, p.r, world.dims.cw, world.dims.vh, 5), room: roomy(ship.x + ship.fxNow.ox, ship.y + ship.fxNow.oy),
         c: r.time.clock, plan, tries, saves, losses, passing, doomed, cloud, hunter: sw.hunter, lead: sw.way.lead, passMs: sw.pass.on ? sw.pass.ms : -1, r: mark.r,
         piece: q?.live ? { x: p.cx + q.x, y: p.cy + q.y, z: q.z } : null, range: sw.hunter >= 0 ? Math.hypot(sw.way.rx, sw.way.ry) : -1,
         gap: q?.live ? Math.hypot(q.x - mark.x, q.y - mark.y, q.z - mark.z) : -1,
@@ -454,6 +544,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     },
     state: () => ({
       opens, opensNext, wait: ship.apart.wait, trips, done,
+      card, deck: fates.cards.slice(0, fates.n), dealt: fates.at, decks: fates.decks,
       left, cargo: bay.cargo, open: bay.open, mouth: { x: bay.x, y: bay.y }, lost: ship.lostT >= 0, doomed, cloud, hunter: sw.hunter,
       struck: hitAt >= 0 ? lastTurn.ms : -1, side: lastTurn.side, flashes: sw.bursts.filter((f) => f.age < 1).map((f) => ({ x: scrollTarget.pos.cx + f.x, y: scrollTarget.pos.cy + f.y, age: f.age, hard: f.hard })),
       glints: sw.sats.flatMap((b, i) => (b.live && b.glint ? [i] : [])), parts: sw.pieces.flatMap((b) => (b.live && b.shape ? [b.shape] : [])),

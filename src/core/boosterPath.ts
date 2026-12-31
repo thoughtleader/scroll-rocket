@@ -48,6 +48,29 @@ const fallen = (s: number, a: number, b: number) => {
   const d = s <= a ? a * s5sum(s / a) : s <= b ? s - a / 2 : b - a / 2 + (s - b) - (1 - b) * s5sum((s - b) / (1 - b));
   return d / ((1 + b - a) / 2);
 };
+/**
+ * How the booster's fall is paced, as core/tune last read it (--rocket-booster-fall): 0 is one steady speed from the parting to the brake, 1 a fall that starts
+ * slow and gathers speed until its landing burn lights. A path may be given its own (PathInput.gather).
+ */
+export const fallLook = { gather: 1 };
+/** The gathering fall: its speed just after the parting, as a share of its fastest. */
+const GATHER_FROM = 0.35;
+/**
+ * The area so far under the curve the speed gathers along, r (1.5 - r^2 / 2): steeply at first, levelling off into its fastest as the air holds it, so there is
+ * no jolt where the brake takes over. Ends at 0.625.
+ */
+const gainSum = (r: number) => r * r * (0.75 - 0.125 * r * r);
+/**
+ * The same fall, 0 to 1, gathering speed: it is at GATHER_FROM of its fastest by `a`, gathers to its fastest at `b` and brakes from there, arriving with no speed
+ * and no jolt. It never slows before `b`.
+ */
+const gathered = (s: number, a: number, b: number) => {
+  const n = b - a, head = (GATHER_FROM * a) / 2, body = n * (GATHER_FROM + (1 - GATHER_FROM) * gainSum(1));
+  const d = s <= a ? GATHER_FROM * a * s5sum(s / a)
+    : s <= b ? head + GATHER_FROM * (s - a) + (1 - GATHER_FROM) * n * gainSum((s - a) / n)
+    : head + body + (s - b) - (1 - b) * s5sum((s - b) / (1 - b));
+  return d / (head + body + (1 - b) / 2);
+};
 /** max(0, v) with its corner rounded over `k`. */
 const over = (v: number, k: number) => (v <= -k ? 0 : v >= k ? v : ((v + k) * (v + k)) / (4 * k));
 
@@ -99,6 +122,8 @@ export type PathInput = {
    * comes down leaning a little and tips upright at the end.
    */
   deck?: boolean;
+  /** How far its fall gathers speed, 0 (one steady speed) to 1 (slow at first, fastest as the burn lights). Left out: as the tune has it (fallLook). */
+  gather?: number;
 };
 export type Flip = { from: number; to: number };
 /** The extra turn: when it may start and must be over (shares of the whole), and how long it takes, s. */
@@ -161,7 +186,14 @@ export function createBoosterPath(i: PathInput) {
   // the extra turn, where there is one; its end pose is the start's, so once over it is left out
   const turn = i.flip ? ([i.flip.from * T, i.flip.to * T] as const) : null;
   const spin = (t: number) => (turn && t < turn[1] ? dir * 360 * seg(t, ...turn) : 0);
-  const burnAt = Math.max(lerp(...upAt, 0.35), turn?.[1] ?? 0), settleAt = settle;
+  /** When the landing burn lights with no extra turn in the way, s. */
+  const burnPlain = lerp(...upAt, 0.35);
+  const burnAt = Math.max(burnPlain, turn?.[1] ?? 0), settleAt = settle;
+  // ---- the fall's pace: one steady speed, or gathering until the burn lights. The times above (upright, the burn, the catch) are the steady fall's either way. ----
+  const gather = unit(i.gather ?? fallLook.gather);
+  // A gathering fall is fastest as the burn of a plain flight lights and brakes from there (a click's extra turn holds the burn back, not this: the path under a
+  // click must not change). Until then it is never lower than the steady fall at the same moment, so it is upright as far above the mast as before, or further.
+  const fell = (q: number) => (gather > 0 ? lerp(fallen(q, ...fallAt), gathered(q, fallAt[0], burnPlain / T), gather) : fallen(q, ...fallAt));
 
   // the near miss: a crooked, wobbling approach that is gone, speed and all, by the catch
   const miss = i.miss ?? 0;
@@ -185,7 +217,7 @@ export function createBoosterPath(i: PathInput) {
   const at = (p: number): BoosterState => {
     const q = unit(p), t = q * T;
     let x = i.x + i.vx * tx * coast(unit(t / tx)) + (xa - xNat) * s5(unit(t / ta)) + (arms.x - xa) * seg(t, 0.3, overAt);
-    const h = H + vh * th * coast(unit(t / th)) - top * fallen(q, ...fallAt);
+    const h = H + vh * th * coast(unit(t / th)) - top * fell(q);
     let y = arms.y - h;
     const body = angleAt(t);
     const a = body + spin(t);

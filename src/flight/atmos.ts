@@ -38,7 +38,7 @@ const KINDS: readonly { fam: CloudFamily; big: number; pace: number; near: reado
 const BAND = [0.8, 0.65] as const;
 /** Which kind a cloud at this height is: 0 high, 1 middle, 2 low. */
 export const cloudKind = (share: number) => (share >= BAND[0] ? 0 : share >= BAND[1] ? 1 : 2);
-/** How far from each edge of the strip a cloud's puff begins to go, px beyond its own drawn radius: left, top, and the button's edge below. */
+/** How far from each edge of the strip a cloud's puff begins to go, px beyond its own drawn radius: left, top, and the button's edge below. (The window's right edge: the tune's `cloudEdge`.) */
 const FADE = { left: 34, top: 20, foot: 14 } as const;
 /**
  * Smoke and mist past the button's left edge: how far out (in the puff's own height) its floor has turned up to a slope of one in one, over how
@@ -56,6 +56,11 @@ export const offEdge = (off: number, ry: number) => { const turn = OFF_EDGE.turn
  * the length of the fade, all px: it is gone by the time its own edge gets there, so the strip's edge never cuts it straight.
  */
 export const edgeFade = (gap: number, reach: number, over: number) => smooth(clamp((gap - reach) / over, 0, 1));
+/**
+ * How much of a cloud's puff at `x`, `r` its radius, is there yet on its way in from the window's right edge at `edge`: nothing as its own edge crosses it, all of
+ * it `over` px further in (0: the window cuts it, as it did).
+ */
+export const cloudRim = (x: number, r: number, edge: number, over: number) => (over > 0 ? edgeFade(edge - x, r * 1.7, over) : 1);
 /**
  * A cloud the stack goes through. `reach`: how near its middle the stack must pass (in half widths); `ahead`: how far under its middle the nose
  * is when it begins to part (the air ahead of the nose opens it); `part`: how far the two pieces go, against the pack's travel; then (ms after)
@@ -139,7 +144,7 @@ export function createAtmos(r: Rig) {
   let on = false, clear = 1, age = 1e9, owed = 0, thumps = 0, booms = 0, seenLaunch = -1e9, zoomed = 1;
   let lx = NaN, lf = NaN, lw = NaN, drawnAt = -1e9, sky: Cloud[] = [], stale = false, swell = 0, eye = NaN, blank = true;
   let ink = [28, 27, 25], paper = [252, 251, 247], inkCss = '#1c1b19';
-  let pulses: Pulse[] = [];
+  let pulses: Pulse[] = [], ringsDue = false;
   /** `made`: how many clouds so far; `jet`: how hard a landing's last burn blows (0 to 1, dying away after the cutoff) and from where; `washOwed`: the vapour it owes the button. */
   let made = 0, jet = 0, jetX = 0, jetY = 0, washOwed = 0, tufted = false, tailDx = 0, tailDy = 0, tailX = 0, tailY = 0;
   /**
@@ -270,6 +275,9 @@ export function createAtmos(r: Rig) {
       pX += (dx / d) * f; pY += (dy / d) * f * 0.7;
     }
   };
+  // The window's right edge as the sky is drawn (nearer the pad while a launch is looked at from close in), and how long the clouds' way in from it is, px.
+  let rimX = 0, rimOver = 0;
+  const rim = (x: number, r: number) => cloudRim(x, r, rimX, rimOver);
   /** One of a cloud's puffs, or of a split one's curled edge or its tuft: the shade under, or the paper over it. */
   const daub = (pass: number, a: number, lit: number, x: number, y: number, r: number) => {
     if (pass) stamp(0, cloudPasses.lightAlpha * a, x, y - r * 0.3, r * 1.35, r * 0.6);
@@ -285,7 +293,7 @@ export function createAtmos(r: Rig) {
       const dx = SPLIT.part * cloudTravel(side as -1 | 1, c.w, c.cut) * gap, d = (c.w / 38) * (side * c.cut > 0 ? 0.81 : 1);
       for (let i = 0; i < cloudSplit.lip.length; i++) {
         const p = cloudSplit.lip[i], r = p[2] * d * (0.5 + 0.5 * curl) * c.k, x = c.ax + (c.cut + dx - side * p[0] * d * curl) * c.k, y = c.ay + p[1] * d * curl * c.k;
-        daub(pass, a * p[3] * curl * edgeFade(x - left, r * 1.7, FADE.left), 0, x, y, r);
+        daub(pass, a * p[3] * curl * edgeFade(x - left, r * 1.7, FADE.left) * rim(x, r), 0, x, y, r);
       }
     }
     if (c.tuft && ms < SPLIT.tuftMs) for (let i = 0; i < 3; i++) {
@@ -319,6 +327,14 @@ export function createAtmos(r: Rig) {
     if (flock && !wing) wing = requestAnimationFrame(glide);
   };
 
+  /** One pulse's band of light and shade, `R` out from (x, y) and `w` wide, at strength `a`; its middle is a hole once it is out past its own width. */
+  const ring = (g: CanvasRenderingContext2D, x: number, y: number, flat: number, R: number, w: number, a: number) => {
+    const r0 = Math.max(0, R - w * 1.6), gr = g.createRadialGradient(0, 0, r0, 0, 0, R + w);
+    gr.addColorStop(0, tone(0.5, 0)); gr.addColorStop(0.24, tone(0.5, 0.05 * a)); gr.addColorStop(0.42, tone(0, 0.2 * a)); gr.addColorStop(0.6, tone(0.55, 0.15 * a));
+    gr.addColorStop(0.78, tone(0, 0.42 * a)); gr.addColorStop(1, tone(0, 0));
+    g.save(); g.translate(x, y); g.scale(1, flat); g.fillStyle = gr;
+    g.beginPath(); g.arc(0, 0, R + w, 0, 7); g.arc(0, 0, r0, 0, 7, true); g.fill('evenodd'); g.restore();
+  };
   /** Each frame, after the ship has moved (and now and then while nothing moves: the sky goes on drifting). */
   const frame = (dt: number) => {
     drawnAt = performance.now();
@@ -331,6 +347,7 @@ export function createAtmos(r: Rig) {
     age += dt; swell += dt;
     if (canvas && zoomed !== world.zoom) { zoomed = world.zoom; canvas.style.transformOrigin = `${(world.dims.pad.x - left).toFixed(1)}px ${(geo.artY(29.56) - top).toFixed(1)}px`; canvas.style.scale = zoomed === 1 ? '' : zoomed.toFixed(4); }
     const k = world.tune.atmos, pad = world.dims.pad, foot = geo.artY(29.56), home = ship.phase === 'pad', stacked = seq.s.stacked && ship.phase === 'chase';
+    rimX = pad.x + (world.dims.cw - pad.x) / Math.max(1, world.zoom); rimOver = world.tune.cloudEdge;
     // where the sky is seen from: the ship in flight; at home its seat on the pad, come to gently from wherever the arms caught it
     eye = home && eye === eye ? eye + (geo.parkY() - eye) * (1 - Math.exp(-dt / 0.7)) : home ? geo.parkY() : ship.y;
     const up = geo.parkY() - eye, rise = up / world.tune.stageUp, f = world.far, go = padShift(f), axis = pad.x + go.x, base = foot + go.y;
@@ -480,8 +497,9 @@ export function createAtmos(r: Rig) {
           }
           b.dx = Math.abs(pX) > Math.abs(b.dx) ? b.dx + (pX - b.dx) * to : b.dx * back; b.dy = Math.abs(pY) > Math.abs(b.dy) ? b.dy + (pY - b.dy) * to : b.dy * back;
           b.sx = x + b.dx; b.sy = y + b.dy; b.sr = r;
-          // (it is gone by the time its own edge reaches the strip's left or top, or the button's: none is ever cut straight. The right edge is the window's.)
-          b.e = b.a * thin * edgeFade(b.sx - left, r * 1.7, FADE.left) * edgeFade(b.sy - top, r * 0.72, FADE.top) * edgeFade(foot - b.sy, r * 0.72, FADE.foot);
+          // (it is gone by the time its own edge reaches the strip's left or top, or the button's, and is not there yet as it crosses the window's right edge on
+          // its way in: none is ever cut straight)
+          b.e = b.a * thin * edgeFade(b.sx - left, r * 1.7, FADE.left) * edgeFade(b.sy - top, r * 0.72, FADE.top) * edgeFade(foot - b.sy, r * 0.72, FADE.foot) * rim(b.sx, r);
           daub(0, b.e, lit, b.sx, b.sy, r);
         }
         if (gap > 0) torn(c, 0, ms, gap, thin);
@@ -548,13 +566,13 @@ export function createAtmos(r: Rig) {
     // the pulses: nothing in clear air; where there is cloud or smoke a band of light and shade ripples out through it
     g.globalAlpha = 1; g.globalCompositeOperation = 'source-atop';
     for (const p of pulses) {
-      const q = p.t / p.life, R = p.max * p.k * (1 - (1 - q) ** 2), w = 20 * p.k + 6, r0 = Math.max(0, R - w * 1.6), a = p.a * Math.min(1, k) * (1 - q) ** 0.8 * Math.min(1, p.t / 0.08);
-      const gr = g.createRadialGradient(0, 0, r0, 0, 0, R + w);
-      gr.addColorStop(0, tone(0.5, 0)); gr.addColorStop(0.24, tone(0.5, 0.05 * a)); gr.addColorStop(0.42, tone(0, 0.2 * a)); gr.addColorStop(0.6, tone(0.55, 0.15 * a));
-      gr.addColorStop(0.78, tone(0, 0.42 * a)); gr.addColorStop(1, tone(0, 0));
-      g.save(); g.translate(p.x, p.y); g.scale(1, p.flat); g.fillStyle = gr;
-      g.beginPath(); g.arc(0, 0, R + w, 0, 7); g.arc(0, 0, r0, 0, 7, true); g.fill('evenodd'); g.restore();
+      const q = p.t / p.life;
+      ring(g, p.x, p.y, p.flat, p.max * p.k * (1 - (1 - q) ** 2), 20 * p.k + 6, p.a * Math.min(1, k) * (1 - q) ** 0.8 * Math.min(1, p.t / 0.08));
     }
+    // Once, when told to (`prime`, as the page opens): two rings no eye can see, in the strip's corner and at a hundredth of full strength. The browser
+    // builds what draws a ring the first time one is drawn, the picture standing still for 0.1 to 0.2 s meanwhile, and once more for a ring with a hole
+    // in it: so it does both now, not in the first second of a launch. As wide as a launch's first two.
+    if (ringsDue) { ringsDue = false; ring(g, left + 90, top + 90, 1, 13, 26, 0.01); ring(g, left + 90, top + 90, 1, 60, 26, 0.01); }
     g.globalCompositeOperation = 'source-over';
     // The birds, over it all: in from the right under the clouds, a few beats and a long glide, the smaller one behind and a little higher,
     // out through the strip's left like the clouds. When the engines light under them each turns, one a moment after the other, banks up and
@@ -564,16 +582,18 @@ export function createAtmos(r: Rig) {
       if (scare >= 0) scare += dt;
       let gone = 0;
       g.fillStyle = inkCss;
+      // (drawn `--rocket-bird-size` times the pack's size: at its own, a bird is twelve px from wing tip to wing tip and is not noticed)
+      const big = world.tune.birdSize;
       for (let i = 0; i < skyBirds.length; i++) {
         const bird = skyBirds[i], since = scare < 0 ? -1 : scare * 1000 - bird.delayMs, h = i * 3;
-        let x = birdX + bird.dx, y = foot - bird.height + Math.sin(birdT * 0.9 + i * 2) * 1.4, beat = birdBeat(bird, birdT * 1000), bank = 0, size = 1, a: number = bird.opacity, turn = 1;
+        let x = birdX + bird.dx, y = foot - bird.height + Math.sin(birdT * 0.9 + i * 2) * 1.4, beat = birdBeat(bird, birdT * 1000), bank = 0, size = big, a: number = bird.opacity, turn = 1;
         if (since >= 0) {
           if (held[h] !== held[h]) { held[h] = beat; held[h + 1] = x; held[h + 2] = y; }
           let j = 1;
           while (j < birdEscape.length - 1 && birdEscape[j][0] < since) j++;
           const e0 = birdEscape[j - 1], e1 = birdEscape[j], u = clamp((since - e0[0]) / (e1[0] - e0[0]), 0, 1);
           turn = held[h + 1] > pad.x + BIRDS.turn ? -1 : 1; beat = held[h];
-          x = held[h + 1] + turn * lerp(e0[1], e1[1], u); y = held[h + 2] + lerp(e0[2], e1[2], u); bank = lerp(e0[3], e1[3], u); size = lerp(e0[4], e1[4], u); a *= lerp(e0[5], e1[5], u);
+          x = held[h + 1] + turn * lerp(e0[1], e1[1], u); y = held[h + 2] + lerp(e0[2], e1[2], u); bank = lerp(e0[3], e1[3], u); size = big * lerp(e0[4], e1[4], u); a *= lerp(e0[5], e1[5], u);
           if (u >= 1) { gone++; continue; }
         } else if (x + 7 < left) { gone++; continue; }
         g.globalAlpha = a * edgeFade(x - left, 6, FADE.left) * Math.min(1, k);
@@ -610,5 +630,5 @@ export function createAtmos(r: Rig) {
     },
   );
   /** Smoke or a pulse still in the air (the sky alone keeps nothing awake). */
-  return { frame, end, busy: () => nS > 0 || nW > 0 || pulses.length > 0, dispose: () => { quiet(); cancelAnimationFrame(wing); end(); canvas?.remove(); canvas = null; delete (window as unknown as { __air?: unknown }).__air; } };
+  return { frame, end, busy: () => nS > 0 || nW > 0 || pulses.length > 0, /** The next frame drawn also makes the rings' first paints (flight/prime). */ prime: () => { ringsDue = true; }, dispose: () => { quiet(); cancelAnimationFrame(wing); end(); canvas?.remove(); canvas = null; delete (window as unknown as { __air?: unknown }).__air; } };
 }

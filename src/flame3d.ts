@@ -20,7 +20,12 @@
  * it is broader, shorter and more translucent; the braking burn in vacuum is a short wide bell of white with a pale edge that grows; a landing
  * burn narrows as it goes and flutters once before it is out; and a first light in air catches twice, white at the heart, before it holds.
  * `flameLook` is the whole of it, a pure function of the frame and three clocks, and it only ever shortens a plume the host has clipped.
- * After cutoff a band of light is left up each bell from its lip for two thirds of a second (`glow`).
+ * After cutoff a band of light is left up each bell from its lip, drawing back down to the lip as it cools (`glow`; the pack's two thirds of a
+ * second, held `looks.coolHold` times as long).
+ *
+ * The heart (assets/flames `engineEnd.heart`): a core that burns out to the paper's white is a hole in the flame on a pale page, two prongs with
+ * nothing between them. With a heart the hot middle stays a pale accent, the first third of the axis a little deeper, and a plume in vacuum keeps
+ * a line of the accent just inside its rim near the nozzle (`heartLook`). Colour only: the shapes, the clocks and the meshes are as they were.
  *
  * Palette: ink, paper and accent only. Reduced motion: noise frozen, no wobble or ripple, no particles: a soft static flame.
  */
@@ -28,7 +33,7 @@ import {
   DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, BufferGeometry, Object3D, Quaternion,
   ShaderMaterial, Vector3,
 } from 'three';
-import { type Burn, coolValue, coolingGain, envelopes, flameMove, flameValue } from './assets/flames';
+import { type Burn, coolValue, coolingGain, engineEnd, envelopes, flameMove, flameValue, heartEdge, heartLine } from './assets/flames';
 import { looks } from './assets/looks';
 import type { Palette } from './planet3d';
 
@@ -96,7 +101,7 @@ const FLAME_VS = /* glsl */ `
 const FLAME_FS = /* glsl */ `
   precision highp float;
   uniform vec3 uA, uB, uPaper;
-  uniform float uTime, uMove, uCore, uOpacity, uHeat, uFall, uDie, uL, uPale;
+  uniform float uTime, uMove, uCore, uOpacity, uHeat, uFall, uDie, uL, uPale, uHeart, uEdge;
   varying float vS; varying vec3 vN; varying vec3 vV; varying vec3 vP;
   ${GLSL_NOISE}
   void main() {
@@ -109,10 +114,12 @@ const FLAME_FS = /* glsl */ `
     float tear = 1.0 - smoothstep(0.5, 1.0, s + (n1 - 0.5) * 0.42 * uMove);
     float flick = 1.0 + uDie * (vnoise(vec3(tt * 17.0, uCore, 3.0)) - 0.5) * 0.9;
     float a = vol * tear * smoothstep(0.0, 0.05, s) * mix(1.0, 0.5 + 0.9 * n1, 0.55 * uMove) * flick;
-    vec3 col;
+    vec3 col; float line = 0.0;
     if (uCore > 0.5) {
-      // hot centre: pale accent to paper-white, whiter the harder it burns, brightest where we look straight through it
-      col = mix(uA, uPaper, clamp(pow(fac, 2.0) * (0.55 + 0.45 * uHeat) + 0.35 * uHeat, 0.0, 1.0));
+      // hot centre: pale accent to paper-white, whiter the harder it burns, brightest where we look straight through it. With a heart it keeps
+      // that much of the pale accent instead (white on paper is a hole), and the first third of its axis is a little deeper (uB)
+      col = mix(uA, uPaper, clamp(pow(fac, 2.0) * (0.55 + 0.45 * uHeat) + 0.35 * uHeat, 0.0, 1.0) * (1.0 - uHeart));
+      col = mix(col, uB, uHeart * ${heartLine.toFixed(2)} * smoothstep(0.72, 0.97, fac) * (1.0 - smoothstep(0.18, 0.36, s)));
       // soft shock bands in the core under a hard burn
       float band = 0.5 + 0.5 * cos(s * uL * 0.9 - tt * 6.0);
       a *= (0.72 + 0.28 * uHeat) * (1.0 + 0.3 * uHeat * band * band * band);
@@ -122,8 +129,11 @@ const FLAME_FS = /* glsl */ `
       // a thin plume high up: paler, and palest at its rim
       col = mix(col, uPaper, uPale * (0.45 + 0.55 * (1.0 - fac)));
       a *= 0.9 + 0.3 * uHeat;
+      // in vacuum, with a heart: a line of the accent just inside the rim, firmest at the nozzle and gone by the plume's middle (uEdge is its opacity)
+      line = uEdge * smoothstep(0.04, 0.3, fac) * (1.0 - smoothstep(0.3, 0.64, fac)) * smoothstep(0.0, 0.05, s) * (1.0 - smoothstep(0.1, 0.45, s));
+      col = mix(col, uA, smoothstep(0.0, 0.2, line));
     }
-    a = clamp(a * uOpacity, 0.0, 1.0);
+    a = clamp(a * uOpacity + line, 0.0, 1.0);
     if (a < 0.004) discard;
     gl_FragColor = vec4(col, a);
   }
@@ -318,6 +328,35 @@ export function coolLook(ms: number, w: Weights, k: number, out = { a: 0, band: 
   return out;
 }
 
+/**
+ * The same glow held `hold` times as long, and starting that much higher up the bell (by the root of it): two thirds of a second of white on a
+ * bell two px tall is over before a reader has looked. The white draws back down to the lip as it goes, which is what reads as cooling.
+ * `hot` is how much of the heat is still in the metal (1 at cutoff, 0 when the glow is gone): white on grey steel is a faint change at a
+ * reader's size, so the glow starts in the flame's own colour and pales to white by it.
+ */
+export function coolHeld(ms: number, w: Weights, k: number, hold: number, out = { a: 0, band: 1, hot: 0 }) {
+  const h = Math.max(hold, 0.1);
+  coolLook(ms < 0 ? ms : ms / h, w, k, out);
+  out.band *= Math.sqrt(h);
+  out.hot = ms >= 0 ? coolValue('brake', ms / h, 1) / COOL_AT_CUT : 0;
+  return out;
+}
+const COOL_AT_CUT = coolValue('brake', 0, 1);
+
+/** The paper's share of the heart's deeper line (the rest is the accent). */
+const DEEP = 0.4;
+/**
+ * The heart of a plume: `core` is how much of the pale accent its hot middle keeps instead of going out to white, and `edge` the opacity of
+ * the line of accent a plume in vacuum keeps inside its rim (none in air or at a landing, where the envelope is solid accent already).
+ * `heart` is the tuned strength, 0 for the flame as it was; `opacity` the plume's own.
+ */
+export function heartLook(heart: number, w: Weights, opacity: number, out = { core: 0, edge: 0 }) {
+  const h = clamp(heart, 0, 1);
+  out.core = h;
+  out.edge = clamp(h * heartEdge * clamp(w.high + w.brake, 0, 1) * clamp(opacity, 0, 1), 0, 1);
+  return out;
+}
+
 type P = { live: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; life: number; r0: number; r1: number; a: number; rcs: boolean; drag: number };
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
@@ -350,11 +389,12 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
     uniforms: {
       uR: { value: FLAME_R }, uL: { value: FLAME_LEN }, uTime: { value: 0 }, uMove: { value: 1 }, uCore: { value: core ? 1 : 0 },
       uA: { value: v3(a) }, uB: { value: v3(b) }, uPaper: { value: v3(pal.paper) }, uOpacity: { value: 0 }, uHeat: { value: 0 }, uFall: { value: core ? 0.9 : 1.25 }, uDie: { value: 0 },
-      uBell: { value: 0 }, uBase: { value: 1 }, uPale: { value: 0 },
+      uBell: { value: 0 }, uBase: { value: 1 }, uPale: { value: 0 }, uHeart: { value: 0 }, uEdge: { value: 0 },
     },
   });
   const outerMat = mk(false, pal.accent, mix3(pal.accent, pal.paper, 0.55));
-  const coreMat = mk(true, pal.core, pal.paper);
+  // (the core's second colour is its heart's deeper line: the accent, a little over half of it)
+  const coreMat = mk(true, pal.core, mix3(pal.accent, pal.paper, DEEP));
   const outer = new Mesh(geo, outerMat), core = new Mesh(geo, coreMat);
   outer.renderOrder = 3; core.renderOrder = 4;
   outer.frustumCulled = core.frustumCulled = false;
@@ -371,7 +411,7 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
 
   // ---- the look's clocks: all on the frame's own time, stepped once per new frame ----
   const w: Weights = { air: 1, high: 0, brake: 0, landing: 0 }, to: Weights = { air: 1, high: 0, brake: 0, landing: 0 }, hotW: Weights = { air: 1, high: 0, brake: 0, landing: 0 };
-  const lk: FlameLook = { ...PLAIN }, clocks = { igniteMs: -1, ign: 0, brakeMs: 0, landMs: 0, th: 0, len: 0, heat: 0, k: 1 }, cool = { a: 0, band: 1 };
+  const lk: FlameLook = { ...PLAIN }, clocks = { igniteMs: -1, ign: 0, brakeMs: 0, landMs: 0, th: 0, len: 0, heat: 0, k: 1 }, cool = { a: 0, band: 1, hot: 0 }, heart = { core: 0, edge: 0 };
   let upT = NaN, on = false, offT = -Infinity, igT = -Infinity, hot = false, cutT = -Infinity, lenK = 1;
   /** The braking and the landing burn: lit now, when it began and when it last went out. */
   const spell = { brake: { on: false, t0: -Infinity, off: -Infinity }, landing: { on: false, t0: -Infinity, off: -Infinity } };
@@ -425,13 +465,15 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
     return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
   }
 
+  let accent = pal.accent;
   const api: Flame3D = {
     group,
     puffs: mesh,
     glow,
     setPalette(p) {
+      accent = p.accent;
       outerMat.uniforms.uA.value.set(...p.accent); outerMat.uniforms.uB.value.set(...mix3(p.accent, p.paper, 0.55)); outerMat.uniforms.uPaper.value.set(...p.paper);
-      coreMat.uniforms.uA.value.set(...p.core); coreMat.uniforms.uB.value.set(...p.paper); coreMat.uniforms.uPaper.value.set(...p.paper);
+      coreMat.uniforms.uA.value.set(...p.core); coreMat.uniforms.uB.value.set(...mix3(p.accent, p.paper, DEEP)); coreMat.uniforms.uPaper.value.set(...p.paper);
       puffMat.uniforms.uHot.value.set(...mix3(p.accent, p.paper, 0.25)); puffMat.uniforms.uSoot.value.set(...mix3(p.ink, p.paper, 0.78));
       puffMat.uniforms.uRcs.value.set(...mix3(p.paper, p.ink, 0.2)); puffMat.uniforms.uPaper.value.set(...p.paper);
     },
@@ -462,10 +504,14 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
       u.uFall.value = 1.25 + 0.95 * lk.soft; u.uPale.value = lk.pale;
       u.uBell.value = c.uBell.value = lk.bell; u.uTime.value = c.uTime.value = time; u.uMove.value = c.uMove.value = still ? 0 : lk.move;
       u.uHeat.value = c.uHeat.value = heat; u.uDie.value = c.uDie.value = still ? 0 : Math.max(f.dying, lk.die);
+      heartLook(engineEnd.heart, w, o.opacity, heart);
+      c.uHeart.value = heart.core; u.uEdge.value = heart.edge;
       outer.visible = core.visible = o.opacity > 0.01;
       // the glow in the bells
-      coolLook(still ? -1 : (o.t - cutT) * 1000, hotW, looks.cooling, cool);
+      coolHeld(still ? -1 : (o.t - cutT) * 1000, hotW, looks.cooling, looks.coolHold, cool);
       glowMat.uniforms.uCool.value = cool.a; glowMat.uniforms.uBand.value = cool.band;
+      const tint = cool.hot * looks.coolTint;
+      (glowMat.uniforms.uW.value as Vector3).set(1 + (accent[0] - 1) * tint, 1 + (accent[1] - 1) * tint, 1 + (accent[2] - 1) * tint);
       glow.visible = cool.a > 0.004;
       group.visible = outer.visible || (glow.visible && glow.parent === group);
     },

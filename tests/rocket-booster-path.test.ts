@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { lookAheadMs } from '../src/assets/fins';
+import { finSteer } from '../src/booster3d';
+import { DEFAULTS } from '../src/core/tune';
 import {
   PIVOT_GAP, boosterFromShip, catchPose, createBoosterClock, createBoosterPath, STAGING, extents, staging, ventPuffs, type PathInput,
 } from '../src/core/boosterPath';
@@ -78,6 +81,43 @@ describe.each(SEPARATIONS)('the booster home from %s', (_, input) => {
     }
   });
 
+  it('gathers speed as it falls: never slower from the flop to the burn, and the burn only slows it', () => {
+    const dt = 1 / 240, down = (t: number) => (path.at((t + dt) / T).y - path.at(t / T).y) / dt;
+    const flopped = path.cues.find((c) => c.kind === 'flipStop')!.p * T;
+    let fastest = 0;
+    for (let t = flopped; t + dt <= path.burnAt; t += dt) { expect(down(t + dt) - down(t), `fall at ${t.toFixed(3)} s`).toBeGreaterThan(-1e-6); fastest = Math.max(fastest, down(t + dt)); }
+    for (let t = path.burnAt; t + 2 * dt <= T; t += dt) expect(down(t + dt) - down(t), `burn at ${t.toFixed(3)} s`).toBeLessThan(1e-6);
+    // well up on where it started: just after the parting it falls at under six tenths of its fastest
+    expect(down(0.3)).toBeGreaterThan(0); expect(down(0.3)).toBeLessThan(fastest * 0.6);
+  });
+
+  it('steers its fins by the same turn as the steady fall, at the shipped strength: never at their stop, and drawn no smaller while they swing', () => {
+    // (the fins go by the body's turn and the path's clock, which the gathering fall keeps; only its height, and with it its size, differs)
+    const steady = createBoosterPath({ ...input, gather: 0 }), ahead = lookAheadMs / 1000;
+    for (let t = 0; t <= T; t += 1 / 120) {
+      const p = t / T, turn = path.turnRate(p, ahead);
+      expect(turn).toBeCloseTo(steady.turnRate(p, ahead), 9);
+      const tilt = Math.abs(finSteer(turn, t * 1000, path.burnAt * 1000, DEFAULTS.finSteer));
+      expect(tilt, `fins at ${t.toFixed(2)} s`).toBeLessThan(75);
+      // it is the higher of the two until the burn, so it is as large as the steady fall there or larger
+      if (t <= path.burnAt) expect(path.at(p).u, `size at ${t.toFixed(2)} s`).toBeGreaterThanOrEqual(steady.at(p).u - 1e-9);
+    }
+  });
+
+  it('keeps the steady fall’s clock: the same duration, burn and cues, the same start and end', () => {
+    const steady = createBoosterPath({ ...input, gather: 0 });
+    expect(path.duration).toBe(steady.duration);
+    expect(path.burnAt).toBe(steady.burnAt);
+    expect(path.cues.map((c) => [c.kind, c.p])).toEqual(steady.cues.map((c) => [c.kind, c.p]));
+    for (const p of [0, 1]) { expect(path.at(p).y).toBeCloseTo(steady.at(p).y, 9); expect(path.at(p).x).toBeCloseTo(steady.at(p).x, 9); }
+    // it is never under the steady fall before the burn (so it is upright no nearer the mast), and nowhere far from it
+    for (let t = 0; t <= T; t += 1 / 60) {
+      const gap = steady.at(t / T).y - path.at(t / T).y;
+      if (t <= path.burnAt) expect(gap, `height at ${t.toFixed(2)} s`).toBeGreaterThan(-1e-6);
+      expect(gap).toBeGreaterThan(-3);
+    }
+  });
+
   it('stays inside the strip and never crosses the mast', () => {
     // from 0.3 s: at separation it is wherever the ship put it
     for (let t = 0.3; t <= T; t += 1 / 240) {
@@ -129,6 +169,16 @@ describe('the booster’s phases and clock', () => {
     expect(path.at(0.4).throttle).toBeLessThan(0.05);
     expect(path.at(0.7).throttle).toBeGreaterThan(0.75);
     expect(atBurn).toBeGreaterThan(peak * 0.7);
+  });
+
+  it('falls at one steady speed with the gathering turned off', () => {
+    const steady = createBoosterPath({ ...from(520, -40), gather: 0 }), T = steady.duration, dt = 1 / 240;
+    const down = (t: number) => (steady.at((t + dt) / T).y - steady.at(t / T).y) / dt;
+    // (the size it is drawn at changes on the way, the height does not: a steady 131 px/s from just after the parting to the brake)
+    for (let t = 0.4; t < 0.5 * T; t += 0.1) expect(Math.abs(down(t) - down(0.4))).toBeLessThan(0.5);
+    // and half way between the two it is half way between them
+    const half = createBoosterPath({ ...from(520, -40), gather: 0.5 }), full = createBoosterPath({ ...from(520, -40), gather: 1 });
+    expect(half.at(0.3).y).toBeCloseTo((steady.at(0.3).y + full.at(0.3).y) / 2, 6);
   });
 
   it('gives every cue exactly once, however the frames fall', () => {

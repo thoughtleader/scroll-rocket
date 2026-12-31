@@ -145,7 +145,8 @@ export function createDraw(r: Rig) {
     // 3D or SVG this frame (see drop3d): flying, inside the strip, the switch on and the canvas ready. Decided first, since the depth sizes everything below.
     const gl3 = scrollTarget.gl, xw = ship.x + ship.fxNow.ox;
     const edge = scrollTarget.glLeft + (ship.r3d ? 8 : 36);
-    const want3d = world.r3dCfg >= 0.5 && !!gl3 && (ship.phase === 'chase' || ship.phase === 'land') && (ship.orbit.on || (xw > edge && xw < world.dims.cw - 8));
+    // (and its programs linked: a flight begun in the first moment after a cold load flies flat for the frames that takes, rather than stop for them)
+    const want3d = world.r3dCfg >= 0.5 && !!gl3 && gl3.ready() && (ship.phase === 'chase' || ship.phase === 'land') && (ship.orbit.on || (xw > edge && xw < world.dims.cw - 8));
     if (want3d !== ship.r3d) { ship.r3d = want3d; rocketEl.dataset.r3d = want3d ? '1' : '0'; }
     // Its depth follows the flight: the share of the way from the pad to the planet's lane it has covered (0 on the pad, 1 at the lane), eased. Continuous in x, y, so it never snaps.
     const sp3 = scrollTarget.pos;
@@ -233,9 +234,9 @@ export function createDraw(r: Rig) {
       splashEl.style.opacity = Math.min(1, cut / 6 * (0.85 + Math.random() * 0.15)).toFixed(2);
     } else splashEl.style.opacity = '0';
     if (splashEl.hasAttribute('data-bells') !== stacked) splashEl.toggleAttribute('data-bells', stacked);
-    // The fan never crosses the tower: the clip stops at its footing while it stands.
-    const ins = (seq.s.booster || seq.s.tower !== 'off') && pl.ok ? `inset(0 ${Math.max(0, pl.r - world.dims.towerL).toFixed(1)}px 0 0)` : '';
-    if (clipEl.style.clipPath !== ins) clipEl.style.clipPath = ins;
+    // The fan never crosses the tower: while it stands the fan ends at its footing, that far in from the pill's right end (the stylesheet's mask fades it out there).
+    const ins = (seq.s.booster || seq.s.tower !== 'off') && pl.ok ? `${Math.max(0, pl.r - world.dims.towerL).toFixed(1)}px` : '';
+    if (clipEl.style.getPropertyValue('--fan-stop') !== ins) clipEl.style.setProperty('--fan-stop', ins);
     const flameOp = lerp(0.45, 1, e) * clamp(0.4 + 0.8 * th, 0, 1);
     // The ship's own engine is dark while it rides a booster, and lights just before they part (1 with no booster).
     const lit = r.booster.lit(t);
@@ -248,7 +249,7 @@ export function createDraw(r: Rig) {
         art.sent = gl3;
         gl3.setRocket({
           // (a launch is looked at from close in, world.zoom: bigger, and that much farther from the pad's foot)
-          x: world.dims.pad.x + (xw - world.dims.pad.x) * world.zoom, y: artY(29.56) + (ship.y + ship.fxNow.oy - artY(29.56)) * world.zoom, u: (size / 24) * ship.sCur * world.zoom, a, roll: art.phi, vx: ship.vx, vy: ship.vy, shade, wear: ship.hull.wear, hull: ship.hull, park: ship.orbit.on ? orbitSettled(ship.orbit) && !ship.visited : undefined, show: !ship.orbit.on || (orbitSettled(ship.orbit) && orbitSeen(ship.orbit, scrollTarget.pos.r, GEAR_VIEW, world.dims.cw, world.dims.vh, ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.5 * scrollTarget.pos.r)), dim: ship.orbit.on ? orbitShade(ship.orbit, ship.x, ship.y, scrollTarget.pos.r, world.dims.cw) : 0, alarm: ship.alarm,
+          x: world.dims.pad.x + (xw - world.dims.pad.x) * world.zoom, y: artY(29.56) + (ship.y + ship.fxNow.oy - artY(29.56)) * world.zoom, u: (size / 24) * ship.sCur * world.zoom, a, roll: art.phi, vx: ship.vx, vy: ship.vy, shade, wear: ship.hull.wear, hull: ship.hull, park: ship.orbit.on ? orbitSettled(ship.orbit) && !ship.visited : undefined, show: !ship.orbit.on || (orbitSettled(ship.orbit) && orbitSeen(ship.orbit, scrollTarget.pos.r, GEAR_VIEW, world.dims.cw, world.dims.vh, ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.5 * scrollTarget.pos.r)), dim: ship.orbit.on ? orbitShade(ship.orbit, ship.x, ship.y, scrollTarget.pos.r, world.dims.cw) : 0, alarm: ship.alarm, flinch: world.tune.dodgeFlinch,
           fx: sx, fy: sy, fo: flameOp * lit,
           fl3: { len: lenQ, wid: widBase, th, dying, e, brake: ship.fxNow.brake || burn, flick: world.tune.flameFlick, core: world.tune.flameCore, parts: world.tune.flameParts }, puffs: puffQ.splice(0),
           bare: ship.orbit.on, bankOn: world.r3dBankCfg >= 0.5 && !ship.orbit.on, depthOn: world.r3dDepthCfg >= 0.5 && !ship.orbit.on, zf: ship.zf, zN: ship.zN, zr: ship.zR, fade: world.r3dFadeCfg >= 0.5 ? 0.3 * ship.zf : 0, t: t / 1000, tilt: ship.orbit.on ? clamp((Math.atan2(ship.orbit.vz, Math.hypot(ship.vx, ship.vy)) * 180) / Math.PI, -50, 50) * smooth(clamp(ship.orbit.age / 0.6, 0, 1)) * Math.cos(Math.PI * smooth(ship.orbit.flip)) : ship.phase === 'chase' && ship.xf.ph !== 0 ? clamp(ship.angV * 0.06, -38, 38) : 0,

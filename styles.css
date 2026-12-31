@@ -96,10 +96,19 @@ html[data-rocket-flying] .rocket-pill__icon { visibility: hidden; }
 .rocket--booster[data-show="0"] { display: none; }
 .rocket__air { position: absolute; display: none; pointer-events: none; }
 .rocket__clip { position: absolute; left: 0; top: 0; overflow: hidden; pointer-events: none; }
+/* The fan never reaches the tower: while the tower stands the flight says how far in from the pill's right end its footing is (--fan-stop), and the fan
+   fades out over the last 7 px before it, so it has no square end. At --rocket-fan 2 there is no fade: the hard cut it was. */
+.rocket__clip { --fan-fade: calc(7px * clamp(0, 2 - var(--rocket-fan, 1), 1)); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--fan-stop, -8px) - var(--fan-fade)), transparent calc(100% - var(--fan-stop, -8px))); mask-image: linear-gradient(to right, #000 calc(100% - var(--fan-stop, -8px) - var(--fan-fade)), transparent calc(100% - var(--fan-stop, -8px))); }
 /* The fan lies at or below the resting nozzle line, spreading sideways under the rocket, clipped to the pill's own rounded shape. */
 .rocket__splash { position: absolute; left: -50px; top: 0; width: 100px; height: 10px; transform-origin: 50% 0; opacity: 0; will-change: transform, opacity; pointer-events: none; background: radial-gradient(ellipse 50% 100% at 50% 0%, color-mix(in oklab, orange 15%, white) 0, color-mix(in oklab, orange 80%, white) 22%, orange 45%, color-mix(in oklab, var(--accent) 60%, transparent) 72%, transparent 100%); }
 /* Lit off a booster, with its bells still on the button: the same fan in the accent (the engines' own flame, not the landing burn's orange). */
-.rocket__splash[data-bells] { background: radial-gradient(ellipse 50% 100% at 50% 0%, color-mix(in oklab, var(--accent) 30%, white) 0, color-mix(in oklab, var(--accent) 65%, white) 22%, var(--accent) 45%, color-mix(in oklab, var(--accent) 60%, transparent) 72%, transparent 100%); }
+.rocket__splash[data-bells] { background: none; }
+.rocket__splash[data-bells]::before, .rocket__splash[data-bells]::after { content: ""; position: absolute; left: 0; top: 0; width: 100%; }
+/* --rocket-fan 1, the fan: a low mound under the bells, palest there, with a pale accent either side that thins out and is gone well before the ends (not a
+   bar of solid accent). Under 1 it is fainter, 0 none; from 1 to 2 it gives way to the bar below. */
+.rocket__splash[data-bells]::before { height: 170%; opacity: clamp(0, min(var(--rocket-fan, 1), 2 - var(--rocket-fan, 1)), 1); background: radial-gradient(ellipse 15% 100% at 50% 0%, color-mix(in oklab, var(--accent) 24%, var(--paper)) 0, color-mix(in oklab, var(--accent) 42%, var(--paper)) 50%, color-mix(in oklab, var(--accent) 40%, transparent) 78%, transparent 100%), radial-gradient(ellipse 50% 42% at 50% 0%, color-mix(in oklab, var(--accent) 55%, var(--paper)) 0, color-mix(in oklab, var(--accent) 50%, var(--paper)) 26%, color-mix(in oklab, var(--accent) 38%, transparent) 52%, transparent 80%); }
+/* --rocket-fan 2: the flat bar of accent it was. */
+.rocket__splash[data-bells]::after { height: 100%; opacity: clamp(0, var(--rocket-fan, 1) - 1, 1); background: radial-gradient(ellipse 50% 100% at 50% 0%, color-mix(in oklab, var(--accent) 30%, white) 0, color-mix(in oklab, var(--accent) 65%, white) 22%, var(--accent) 45%, color-mix(in oklab, var(--accent) 60%, transparent) 72%, transparent 100%); }
 /* The roll hull: fins facing away draw behind the hull in a lighter tone (set inline); fins facing the viewer draw over it, parted from
    it by a paper hairline whose width grows as they turn toward you (0 in profile, so at rest it is the icon). */
 .rocket__rfins path { fill: var(--ink); stroke: var(--paper); stroke-width: 0; stroke-linejoin: round; paint-order: stroke; }
@@ -202,6 +211,15 @@ html[data-tower-snap] :is(.rocket-pill, .rocket-pill__glyph, .tower__mast, .towe
 .pad__truss-halo { fill: none; stroke: var(--paper); stroke-width: 2.2; }
 .pad__truss { fill: none; stroke: var(--ink); stroke-width: 0.7; }
 .pad__brace { fill: none; stroke: var(--ink); stroke-width: 0.9; }
+/* The far tower (flight/padDepth sets pad--far once the pad is drawn under --rocket-tower-far of its size): the lattice fades into a few even
+   rungs on whole pixels and back, with nothing else about the tower moving. */
+.pad__lattice, .pad__simple { transition: opacity 200ms linear; }
+.pad__simple, .pad--far .pad__lattice { opacity: 0; }
+.pad--far .pad__simple { opacity: 1; }
+/* The keyline round a small booster (RocketArt, BoosterBody): an ink line half under the hull, so under a pixel of it shows outside. None at home;
+   on the barge all the tune asks for; in the far tower's arms flight/padDepth says how much (--pad-key) and keeps it as wide on the page. */
+.pad__keyline { fill: none; stroke: var(--ink); stroke-width: 1.8px; vector-effect: non-scaling-stroke; opacity: calc(var(--rocket-keyline, 0.6) * var(--pad-key, 0)); }
+.rocket-sea .pad__keyline { --pad-key: 1; }
 .pad__hose { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-linecap: round; }
 html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 1.6s steps(1) infinite; }
 /* The arms hold the ship alone: its paper outline would cover the arm that carries it. */
@@ -222,7 +240,7 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
    src/ScrollTarget.tsx) and a ringed planet stands in for its thumb, most of it past the window's right edge; everywhere else the
    scrollbar stays and the planet is never drawn. The column clips the drawing at the edge and lets the pointer through; only the planet's
    part in view takes it (.target__hit). */
-.scroll-target { display: none; }
+.scroll-target, .scroll-target__label { display: none; }
 @media (min-width: 768px) and (prefers-reduced-motion: no-preference) and (hover: hover) {
   html { scrollbar-width: none; }
   /* The way back: set data-rocket-failed on <html> when the rocket does not come up (its chunk fails, or it never mounts), so the
@@ -238,6 +256,31 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
   /* Only the planet on show takes the pointer: data-grab is 1 while it is in or sliding in, never hidden or sliding out. */
   .scroll-target:not([data-grab="1"]) .target__hit { pointer-events: none; cursor: default; }
   html[data-target-drag], html[data-target-drag] * { cursor: grabbing !important; user-select: none; }
+  /* The section marks (src/ScrollTarget.tsx): a short dash at the window's edge for each heading, at the height the planet has when that heading
+     is at the top; ink for the section the reader is in, muted for the rest, never the accent. They are there only while the planet is in and
+     staying (data-grab), and come and go with a fade; a click on one goes to its heading. --mark-len is written from --target-mark-len. */
+  .scroll-target__marks { position: absolute; inset: 0; opacity: 0; transition: opacity 250ms ease-in; }
+  .scroll-target__marks[data-marks="0"] { display: none; }
+  .scroll-target[data-grab="1"] .scroll-target__marks { opacity: 1; transition: opacity 400ms ease-out; }
+  .scroll-target__mark {
+    position: absolute; right: 0; width: var(--mark-len, 10px); height: 1.5px; margin-top: -1px; border-radius: 1px 0 0 1px;
+    background: var(--muted); transform-origin: 100% 50%; transition: transform 150ms ease-out, background-color 150ms ease-out;
+  }
+  .scroll-target__mark::before { content: ""; position: absolute; inset: -6px 0 -6px -8px; }
+  .scroll-target[data-grab="1"] .scroll-target__mark { pointer-events: auto; cursor: pointer; }
+  .scroll-target__mark[data-now], .scroll-target__mark:hover { background: var(--ink); }
+  .scroll-target__mark[data-now] { transform: scaleX(1.5); }
+  /* The label beside the planet while it is held (html[data-target-drag], --target-marks 2): the name of the section the reader would land in,
+     small and muted on a little of the page's paper, left of the moons' reach. Let go, it stays a moment (--target-mark-hold) and fades.
+     The name is drawn from data-name, so there is no text node for the star field to clear room round. */
+  .scroll-target__label {
+    display: block; position: fixed; z-index: 899; left: 0; top: 0; box-sizing: border-box; padding: 3px 7px; border-radius: 6px;
+    background: color-mix(in oklab, var(--paper) 94%, transparent); color: var(--muted); font-size: 0.8125rem; font-weight: 500; line-height: 1.2;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; user-select: none;
+    opacity: 0; transition: opacity var(--target-mark-fade, 180ms) ease-in var(--target-mark-hold, 150ms);
+  }
+  .scroll-target__label::before { content: attr(data-name); }
+  html[data-target-drag] .scroll-target__label[data-on="1"] { opacity: 1; transition: opacity 90ms ease-out; }
 }
 .scroll-target svg { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 /* The three.js space is ONE transparent canvas in a fixed strip down the window's right edge, above the pill (900) and under the rocket
@@ -321,3 +364,5 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
 .rocket-sea__ink { position: absolute; left: 0; top: 0; display: block; overflow: visible; }
 .rocket-sea__foam { fill: var(--paper); }
 .rocket-sea__lamp { fill: var(--accent); }
+.rocket-sea__lamp--halo { fill-opacity: 0.22; }
+.rocket-sea__spray { fill: var(--ink); }

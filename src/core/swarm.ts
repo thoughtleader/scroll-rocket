@@ -125,6 +125,10 @@ export function clearSwarm(sw: Swarm) {
   for (const b of sw.bursts) b.age = Infinity;
   forget(sw);
 }
+/** What a flight leaves round the planet goes with the planet when that leaves; it is kept no longer than this after the ship is home, ms. */
+export const LEAVE_MS = 3200;
+/** Whether what a flight left round the planet is still kept, `ms` after the ship came home: while the planet holds it (it is being gathered in), and not for ever. */
+export const swarmStays = (holds: boolean, ms: number) => holds && ms < LEAVE_MS;
 export const swarmBusy = (sw: Swarm) => sw.sats.some((b) => b.live) || sw.pieces.some((b) => b.live) || sw.rocks.some((b) => b.live);
 
 /** Scratch for orbitPoint and for a body to work on, so that a step makes nothing. */
@@ -279,14 +283,15 @@ function sight(sw: Swarm) {
 
 /**
  * How near the middle of the ship that piece comes if it is held to its way from here (or, held already, on the way it has) and the ship makes the drawn step
- * `far` px to the side (nx, ny): the least distance between the two over the whole pass, px. Under the ship's radius, it is struck.
+ * `far` px to the side (nx, ny): the least distance between the two over the whole pass, px. Under the ship's radius, it is struck. `still`: the ship makes
+ * no step and stands `far` px to that side of the place the pass goes through all along (a near pass: the piece is held to a way beside it).
  */
-export function passGap(sw: Swarm, nx: number, ny: number, far: number) {
+export function passGap(sw: Swarm, nx: number, ny: number, far: number, still = false) {
   const c = sw.pass;
   if (!c.on) sight(sw);
   let least = Infinity;
   for (let ms = 0; ms <= dodge.releaseMs; ms += LOOK) {
-    const f = far * debrisAt(dodge.keys, ms, 2);
+    const f = still ? far : far * debrisAt(dodge.keys, ms, 2);
     least = Math.min(least, Math.hypot(committedAxis(ms, c.x, c.vx) - nx * f, committedAxis(ms, c.y, c.vy) - ny * f, committedAxis(ms, c.z, c.vz)));
   }
   return least;
@@ -464,3 +469,54 @@ export function dodgeDraw(rnd: () => number, chance: number, saved: number, lost
   if (saved > 0 && lost === 0) return STAYS;
   return u >= chance ? STAYS : u < chance * dodge.failChance ? SHORT : STEPS;
 }
+
+/**
+ * What a cloud of wreckage brings the ship, one card to a cloud: nothing (QUIET: the cloud goes by), a near pass (a piece goes by close and the ship watches
+ * it), a salvage (the ship reaches for a drifting panel), a step aside that clears the piece, or the piece that ends the ship.
+ */
+export const QUIET = 0, NEAR = 1, SALVAGE = 2, ASIDE = 3, STRUCK = 4;
+export type Fate = 0 | 1 | 2 | 3 | 4;
+/** The deck the cards are dealt from: the cards of the deck now out, how many they are, how many of them are dealt, and how many decks have been made. */
+export type Fates = { cards: Fate[]; n: number; at: number; decks: number };
+export const createFates = (): Fates => ({ cards: [QUIET, QUIET, QUIET, QUIET], n: 0, at: 0, decks: 0 });
+const KINDS: readonly Fate[] = [NEAR, SALVAGE, ASIDE, STRUCK], WEIGHT = [0, 0, 0, 0];
+/**
+ * The next cloud's card. A deck holds each card whose weight is above 0 once, so none comes twice before all of them have; when it is used up a new one is
+ * shuffled, a heavier card likelier to come early (`near`, `salvage`, `aside`, `loss`: the weights of the four, any scale). So STRUCK is in every deck (with
+ * `loss` above 0), and how soon in it is what `loss` sets against the rest. In the first deck of all it is never the first card and never later than the third:
+ * the second or the third (where it is the only card there is, a quiet cloud goes before it). A deck does not open with the card the one before closed with.
+ * With no weight above 0 nothing is drawn and the cloud is quiet. One number is drawn from `rnd` for each card of a new deck but its last, none for a deal.
+ */
+export function dealFate(d: Fates, rnd: () => number, near: number, salvage: number, aside: number, loss: number): Fate {
+  if (d.at >= d.n) {
+    const last = d.n > 0 ? d.cards[d.n - 1] : QUIET;
+    WEIGHT[0] = Math.max(0, near) || 0; WEIGHT[1] = Math.max(0, salvage) || 0; WEIGHT[2] = Math.max(0, aside) || 0; WEIGHT[3] = Math.max(0, loss) || 0;
+    let n = 0, left = 0;
+    for (const w of WEIGHT) if (w > 0) left++;
+    if (!left) return QUIET;
+    for (; left > 0; left--) {
+      let k = -1, u = left > 1 ? rnd() * (WEIGHT[0] + WEIGHT[1] + WEIGHT[2] + WEIGHT[3]) : 0;
+      for (let i = 0; i < 4; i++) if (WEIGHT[i] > 0) { k = i; if ((u -= WEIGHT[i]) < 0) break; }
+      d.cards[n++] = KINDS[k]; WEIGHT[k] = 0;
+    }
+    const at = d.cards.indexOf(STRUCK), swap = (a: number, b: number) => { const c = d.cards[a]; d.cards[a] = d.cards[b]; d.cards[b] = c; };
+    if (d.decks === 0 && at >= 0 && at < n) {
+      if (n === 1) { d.cards[0] = QUIET; d.cards[n++] = STRUCK; }
+      else if (at === 0) swap(0, 1);
+      else if (at > 2) swap(at, 2);
+    } else if (n > 1 && d.cards[0] === last) swap(0, 1);
+    d.n = n; d.at = 0; d.decks++;
+  }
+  return d.cards[d.at++];
+}
+/** The card last dealt was not played (the cloud burnt away, or the ship went home, before the piece that was to end it had): it is the next cloud's again. */
+export const returnFate = (d: Fates) => { if (d.at > 0) d.at--; };
+
+/** A piece sent straight onto the ship waits for the ship to be seen for the whole of its end; after this long of waiting with the ship in sight, s, it goes all the same. */
+export const HIT_WAIT = 6;
+/**
+ * Whether the piece that ends the ship with no step aside may set off now. `view`: the seconds of clear view the ship has ahead; `need`: how many it must have
+ * (0: no wait at all, as it was); `room`: it is far enough inside the window for its end to be seen whole; `waited`: how long it has been held back with the
+ * ship in sight, s. A planet so small or so near the window's edge that no pass is ever long enough still ends a ship: after HIT_WAIT it goes anyway.
+ */
+export const strikeSeen = (view: number, need: number, room: boolean, waited: number) => need <= 0 || waited >= HIT_WAIT || (room && view >= need);

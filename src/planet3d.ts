@@ -49,6 +49,13 @@ const BANDS: [number, number, number][] = [
 const RING_IN = 1.1, RING_OUT = 1.56;
 /** The ring's thin lip (its edge thickness) and where its walls stand, disc radii. */
 const LIP_H = 0.045, LIP_OUT = 1.52, LIP_IN = 1.1;
+/**
+ * The line round the planet's edge (PlanetFrame.line): its width as a share of the planet's radius on screen (the weight of the dark line the ring ends in,
+ * so the two grow together as the planet comes near) and its least width (CSS px), how much ink it is at full strength on the shade side (x the strength,
+ * so the shipped 0.6 is about two thirds ink), the share of that the lit side keeps, and over how many CSS px it fades out where the window's edge cuts
+ * the planet.
+ */
+const EDGE_W = 0.025, EDGE_W_MIN = 1, EDGE_INK = 1.1, EDGE_LIT = 0.7, EDGE_FADE = 6;
 /** The planet's own axis is rolled this far clockwise on screen (the same 20 degrees the SVG planet and ring use). */
 const ROLL = -20 * Math.PI / 180;
 /** Precession: the axis wobbles on a cone of this half-angle (deg) with this period (s). */
@@ -112,6 +119,11 @@ export type PlanetFrame = {
   dayLight?: number; ringShade?: number; pale?: number; soft?: number; lift?: number; moonCast?: number;
   /** How strong the planet's reflection on the ship's steel is on a close pass (0 or absent: never). */
   echo?: number;
+  /**
+   * The ink line round the planet's edge, 0 to 1 (0 or absent: none, the edge is its two limb steps), and how solid the near half of the ring is where it
+   * crosses the disc, 0 to 1 (0 or absent: the disc and its accent band show through it; 1: it is there the same greys it is against the page).
+   */
+  line?: number; ringSolid?: number;
   /** Time, s (precession, the moons' tumble). */
   t: number;
   /** A clicked moon (moonBlast): its flash, shards and dust, and each moon's own scale and opacity. Absent: nothing is broken. */
@@ -150,6 +162,8 @@ export type RocketFrame = {
   dim?: number;
   /** How startled it is, 0 to 1 (a piece of wreckage is coming for it: flight/flight's step aside): the porthole opens that much of the way to wide. */
   alarm?: number;
+  /** How much of the porthole's pinch at the alarm's first moment is drawn, 0 to 1 (the `--rocket-dodge-flinch` tune; 1 if not said). */
+  flinch?: number;
   /** What its flights home have left on the tiles, 0 (new) to 3. */
   wear?: number;
   /** The heat of a flight home on the hull, and a reflection and a shadow passing over it (core/wear HullLight); absent: none of it. */
@@ -182,6 +196,11 @@ export interface Space3D {
    * once where it cannot be seen, so that neither the planet's arrival, a satellite, debris nor the first click on a moon stops to compile.
    */
   prewarm(n: number): void;
+  /**
+   * Every program has linked, so a draw no longer stops to wait for one. Until then nothing is painted here and the ship stays the flat one (flight/draw
+   * asks this each frame); it turns to the 3D one on the first frame after. Always true while a motion-trace harness drives the page.
+   */
+  ready(): boolean;
   dispose(): void;
 }
 
@@ -280,6 +299,7 @@ const SPHERE_FS = /* glsl */ `
   uniform vec3 uLit, uMuted, uInk, uAccent, uZone, uZoneCloud, uZoneWave;
   uniform float uSpin, uZoneA, uZoneB, uShadow, uLimb, uPale, uSoft, uLift;
   uniform vec3 uRingN, uCam;
+  uniform vec4 uEdge;     // the edge line: its strength (0: none), its width and its fade at the window's edge (device px), and the canvas's width (device px)
   ${GLSL_COMMON}
   ${GLSL_RING}
   ${GLSL_CAST}
@@ -358,7 +378,20 @@ const SPHERE_FS = /* glsl */ `
     // a wide night side is kept a grey beside the text: some of its ink is taken back
     if (uLift > 0.0 && uTerm > 0.5) { float e = fwidth(d) * 0.9 + 0.07; c = mix(c, col, uLift * (1.0 - smoothstep(-e, e, d))); }
     // a broad, pale light (the morning): every tone sits nearer the surface's own colour
-    gl_FragColor = vec4(mix(c, col, uSoft), 1.0);
+    c = mix(c, col, uSoft);
+    // the edge line: one thin ink step at the very edge, over the light (so the day and the night read under it). Its width is measured in pixels from the
+    // silhouette (q is 0 there and falls inward, carried on past it for the pixels the antialiasing asks about beyond the edge), full on the shade side,
+    // fainter on the lit side, and gone over the last few pixels before the window's edge
+    if (uEdge.x > 0.0) {
+      float ce = dot(n, normalize(uCam - vW));
+      float q = (1.0 - sqrt(max(1.0 - ce * ce, 0.0))) * sign(ce);
+      float px = max(q, 0.0) / max(length(vec2(dFdx(q), dFdy(q))), 1e-5);
+      float k = 1.0 - smoothstep(uEdge.y - 0.5, uEdge.y + 0.5, px);
+      k *= mix(${EDGE_LIT.toFixed(2)}, 1.0, 1.0 - smoothstep(-0.15, 0.55, d));
+      k *= smoothstep(0.0, uEdge.z, uEdge.w - gl_FragCoord.x);
+      c = mix(c, uInk, min(${EDGE_INK.toFixed(2)} * uEdge.x * k, 1.0));
+    }
+    gl_FragColor = vec4(c, 1.0);
   }
 `;
 
@@ -377,6 +410,7 @@ const RING_FS = /* glsl */ `
   varying vec2 vLocal; varying vec3 vUnit;
   uniform vec3 uRing, uInk, uPaper;
   uniform float uOpacity, uGap, uFar, uTiltS, uShadow, uGlint, uGlintA;
+  uniform vec4 uOver;     // the eye from the planet's centre, disc radii (xyz), and how solid the ring is where the disc is behind it (w; 0: as see-through as anywhere)
   ${GLSL_COMMON}
   ${GLSL_RING}
   ${GLSL_CAST}
@@ -407,8 +441,18 @@ const RING_FS = /* glsl */ `
       a = max(a, gl * 0.95);
     }
     float tot = a + g;
+    vec3 sum = col * a + uInk * g;
+    // over the disc (the line of sight passes within a radius of the planet's centre; only the near half is drawn there) what shows through the ring is
+    // paper, not the disc: there the ring is the greys it is against the page, and the accent band stops cleanly at its two edges
+    if (uOver.w > 0.0) {
+      float miss = length(cross(uOver.xyz, normalize(vUnit - uOver.xyz)));
+      float e = fwidth(miss) + 1e-4;   // (it ends a pixel or two outside the disc, where it changes nothing against the page, so the disc's own soft edge is under it too)
+      float s = uOver.w * inside * (1.0 - smoothstep(1.0 + e, 1.0 + 3.0 * e, miss)) * (1.0 - tot);
+      sum += uPaper * s;
+      tot += s;
+    }
     if (tot < 0.002) discard;
-    gl_FragColor = vec4((col * a + uInk * g) / tot, tot);
+    gl_FragColor = vec4(sum / tot, tot);
   }
 `;
 
@@ -673,6 +717,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       uZone: { value: v3(pal.zone) }, uZoneCloud: { value: v3(pal.zoneCloud) }, uZoneWave: { value: v3(pal.zoneWave) },
       uSpin: { value: 0 }, uZoneA: { value: 0 }, uZoneB: { value: 0 }, uRingN: { value: new Vector3(0, 1, 0) }, uCam: { value: new Vector3(0, 0, 1300) },
       uShadow: { value: 1 }, uLimb: { value: 0 }, uPale: { value: 0 }, uSoft: { value: 0 }, uLift: { value: 0 },
+      uEdge: { value: new Vector4(0, EDGE_W_MIN, EDGE_FADE, 1) },
     },
   });
   // The ring writes depth where it is drawn, so the rocket's flame (drawn after it) can sit behind it; the opaque rocket and the sphere are drawn first and win or lose by depth.
@@ -683,6 +728,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       uRing: { value: v3(pal.ring) }, uInk: { value: v3(pal.ink) }, uPaper: { value: v3(pal.paper) },
       uOpacity: { value: 0.92 }, uGap: { value: 0.3 }, uFar: { value: 0.58 }, uTiltS: { value: 0.25 },
       uShadow: { value: 1 }, uGlint: { value: 0 }, uGlintA: { value: 0 },
+      uOver: { value: new Vector4(0, 0, 8, 0) },
     },
   });
   const lipMat = new ShaderMaterial({
@@ -822,7 +868,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   halo.position.z = -11.6;
   rocket.add(halo, flame3.group, spin, parts.attached);
   scene.add(parts.free);
-  const booster = createBooster3D({ parts, haloMat, pal });
+  const booster = createBooster3D({ parts, haloMat, flat: flatMat, pal });
   // The flier gets a scene and camera of its own: the same depth range (so it still sorts against the ring and the moons in the planet's depth buffer), but its optical
   // axis runs through the flier. One shared wide camera, centred on the planet, drew a flier a screen away from the planet (the pad, the takeoff) with the oblique stretch
   // of a wide lens (its height 1.5x its pad height); on its own axis it is drawn undistorted wherever it is.
@@ -880,6 +926,8 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   // the page's own layers, whichever loop ran last (or ran alone).
   let stale = false, dirty = false, drawn: RocketFrame | null = null;
   const paint = () => {
+    // Not before every program has linked (see `hold`): what is owed is painted by the warm-up, the moment they have.
+    if (hold()) { if (!warming) warm(); return; }
     const t0 = performance.now();
     if (stale) draw();
     if (!dirty) return;
@@ -952,6 +1000,9 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       sphereMat.uniforms.uLift.value = pf.lift ?? 0;
       ringMat.uniforms.uShadow.value = pf.shadowOn ? 1 : 0;
       sphereMat.uniforms.uLimb.value = pf.limbOn ? 1 : 0;
+      const edgeW = Math.max(EDGE_W_MIN, (EDGE_W * pf.Rw * camD) / Math.max(camD - pf.zp, 1));   // (the radius on screen: the swell is a dolly)
+      (sphereMat.uniforms.uEdge.value as Vector4).set(Math.min(1, Math.max(0, pf.line ?? 0)), edgeW * dpr, EDGE_FADE * dpr, cw * dpr);
+      (ringMat.uniforms.uOver.value as Vector4).set(0, 0, (camD - pf.zp) / pf.Rw, Math.min(1, Math.max(0, pf.ringSolid ?? 0)));
       ringMat.uniforms.uGlint.value = pf.glintOn ? 1 : 0;
       ringMat.uniforms.uGlintA.value = (pf.spin * 0.6) % (2 * Math.PI) - Math.PI;
       lipOut.visible = lipIn.visible = pf.shadowOn;
@@ -1075,8 +1126,13 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   // compile() starts the programs (with KHR_parallel_shader_compile, off the main thread). Once all have linked, each thing is drawn once into one
   // corner pixel of the canvas itself (another target would want other programs): that draw is where their logs and uniforms are read and the
   // geometry goes to the GPU. Not compileAsync: it waits only for the last side of a two-sided see-through material, and on a lost context never stops asking.
+  // Until they have all linked nothing else is drawn either: the first draw with a program that is still linking waits for it on the main thread, 100 ms
+  // and more in a browser that has never seen the page. A flight that starts first paints nothing here and keeps the flat ship (`ready`, asked by
+  // flight/draw) for those frames; the planet is still far off the screen then. Not with motion reduced (the warm-up stands still there, and the planet's
+  // still picture must not wait for it), and not under a motion-trace harness, which replays as it always has.
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
-  let warming = false, drew = false;
+  let warming = false, drew = false, linkedAll = '__trace' in window;
+  const hold = () => !linkedAll && !calm.matches;
   const later = (f: () => void) => setTimeout(() => { if (window.requestIdleCallback) window.requestIdleCallback(f, { timeout: 200 }); else f(); }, 16);
   const speck = (o: Mesh) => () => {
     const many = o as Mesh & { count?: number }, { visible, frustumCulled } = o, count = many.count;
@@ -1102,7 +1158,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     const linked = () => (renderer.info.programs ?? []).every((p) => (p as unknown as { isReady(): boolean }).isReady());
     warming = true;
     inSlices(
-      [...things.map((o) => () => { try { renderer.compile(o, camera, scene); } catch { /* a lost context */ } }), linked, ...things.map(speck), () => { warming = false; }],
+      [...things.map((o) => () => { try { renderer.compile(o, camera, scene); } catch { /* a lost context */ } }), linked, () => { linkedAll = true; if (stale || dirty) paint(); }, ...things.map(speck), () => { warming = false; }],
       later,
       () => run === warmRun && !gl.isContextLost() && !calm.matches,
       () => {
@@ -1160,6 +1216,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       } else lastRT = -1;
       rocketF = f; dbg.rocket = f; mark();
     },
+    ready: () => !hold(),
     setSaucer(f) { saucerF = f; },
     setSats(s) { satsS = s; },
     setBooster(f, later) { if (!f && !boosterF) return; boosterF = f; if (!later) mark(); },

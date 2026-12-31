@@ -426,12 +426,19 @@ const BOOSTER_HULL = 'M6 -16.3 Q6 -16.8 6.5 -16.8 H17.5 Q18 -16.8 18 -16.3 V20.5
 const BOOSTER_SEAMS = `${Array.from({ length: 13 }, (_, i) => `M6 ${(-10.2 + 2.4 * i).toFixed(1)}h12v0.2h-12z`).join(' ')} M15.9 -11.6h0.3v31.4h-0.3z`;
 /** The booster's paper outline: hull, fins and bells as one shape. */
 export const BOOSTER_OUTLINE = `${BOOSTER_HULL} M6 -10.8H1.2V-6H6Z M18 -10.8H22.8V-6H18Z ${BOOSTER_ENGINES}`;
+/**
+ * The booster's keyline: its outline from one bell's outer corner up round the fins and the rim and down to the other, open at the tail as the
+ * 3D booster's is (booster3d KEY). It is drawn under the body, so only its outer half shows, and only where the booster is small and away from
+ * home: on the barge (the stylesheet) and in the far tower's arms (flight/padDepth). Its strength is the --rocket-keyline tune.
+ */
+const BOOSTER_KEYLINE = 'M5.6 28.2L4.9 25.8V25.4L6 20.5V-6H1.2V-10.8H6V-16.3Q6 -16.8 6.5 -16.8H17.5Q18 -16.8 18 -16.3V-10.8H22.8V-6H18V20.5L19.1 25.4V25.8L18.4 28.2';
 /** The booster, its bells at the ship's nozzle line (y 28.2). */
 export function BoosterBody() {
   const id = useId().replace(/\W/g, '');
   return (
     <>
       <defs><Steel id={id} x0={5.6} x1={18.4} /></defs>
+      <path className="pad__keyline" d={BOOSTER_KEYLINE} />
       <path className="pad__muted" d={BOOSTER_ENGINES} />
       <path d={BOOSTER_HULL} fill={`url(#${id})`} />
       <path className="pad__ink" fillOpacity="0.2" d={BOOSTER_SEAMS} />
@@ -451,6 +458,8 @@ const PX = 'translate(12 29.56) scale(1.697674)';
 const DECK_END = 75.5;
 const TRUSS = `M5.5 1.1${Array.from({ length: 15 }, (_, i) => `L${(5.5 + (i + 0.5) * (70 / 15)).toFixed(2)} 3.6L${(5.5 + (i + 1) * (70 / 15)).toFixed(2)} 1.1`).join('')} M7.83 3.6H${DECK_END}`;
 const RUNGS = Array.from({ length: 10 }, (_, i) => -2.2 - 4 * i);
+/** The far tower's rungs under its top one: every other rung's worth, as many as the mast can ever need. */
+const FAR_RUNGS = Array.from({ length: 7 }, (_, i) => i + 1);
 const CHEVRONS = Array.from({ length: 10 }, (_, i) => -5.2 - 4 * i);
 const REAR_BEAM = 'M8.3 31.26H25.59V33.81H8.3Z M18.78 33.81H21.18L25.58 38.21V40.61Z';
 /** The one arm in front of a held booster, its grip hooking the far side; the grid fins rest on it. */
@@ -477,8 +486,14 @@ export function PadBack() {
           <rect className="pad__ink" data-rail="12" x="12" y="-44" width="1" height="44.8" />
           <rect className="pad__ink" data-rung="-44" x="8" y="-44" width="5" height="1" />
           <rect className="pad__ink" x="10" y="-46" width="1" height="2" />
-          {RUNGS.map((y) => <rect className="pad__ink" data-rung={y} key={y} x="9" y={y} width="3" height="1" />)}
-          {CHEVRONS.filter((y) => y > -42).map((y) => <path className="pad__brace" key={y} d={`M9 ${y}L10.5 ${y + 2.4}L12 ${y}`} />)}
+          {/* the lattice, and what stands in for it when the pad is far off: a few even rungs from rail to rail, which flight/padDepth puts on whole pixels */}
+          <g className="pad__lattice">
+            {RUNGS.map((y) => <rect className="pad__ink" data-rung={y} key={y} x="9" y={y} width="3" height="1" />)}
+            {CHEVRONS.filter((y) => y > -42).map((y) => <path className="pad__brace" key={y} d={`M9 ${y}L10.5 ${y + 2.4}L12 ${y}`} />)}
+          </g>
+          <g className="pad__simple">
+            {FAR_RUNGS.map((k) => <rect className="pad__ink" data-far={k} key={k} x="8" y={-44 + 8 * k} width="5" height="1" />)}
+          </g>
           <rect className="pad__accent pad__beacon" x="10" y="-47" width="1" height="1" />
         </g>
       </Part>

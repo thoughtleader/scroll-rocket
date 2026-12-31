@@ -115,10 +115,16 @@ export const giveFor = (u: number, far: number) => Math.min(GIVE_PX / far, GIVE_
  * the first three; the cab's wheel carries next to none). The weight comes on `lead` ms before the load changes hands, as the booster's last half
  * px of the way down ends on the bed, and the pack's beat is played `slow` times as long: a wheel is 3 px across at the pad's size, and the beat as
  * delivered was over in six frames. So it is done just as the truck begins to pull away.
+ *
+ * That truck works behind the far pad's cut line, where a reader cannot see it. The two trucks a reader does see, at the pad's own size, arrive
+ * loaded: the one that brings the whole stack in (`stack`, the track's most) and the one that brings the booster back under the ship (`booster`).
+ * Their tyres stand spread from the moment they come into sight and round out over `ease` ms once the load has changed hands, as they pull away.
  */
-export const TYRES = { share: tyreLoad.weight, slow: 1.75, lead: 80 } as const;
+export const TYRES = { share: tyreLoad.weight, slow: 1.75, lead: 80, stack: 0.31, booster: 0.24, ease: 220 } as const;
 /** How far the tyres are spread `ms` after the weight came on (under 0: not yet). */
 export const tyreSpread = (ms: number) => detailAt(tyreLoad.track, ms / TYRES.slow);
+/** The tyres of a truck that came loaded by `load`, `ms` into its work: spread until the load changes hands at `hand`, then round again. */
+export const tyreCarry = (ms: number, hand: number, load: number) => load * (1 - ease(ms, [hand, hand + TYRES.ease]));
 
 /** The one table. Each piece of work: its whole length, when the load changes hands, and the windows of its moves (ms). */
 export const WORK = {
@@ -134,7 +140,7 @@ export function workPose(work: PadWork, ms: number, off: number, give = giveFor(
   if (work === 'delivery') {
     const T = WORK.delivery, truckX = visit(ms, off, T.drive, T.leave);
     const x = ms < T.drive[1] ? truckX : 0;
-    return { ...EMPTY, truckX, truckShown: ms > T.drive[0] && ms < T.leave[1] ? 1 : 0, deck: road(ms, T.roadOut, T.roadIn), boosterX: x, booster: GROUND, boosterShown: 1, shipX: x, ship: SHIP_SEAT };
+    return { ...EMPTY, truckX, truckShown: ms > T.drive[0] && ms < T.leave[1] ? 1 : 0, deck: road(ms, T.roadOut, T.roadIn), boosterX: x, booster: GROUND, boosterShown: 1, shipX: x, ship: SHIP_SEAT, tyres: tyreCarry(ms, T.hand, TYRES.stack) };
   }
   if (work === 'clear') {
     const T = WORK.clear, truckX = visit(ms, off, T.drive, T.leave);
@@ -151,7 +157,7 @@ export function workPose(work: PadWork, ms: number, off: number, give = giveFor(
   const held = ms < T.release[0];
   return {
     ...EMPTY, truckX, truckShown: ms > T.drive[0] && ms < T.leave[1] ? 1 : 0, deck: road(ms, T.roadOut, T.roadIn),
-    booster: GROUND, boosterX: ms < T.drive[1] ? truckX : 0, boosterShown: ms > T.drive[0] ? 1 : 0, ship: SHIP_SEAT,
+    booster: GROUND, boosterX: ms < T.drive[1] ? truckX : 0, boosterShown: ms > T.drive[0] ? 1 : 0, ship: SHIP_SEAT, tyres: tyreCarry(ms, T.hand, TYRES.booster),
     mast: MAST_FULL, arms: armsOnShip(SHIP_SEAT), swing: lerp(1, FEED, ease(ms, T.release)), shipHeld: held ? 1 : 0,
   };
 }

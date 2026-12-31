@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PIECES, SATS, SHIP, ahead, blow, createSwarm, hunt, launch, stepSwarm, swarmBusy, throwRock, type Swarm } from '../src/core/swarm';
+import { ASIDE, NEAR, PIECES, QUIET, SALVAGE, SATS, SHIP, STRUCK, ahead, blow, createFates, createSwarm, dealFate, hunt, launch, returnFate, stepSwarm, swarmBusy, throwRock, type Swarm } from '../src/core/swarm';
 import { orbitPoint } from '../src/core/orbit';
 
 const R = 46, H = 1 / 60, LIE = { far: 3, inc: 24, ax: 17, th: 3.4 }, FROM = { x: -110, y: -20, z: 30 };
@@ -93,3 +93,68 @@ describe('the satellites round the planet', () => {
     for (let t = 0; t < 4; t += H) expect(stepSwarm(sw, H, R) & SHIP).toBe(0);
   });
 });
+
+describe('the deck a cloud of wreckage is dealt from', () => {
+  /** `n` cards from a new deck, with the weights of a near pass, a salvage, a step aside and the ship's end. */
+  const hand = (seed: number, n: number, w = [50, 50, 60, 50]) => { const d = createFates(), rnd = seeded(seed); return Array.from({ length: n }, () => dealFate(d, rnd, w[0], w[1], w[2], w[3])); };
+
+  it('holds each card once: none twice in a deck, the ship\'s end in every deck, and no card twice running from one deck to the next', () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const cards = hand(seed, 16);
+      for (let k = 0; k < 16; k += 4) {
+        const deck = cards.slice(k, k + 4);
+        expect([...deck].sort()).toEqual([NEAR, SALVAGE, ASIDE, STRUCK]);
+      }
+      for (let k = 1; k < 16; k++) expect(cards[k]).not.toBe(cards[k - 1]);
+    }
+  });
+
+  it('never ends the ship with the first cloud of a page load: in the first deck it is the second or the third card', () => {
+    const at = [0, 0, 0, 0];
+    for (let seed = 1; seed <= 600; seed++) at[hand(seed, 4).indexOf(STRUCK)]++;
+    expect(at[0]).toBe(0);
+    expect(at[3]).toBe(0);
+    expect(at[1]).toBeGreaterThan(150);
+    expect(at[2]).toBeGreaterThan(150);
+    // whatever its weight: a heavy one comes second more often than a light one, and neither comes first
+    const second = (loss: number) => { let n = 0; for (let seed = 1; seed <= 400; seed++) { const i = hand(seed, 4, [50, 50, 60, loss]).indexOf(STRUCK); expect(i === 1 || i === 2).toBe(true); if (i === 1) n++; } return n; };
+    expect(second(99)).toBeGreaterThan(second(5) + 100);
+    // in the decks after the first it may come anywhere, the heavier the sooner
+    const place = (loss: number) => { let sum = 0; for (let seed = 1; seed <= 400; seed++) sum += hand(seed, 8, [50, 50, 60, loss]).indexOf(STRUCK, 4) - 4; return sum / 400; };
+    expect(place(99)).toBeLessThan(place(5) - 0.8);
+  });
+
+  it('leaves out a card of no weight, sends a quiet cloud first where the ship\'s end is the only card, and deals nothing with no weights at all', () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      // no near pass and no salvage: two cards to a deck, and the first deck cannot open with the ship's end
+      expect(hand(seed, 6, [0, 0, 60, 50])).toEqual([ASIDE, STRUCK, ASIDE, STRUCK, ASIDE, STRUCK]);
+      expect(hand(seed, 5, [0, 0, 0, 50])).toEqual([QUIET, STRUCK, STRUCK, STRUCK, STRUCK]);
+      // no weight on the ship's end: it never comes
+      expect(hand(seed, 30, [50, 50, 60, 0])).not.toContain(STRUCK);
+    }
+    let drawn = 0;
+    const d = createFates(), count = () => { drawn++; return 0.5; };
+    for (let i = 0; i < 5; i++) expect(dealFate(d, count, 0, 0, 0, 0)).toBe(QUIET);
+    expect(drawn).toBe(0);
+    // one number for each card of a new deck but its last, none for a deal out of it; and after quiet clouds the deck that comes is still the first
+    const cards = Array.from({ length: 4 }, () => dealFate(d, count, 50, 50, 60, 50));
+    expect(drawn).toBe(3);
+    expect(cards[0]).not.toBe(STRUCK);
+    expect(cards.indexOf(STRUCK)).toBeLessThan(3);
+  });
+
+  it('deals the ship\'s end again when it was not played', () => {
+    const d = createFates(), rnd = seeded(5), deal = () => dealFate(d, rnd, 50, 50, 60, 50);
+    let n = 0;
+    while (deal() !== STRUCK) n++;
+    expect(n).toBeGreaterThan(0);
+    returnFate(d);
+    expect(deal()).toBe(STRUCK);
+    returnFate(d); returnFate(d);
+    // (put back, the cards before it come again in their order: nothing is shuffled)
+    const again = [deal(), deal()];
+    expect(again[1]).toBe(STRUCK);
+    expect(again[0]).not.toBe(STRUCK);
+  });
+});
+

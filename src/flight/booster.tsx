@@ -151,7 +151,7 @@ export function createBooster(r: Rig) {
       vent(t, s);
       if (gl && ship.r3d) {
         ride(false);
-        send(gl, { stacked: true, finFold: 0, finTilt: 0, throttle: clamp(look.th, 0, 1) * st.throttle, spread: st.spread, flash: st.flash, stage: STAGE_MS + 1000 * s, light: world.tune.stageLight, shade: look.shade, t: t / 1000, ground }, later);
+        send(gl, { stacked: true, finFold: 0, finTilt: 0, throttle: clamp(look.th, 0, 1) * st.throttle, spread: st.spread, flash: st.flash, stage: STAGE_MS + 1000 * s, light: world.tune.stageLight, glint: world.tune.stageGlint, shade: look.shade, t: t / 1000, ground }, later);
         return;
       }
       send(gl, null, later);
@@ -180,7 +180,7 @@ export function createBooster(r: Rig) {
         stacked: false, x: b.x, y: b.y, u: b.u, a: b.a, z: b.z, roll: b.roll, finFold: 0, finTilt: b.tilt,
         throttle: b.throttle, spread: b.spread, flash: staging(since(t)).flash, shade: b.shade, t: t / 1000, puffs: fall.puffs, ground,
         // for the 3D booster's own looks: the staging light's clock, and what its fins steer by (the turn a moment ahead, the clock, the burn's time)
-        stage: STAGE_MS + 1000 * since(t), light: world.tune.stageLight,
+        stage: STAGE_MS + 1000 * since(t), light: world.tune.stageLight, glint: world.tune.stageGlint,
         turn: fall.path.turnRate(fall.clock.p, FIN_AHEAD), flown: fall.clock.p * fall.path.duration * 1000, burnAt: fall.path.burnAt * 1000, steer: world.tune.finSteer,
       }, later);
       return;
@@ -315,6 +315,7 @@ export function createBooster(r: Rig) {
     if (fall.clock.p < 1) return;
     if (fall.sea) { sea.land(); seq.send({ type: 'boosterLanded' }); }
     else { cam.caught(fall.path); seq.send({ type: 'boosterCaught' }); }
+    r.tell(fall.sea ? 'booster-on-barge' : 'booster-caught');
     drop();
   };
   /**
@@ -334,6 +335,8 @@ export function createBooster(r: Rig) {
   // Dev checks only: where the falling booster is and which extras it has.
   if (process.env.NODE_ENV !== 'production') (window as unknown as { __booster?: () => unknown }).__booster = () =>
     fall && { ...where(fall), p: fall.clock.p, duration: fall.path.duration, miss: fall.from.miss, flip: fall.from.flip ?? null };
+  // A host's cue (Rocket's ref): the next booster that has room for the sea goes to the barge. Not where there is no booster or no sea to be had.
+  r.cues.barge = () => { if (!seq.s.booster || seq.s.mode !== 'fly' || !extrasOn() || r.blocked()) return false; asked = true; bargePlan.next(); return true; };
   // Dev checks only: the next booster goes to the barge.
   if (process.env.NODE_ENV !== 'production') (window as unknown as { __barge?: { next(): void } }).__barge = { next: () => { asked = true; bargePlan.next(); } };
   /** After the ship has moved: a frame it was not drawn in still shows the booster on its way. */

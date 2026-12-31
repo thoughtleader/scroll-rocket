@@ -62,3 +62,15 @@ export function canCommit(dx: number, dy: number, dvx: number, dvy: number,
     && Math.abs(-dy * rightX + dx * rightY) >= range * dodge.minLateralDot
     && Math.hypot(dx + t * dvx, dy + t * dvy) <= range * 0.25;
 }
+
+// The porthole's start at the first sign of the piece: opening from 0.86 to 1 is one px on a ship this small, so the iris first pinches almost
+// shut and then springs wide, which is a change of tone a reader can see. ms since the alarm began, share of `depth` the iris is shut by.
+export const flinch = {
+  depth: 0.66,
+  keys: [[0, 0], [80, 1], [230, 1], [400, 0]],
+} as const;
+
+/** How far the iris is pinched `ms` after the alarm began, 0 (not at all) to 1 (by the whole of `flinch.depth`). */
+export function flinchAt(ms: number): number {
+  return ms < 0 || ms >= flinch.keys[flinch.keys.length - 1][0] ? 0 : debrisAt(flinch.keys, ms);
+}

@@ -9,8 +9,8 @@
  * stacked and where the path says it is dies away, so parting has no jump.
  *
  * Draw calls: halo, hull, bells, fins (merged, rebuilt only when they move), the two flame shells, the exhaust puffs, the bells' glow after
- * cutoff, and the staging flash. The hull, fin and bell materials are the ship's own shaders with the ship's uniforms (light, palette), with
- * the look's weight their own.
+ * cutoff, and the staging flash; and, only while it is free and small on the page, the keyline (KEY). The hull, fin and bell materials are
+ * the ship's own shaders with the ship's uniforms (light, palette), with the look's weight their own.
  *
  * Hot staging (assets/staging-light), about 300 ms on the staging clock: a white light deep in the ring, seen through the opening that faces
  * us and then the ones beside it; a narrow glint that crosses the steel under the ring the way the hull is rolling; the two side jets; and
@@ -21,13 +21,13 @@
  * landing burn, and come back as it settles. The pair across the screen shows it, whichever pair the roll has put there.
  */
 import {
-  BoxGeometry, BufferGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh,
+  BoxGeometry, BufferGeometry, CircleGeometry, CylinderGeometry, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh,
   type Object3D, PerspectiveCamera, Quaternion, Scene, Shape, ShapeGeometry, ShaderMaterial, Vector3, type WebGLRenderer,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { finAngle, finDemand } from './assets/fins';
 import { looks } from './assets/looks';
-import { frontOpening, ring, stageValue } from './assets/staging-light';
+import { frontOpening, hotStage, ring, stageValue } from './assets/staging-light';
 import { createFlame3D, FLAME_LEN, type Flame3, type Puff3 } from './flame3d';
 import { HALF_LEN, PIVOT_GAP, REACH } from './core/boosterPath';
 import { wear } from './core/wear';
@@ -129,8 +129,61 @@ function haloGeometry() {
   return { geo, body };
 }
 
+/**
+ * The keyline: an ink line round the free booster's outline, for when it is small on the page. Bare steel on paper is a pale smear at the size
+ * it lands at, beside a barge and a tower drawn in ink. The line is `px` window px wide at any size of the booster (under one px, about the
+ * weight of the barge's stroke; never more than `reach` units), lies wholly outside the hull, and comes on as the booster gets small: none of
+ * it while the booster is drawn at `near` px per unit or more (lit steel that size reads by itself), all of it from `far` down, which is the
+ * size it stands at on the barge and in the far tower's arms. It is the outline alone and not the halo's filled shape: a fill behind the hull
+ * would show as ink through the ring's openings and the fins' lattice, where there is daylight. The tail end is left open: the flame comes out
+ * there and the bells are dark already.
+ */
+export const KEY = { px: 0.9, far: 0.62, near: 1.15, reach: 3 } as const;
+/** How much of the keyline is drawn on a booster seen at `u` px per unit (0 to 1), and how far out of the hull it reaches there, in units. */
+export const keyNear = (u: number) => 1 - smooth((u - KEY.far) / (KEY.near - KEY.far));
+export const keyGrow = (u: number) => Math.min(KEY.reach, KEY.px / Math.max(u, 1e-3));
+/** The outline has this many corners: nine up the right side from the bells to the rim, and the same back down the left. */
+export const KEY_PTS = 18;
+const keyPath = new Float32Array(KEY_PTS * 2);
+/**
+ * Write the keyline's strip into `out` (x, y, z for 2 * KEY_PTS points): each corner of the outline as it stands on the hull, then the same
+ * corner `g` units out along its miter. `finW` is how far the fins stand out of the hull as seen (the roll turns them) and `finH` half their
+ * height as seen (they tilt to steer). Nothing is made here: it runs while the booster flies.
+ */
+export function keyOutline(out: Float32Array, g: number, finW: number, finH: number) {
+  const p = keyPath, w = Math.max(finW, 0.02), f0 = FIN_Y - finH, f1 = FIN_Y + finH;
+  // up the right side: the bells' outer corner, the flare, the hull, round the fin, the hull again, the rim
+  p[0] = 6.4; p[1] = -HALF_LEN; p[2] = R_FLARE; p[3] = Y_TAIL; p[4] = R_HULL; p[5] = -14.8; p[6] = R_HULL; p[7] = f0; p[8] = R_HULL + w; p[9] = f0;
+  p[10] = R_HULL + w; p[11] = f1; p[12] = R_HULL; p[13] = f1; p[14] = R_HULL; p[15] = 21.9; p[16] = 5.7; p[17] = Y_TOP;
+  for (let i = 0; i < KEY_PTS / 2; i++) { const j = KEY_PTS - 1 - i; p[2 * j] = -p[2 * i]; p[2 * j + 1] = p[2 * i + 1]; }
+  for (let i = 0; i < KEY_PTS; i++) {
+    const x = p[2 * i], y = p[2 * i + 1];
+    // the way out of the hull on the stretch before this corner and on the one after it (to the right of the way round), and the miter between
+    let ax = 0, ay = 0, bx = 0, by = 0;
+    if (i > 0) { const dx = x - p[2 * i - 2], dy = y - p[2 * i - 1], l = Math.hypot(dx, dy); ax = dy / l; ay = -dx / l; }
+    if (i < KEY_PTS - 1) { const dx = p[2 * i + 2] - x, dy = p[2 * i + 3] - y, l = Math.hypot(dx, dy); bx = dy / l; by = -dx / l; }
+    if (i === 0) { ax = bx; ay = by; } else if (i === KEY_PTS - 1) { bx = ax; by = ay; }
+    const k = g / (1 + ax * bx + ay * by);
+    out[6 * i] = x; out[6 * i + 1] = y; out[6 * i + 2] = 0;
+    out[6 * i + 3] = x + (ax + bx) * k; out[6 * i + 4] = y + (ay + by) * k; out[6 * i + 5] = 0;
+  }
+}
+
 /** The glint's surface stands this far off the hull, and the staging clock's cue is over at this many ms. */
-const GLINT_R = R_HULL + 0.06, CUE_MS = 300;
+const GLINT_R = R_HULL + 0.06;
+export const CUE_MS = 300;
+/**
+ * The glint as a reader can see it. White on pale steel is lost at the page's size, so the streak is wider and taller than the pack drew it
+ * (`w`, `h` times; it grows down the hull below the fins, the ring's deck is its top), is plain white over the middle `core` of its width,
+ * has a band of shade either side (`edge` of the ink, `reach` streak widths out), and crosses on a clock of its own, `slow` times as long
+ * as the pack's, which outlives the cue.
+ */
+export const GLINT = { w: 1.5, h: 3, core: 0.6, edge: 0.5, reach: 2.2, slow: 1.8 } as const;
+const GLINT_TOP = ring.glintY + ring.glintHalfH, GLINT_HH = ring.glintHalfH * GLINT.h, GLINT_HW = ring.glintHalfW * GLINT.w, GLINT_Y = GLINT_TOP - GLINT_HH;
+/** The glint's own clock for a staging clock of `ms`, and whether it is still crossing then. */
+export const glintMs = (ms: number) => ms / GLINT.slow;
+const GLINT_END = hotStage.find((row, i) => i > 0 && row[6] === 0 && hotStage[i - 1][6] > 0)?.[0] ?? CUE_MS;
+export const glintRuns = (ms: number | undefined) => ms !== undefined && ms >= 0 && glintMs(ms) < GLINT_END;
 /**
  * The staging flash, one mesh whose y = 0 is the middle of the ring's openings. `aHeart` says which part a vertex is: 0 and 1 the two short
  * tongues out of the ring's sides, accent with a pale heart; 2 the light inside the ring, a sheet across its middle that only the openings
@@ -152,7 +205,7 @@ function flashGeometry() {
   const y0 = ring.deckY - ring.holeY, y1 = y0 + ring.cavityL, w = ring.cavityR;
   quad([-w, y0, 0], [w, y0, 0], [w, y1, 0], [-w, y1, 0], 2);
   // the glint's strip: the near half of the hull, as high as the glint is
-  const g0 = ring.glintY - ring.glintHalfH - ring.holeY, g1 = ring.glintY + ring.glintHalfH - ring.holeY, N = 16;
+  const g0 = GLINT_Y - GLINT_HH - ring.holeY, g1 = GLINT_TOP - ring.holeY, N = 16;
   for (let k = 0; k < N; k++) {
     const a = (-80 + (160 * k) / N) * D2R, b = (-80 + (160 * (k + 1)) / N) * D2R;
     const ax = GLINT_R * Math.sin(a), az = GLINT_R * Math.cos(a), bx = GLINT_R * Math.sin(b), bz = GLINT_R * Math.cos(b);
@@ -181,7 +234,7 @@ const FLASH_VS = /* glsl */ `
 `;
 const FLASH_FS = /* glsl */ `
   precision highp float;
-  uniform vec3 uA, uB, uGain; uniform float uOpacity, uCut, uLight, uRoll, uFront, uGlintX, uGlint; varying float vH; varying float vS; varying vec2 vAt;
+  uniform vec3 uA, uB, uGain; uniform float uOpacity, uCut, uLight, uRoll, uFront, uGlintX, uGlint, uEdge; uniform vec3 uInk; varying float vH; varying float vS; varying vec2 vAt;
   void main() {
     vec4 c;
     if (vH < 1.5) {
@@ -194,9 +247,11 @@ const FLASH_FS = /* glsl */ `
       float d = abs(mod(i - uFront + 5.0, 10.0) - 5.0);
       c = vec4(vec3(1.0), uLight * (d < 0.5 ? uGain.x : (d < 1.5 ? uGain.y : uGain.z)));
     } else {
-      // the glint: a narrow upright streak, soft at its sides and ends
-      float g = (1.0 - smoothstep(0.25, ${ring.glintHalfW.toFixed(2)}, abs(vAt.x - uGlintX))) * (1.0 - smoothstep(0.75, ${ring.glintHalfH.toFixed(2)}, abs(vAt.y - (${(ring.glintY - ring.holeY).toFixed(2)}))));
-      c = vec4(vec3(1.0), uGlint * g);
+      // the glint: an upright white streak, soft at its ends, with a band of shade either side so that it shows on pale steel
+      float dx = abs(vAt.x - uGlintX);
+      float core = 1.0 - smoothstep(${(GLINT_HW * GLINT.core).toFixed(2)}, ${GLINT_HW.toFixed(2)}, dx), side = (1.0 - smoothstep(${GLINT_HW.toFixed(2)}, ${(GLINT_HW * GLINT.reach).toFixed(2)}, dx)) * uEdge;
+      float ends = 1.0 - smoothstep(${(GLINT_HH * 0.4).toFixed(2)}, ${GLINT_HH.toFixed(2)}, abs(vAt.y - (${(GLINT_Y - ring.holeY).toFixed(2)})));
+      c = vec4(mix(uInk, vec3(1.0), core), uGlint * ends * max(core, side));
     }
     if (c.a < 0.004) discard;
     gl_FragColor = c;
@@ -214,8 +269,13 @@ export function stageCue(was: { on: boolean; ms: number }, ms: number | undefine
 }
 /** How much of the ship's own exhaust shows on the staging clock: nothing until the gap opens, when the cue runs; all of it otherwise. */
 export const exhaustReveal = (on: boolean, ms: number | undefined) => (on && ms !== undefined && ms >= 0 && ms <= CUE_MS ? stageValue(ms, 9) : 1);
-/** The fins' tilt for a turn rate (deg/s clockwise, a moment ahead), the path clock and the burn's time on it (ms), and the tuned strength: never past 75 degrees. */
-export const finSteer = (turn: number, flown: number, burnAt: number, strength: number) => clamp(finDemand(turn, flown, burnAt) * strength, -75, 75);
+/**
+ * The fins' tilt for a turn rate (deg/s clockwise, a moment ahead), the path clock and the burn's time on it (ms), and the tuned strength: never
+ * past 75 degrees. A strong strength bends towards that stop instead of running into it, so a small demand can be drawn large enough to show
+ * (a flat fin is a pale square at the page's size, one past 45 degrees a thin dark bar) while the hardest turn still has somewhere to go.
+ */
+export const finSteer = (turn: number, flown: number, burnAt: number, strength: number) => FIN_STOP * Math.tanh((finDemand(turn, flown, burnAt) * strength) / FIN_STOP);
+const FIN_STOP = 75;
 
 // ---- the module ----
 type At = {
@@ -238,6 +298,8 @@ export type BoosterFrame = Omit<At, 'camD'> & {
   finFold: number; finTilt: number; throttle: number; spread: number; flash?: number;
   /** The staging clock, ms (the parting at 120), and the strength of the light in the ring (0: the flash alone, as before). */
   stage?: number; light?: number;
+  /** How strongly the glint under the ring is drawn (the `--rocket-stage-glint` tune: 1 as shipped, 0 none, up to 2 a darker edge). */
+  glint?: number;
   /** Steering, on the way home: the body's turn a moment ahead (deg/s clockwise), the path clock and the landing burn's time on it (ms), and the strength (0: fins flat). Without `turn` the fins take `finTilt`. */
   turn?: number; flown?: number; burnAt?: number; steer?: number;
 } & ({ stacked: true } | { stacked: false; x: number; y: number; u: number; a: number; z: number; roll: number });
@@ -269,7 +331,7 @@ export interface Booster3D {
   dispose(): void;
 }
 
-export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMaterial; pal: Palette }): Booster3D {
+export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMaterial; flat: (c: [number, number, number], order: number) => ShaderMaterial; pal: Palette }): Booster3D {
   // the ship's own materials, found by their kind: 0 nozzle, 1 hull, 2 fin
   const ship = new Map<number, ShaderMaterial>();
   env.parts.spinParts.traverse((o) => {
@@ -294,6 +356,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
     uniforms: {
       uA: { value: v3(env.pal.accent) }, uB: { value: v3(env.pal.core) }, uOpacity: { value: 0 }, uK: { value: 0 }, uCut: { value: 0 },
       uLight: { value: 0 }, uGain: { value: new Vector3() }, uRoll: { value: 0 }, uFront: { value: 0 }, uGlintX: { value: 0 }, uGlint: { value: 0 },
+      uEdge: { value: GLINT.edge }, uInk: { value: v3(env.pal.ink) },
     },
   });
 
@@ -302,6 +365,17 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
   const haloG = haloGeometry();
   const halo = new Mesh(haloG.geo, env.haloMat);
   halo.position.z = -11.6;
+  // the keyline: the planet's flat material in ink, on a strip between the halo and everything of the booster's, so the hull hides what is behind it
+  const keyMat = env.flat(env.pal.ink, 1), keyGeo = new BufferGeometry(), keyP = new Float32BufferAttribute(new Float32Array(KEY_PTS * 6), 3);
+  keyP.setUsage(DynamicDrawUsage);
+  keyOutline(keyP.array as Float32Array, 1, FIN, FIN / 2);
+  keyGeo.setAttribute('position', keyP);
+  // The shader reads no normal, but three builds one program for geometry that has normals and another for geometry that has none: with them,
+  // this strip is drawn by the program the satellites' flashes already use, and the page compiles nothing new for it.
+  keyGeo.setAttribute('normal', new Float32BufferAttribute(new Float32Array(KEY_PTS * 6), 3));
+  keyGeo.setIndex(Array.from({ length: KEY_PTS - 1 }, (_, i) => [2 * i, 2 * i + 2, 2 * i + 3, 2 * i, 2 * i + 3, 2 * i + 1]).flat());
+  const key = new Mesh(keyGeo, keyMat);
+  key.position.z = -11.4; key.renderOrder = -1; key.visible = false; key.frustumCulled = false;
   const hull = new Mesh(hullGeometry(), hullMat.m);
   const bells = new Mesh(bellGeometry(), bellMat.m);
   const lattice = latticeGeometry();
@@ -319,7 +393,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
   const flame = createFlame3D(env.pal, BELLS_AT.map(([x, z]) => [x, z, 1.75, 1.46] as const));
   rolling.add(flame.glow);
   flame.glow.position.y = -HALF_LEN;
-  root.add(halo, rolling, flame.group, flash);
+  root.add(halo, key, rolling, flame.group, flash);
   root.visible = false;
   const scene = new Scene(), camera = new PerspectiveCamera(20, 1, 100, 6000);
 
@@ -351,6 +425,24 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
   /** One tilt for all four: the two side fins tilt the same way on screen. */
   const tiltFins = (fold: number, tilt: number) => { const a = tilt * (1 - fold); setFins(fold, a, -a, a, a); };
   tiltFins(0, 0);
+  // ---- the keyline ----
+  /** How strongly it is drawn this frame, and the strip as last built: its reach and the fins it goes round. */
+  let keyK = 0;
+  const keyBuilt = { g: NaN, w: NaN, h: NaN };
+  /** The keyline for a free booster seen at `u` px per unit and rolled `rollDeg` (`u` 0: none, as under the ship). The strip is built again only when it has changed enough to see. */
+  function keyline(u: number, rollDeg: number, fade: number) {
+    keyK = u > 0 ? clamp(looks.keyline, 0, 1) * keyNear(u) * (1 - fade) : 0;
+    key.visible = keyK > 0.004;
+    if (!key.visible) return;
+    keyMat.uniforms.uOpacity.value = keyK;
+    // the fins as seen: the pair more across the screen stands out farthest, and is the pair that tilts
+    const c = Math.abs(Math.cos(rollDeg * D2R)), s = Math.abs(Math.sin(rollDeg * D2R)), tilt = finA[c >= s ? 0 : 2] * D2R;
+    const g = keyGrow(u), w = ((R_HULL + FIN) * Math.max(c, s) + 0.35 * Math.min(c, s) - R_HULL) * (1 - finFold), h = (FIN * Math.abs(Math.cos(tilt)) + 0.7 * Math.abs(Math.sin(tilt))) / 2;
+    if (Math.abs(g - keyBuilt.g) < 0.03 * g && Math.abs(w - keyBuilt.w) < 0.05 && Math.abs(h - keyBuilt.h) < 0.05) return;
+    keyBuilt.g = g; keyBuilt.w = w; keyBuilt.h = h;
+    keyOutline(keyP.array as Float32Array, g, w, h);
+    keyP.needsUpdate = true;
+  }
   /** Steering: the tilt asked for (NaN: none, the fins take the frame's own), and the fold it goes with. */
   let steerTilt = NaN, steerFold = 0;
   /** The fins for the roll the hull is drawn at: the pair across the screen takes the tilt. */
@@ -362,11 +454,11 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
   /** Which burn the flame is: the climb in air, the last of it after parting high up, and the landing burn (flame3d's looks). */
   let landing = false;
   // ---- the staging cue: its clock and strength this frame, whether it runs, the opening that faced us at first light and which way the hull was rolling ----
-  let stageMs: number | undefined, light = 0, rollSeen = NaN, rollT = NaN, rollDir = 1;
+  let stageMs: number | undefined, light = 0, rollSeen = NaN, rollT = NaN, rollDir = 1, glintK = 1, glinting = false;
   const cue = { on: false, ms: NaN, front: 0, dir: 1 };
   /** Dev checks: hold the staging light at a moment of its clock (ms) and the fins at a tilt (deg), and read what is drawn. */
   const hook: { stage?: number; tilt?: number; state(): unknown } = {
-    state: () => ({ stage: stageMs, cue: { ...cue }, light, fins: [...finA], flame: flame.look(), free }),
+    state: () => ({ stage: stageMs, cue: { ...cue }, light, fins: [...finA], flame: flame.look(), free, key: { k: keyK, on: key.visible, ...keyBuilt } }),
   };
   if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') (window as unknown as { __booster3d?: unknown }).__booster3d = hook;
   /** The staging light for this frame, at the roll the hull is drawn at. */
@@ -378,21 +470,27 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
       if (Math.abs(d) > 1e-5 && Math.abs(d) < 1) rollDir = Math.sign(d);
       rollSeen = roll; rollT = at.t;
     }
-    if (hook.stage !== undefined) { cue.on = true; cue.ms = hook.stage; cue.front = frontOpening(roll / D2R); cue.dir = rollDir; }
+    if (hook.stage !== undefined) { cue.on = hook.stage <= CUE_MS; cue.ms = hook.stage; cue.front = frontOpening(roll / D2R); cue.dir = rollDir; glinting = true; }
     else {
       const next = stageCue(cue, stageMs, light, !!at.reduced);
-      if (next === 2) { cue.front = frontOpening(roll / D2R); cue.dir = rollDir; }
+      if (next === 2) { cue.front = frontOpening(roll / D2R); cue.dir = rollDir; glinting = true; }
       cue.on = next > 0; cue.ms = stageMs ?? NaN;
     }
+    // the glint crosses on its own, slower clock and outlives the cue (GLINT); it is owed only by a cue that began
+    const gAt = hook.stage ?? stageMs, k = light > 0 ? light : 1;
+    if (!glintRuns(gAt) || at.reduced || !(glintK > 0)) glinting = false;
+    if (glinting) {
+      const g = glintMs(gAt as number);
+      u.uGlintX.value = cue.dir * stageValue(g, 5); u.uGlint.value = stageValue(g, 6) * k * Math.min(1, glintK) * at.shade * (1 - (at.fade ?? 0)); u.uEdge.value = Math.min(0.8, GLINT.edge * glintK);
+    } else u.uGlint.value = 0;
     // the jets are cut at the hull whenever the light is in use, so the pink never lies on the steel
     u.uCut.value = light > 0 ? R_HULL : 0;
-    if (!cue.on) { u.uLight.value = u.uGlint.value = 0; u.uK.value = 0.35 + 0.65 * flashK; u.uOpacity.value = flashK; }
+    if (!cue.on) { u.uLight.value = 0; u.uK.value = 0.35 + 0.65 * flashK; u.uOpacity.value = flashK; }
     else {
-      const ms = cue.ms, k = light > 0 ? light : 1;
+      const ms = cue.ms;
       u.uLight.value = stageValue(ms, 1) * k;
       (u.uGain.value as Vector3).set(stageValue(ms, 2), stageValue(ms, 3), stageValue(ms, 4));
       u.uRoll.value = roll; u.uFront.value = cue.front;
-      u.uGlintX.value = cue.dir * stageValue(ms, 5); u.uGlint.value = stageValue(ms, 6) * k * at.shade * (1 - (at.fade ?? 0));
       u.uK.value = stageValue(ms, 7); u.uOpacity.value = stageValue(ms, 8);
     }
     flash.visible = u.uOpacity.value > 0.01 || u.uLight.value > 0.01 || u.uGlint.value > 0.01;
@@ -430,6 +528,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
     flame.tick({ t: -1, f: f3, opacity: 0, reduced: true, fz: 1, rx: 0, ry: 0, ppu: 1, rocket: root, base: -HALF_LEN, hide: true });
     flame.rest();
     cue.on = false; cue.ms = NaN; rollSeen = rollT = NaN;
+    keyline(0, 0, 0);
   }
 
   const api: Booster3D = {
@@ -446,6 +545,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
       root.visible = true;
       rolling.rotation.y = at.roll * D2R;
       if (!Number.isNaN(steerTilt)) steerFins(at.roll);
+      keyline(0, 0, 0);
       root.updateWorldMatrix(true, false);
       root.matrixWorld.decompose(P, Q, S);
       const fz = at.camD / (at.camD - P.z), x = at.x + P.x * fz, y = at.y - P.y * fz, u = S.x * fz;
@@ -488,6 +588,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
       const roll = at.roll + (carry?.roll ?? 0) * w;
       rolling.rotation.y = roll * D2R;
       if (!Number.isNaN(steerTilt)) steerFins(roll);
+      keyline(u, roll, at.fade ?? 0);
       seen.x = x; seen.y = y; seen.u = u;
       burn(at, x, y, y, u, at.a, fz);
     },
@@ -499,7 +600,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
       steerTilt = hook.tilt !== undefined ? hook.tilt : f.turn !== undefined && !f.stacked ? finSteer(f.turn, f.flown ?? 0, f.burnAt ?? Number.POSITIVE_INFINITY, f.steer ?? 1) : NaN;
       if (Number.isNaN(steerTilt)) api.fins(f.finFold, f.finTilt);
       api.engines(f.throttle, f.spread, f.flash);
-      stageMs = f.stage; light = clamp(f.light ?? 0, 0, 1);
+      stageMs = f.stage; light = clamp(f.light ?? 0, 0, 1); glintK = clamp(f.glint ?? 1, 0, 2);
       landing = !f.stacked && f.flown !== undefined && f.burnAt !== undefined && f.flown >= f.burnAt;
       soot.set(wear());
       const still = reduced || f.reduced;
@@ -534,7 +635,8 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
     },
     setPalette(p) {
       for (const { m: own, src } of [hullMat, finMat, bellMat]) (own.uniforms.uBase.value as Vector3).copy(src.uniforms.uBase.value as Vector3);
-      flashMat.uniforms.uA.value.set(...p.accent); flashMat.uniforms.uB.value.set(...p.core);
+      flashMat.uniforms.uA.value.set(...p.accent); flashMat.uniforms.uB.value.set(...p.core); flashMat.uniforms.uInk.value.set(...p.ink);
+      (keyMat.uniforms.uCol.value as Vector3).set(...p.ink);
       flame.setPalette(p);
       soot.setInk(p.ink);
     },
@@ -544,7 +646,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
       if (held && held.__booster3d === hook) delete held.__booster3d;
       root.removeFromParent(); flame.puffs.removeFromParent(); soot.dispose();
       haloG.geo.dispose(); hull.geometry.dispose(); bells.geometry.dispose(); lattice.dispose(); finGeo.dispose(); flash.geometry.dispose();
-      hullMat.m.dispose(); finMat.m.dispose(); bellMat.m.dispose(); flashMat.dispose(); flame.dispose();
+      hullMat.m.dispose(); finMat.m.dispose(); bellMat.m.dispose(); flashMat.dispose(); flame.dispose(); keyGeo.dispose(); keyMat.dispose();
     },
   };
   return api;

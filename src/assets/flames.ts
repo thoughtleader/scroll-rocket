@@ -79,3 +79,12 @@ export function coolValue(burn: Burn, msAfterCut: number, col: 1|2): number {
 }
 // The narrow column benefits from a quieter tip. Zero all movement in reduced motion.
 export const flameMove = { ignition: .74, air: .38, high: .55, brake: .58, landing: .46 } as const
+
+// The engine end's strengths, as core/tune last read them from the page (the flame and the hull are handed their frames by code that does not
+// know the tune, so they read them here). heart: how much of the pale accent the flame's hot middle keeps where it used to burn out to the
+// paper's white, with a deeper line down its axis and, in vacuum, a firmer edge (0: as it was). stern: how much of the three engine mouths
+// and the darker rim the ship's stern shows from behind (0: a plain disc).
+export const engineEnd = { heart: .7, stern: 1 }
+// The heart's deeper line: how far toward the accent the first third of the axis goes at full heart. The vacuum edge: its opacity at full heart
+// over the plume's own (a plume in vacuum is drawn at under half strength, which is why its pale bell is lost on paper).
+export const heartLine = .6, heartEdge = .85

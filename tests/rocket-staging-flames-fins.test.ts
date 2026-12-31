@@ -152,8 +152,13 @@ describe('the booster steers with its fins', () => {
     expect(finSteer(3, 1000, 2000, 1.7)).toBeCloseTo(0, 9); // inside the dead band
     expect(finSteer(200, 20, 2000, 1.7)).toBeCloseTo(0, 9);
     expect(finSteer(200, 1895, 2000, 0)).toBeCloseTo(0, 9);
-    expect(Math.abs(finSteer(1e6, 1895, 2000, 3))).toBe(75);
+    expect(Math.abs(finSteer(1e6, 1895, 2000, 1e6))).toBe(75);
     expect(Math.abs(finSteer(1e6, 1895, 2000, DEFAULTS.finSteer))).toBeLessThan(75);
+    // a strong strength bends towards the stop: a small demand is drawn several times as large, the fin's most still has room
+    const small = finDemand(40, 1500, 2000);
+    expect(Math.abs(finSteer(40, 1500, 2000, 1))).toBeCloseTo(Math.abs(small), 0);
+    expect(Math.abs(finSteer(40, 1500, 2000, DEFAULTS.finSteer))).toBeGreaterThan(Math.abs(small) * 2.5);
+    expect(Math.abs(finSteer(1e6, 1895, 2000, DEFAULTS.finSteer))).toBeGreaterThan(60);
   });
 
   it('turns the pair across the screen, the two the same way as drawn, whichever pair the roll has put there', () => {
@@ -312,7 +317,8 @@ describe('the engines cooling', () => {
   };
 
   it('shows in the bells only after a working burn is cut, and a relight puts it out', () => {
-    looks.flame = looks.cooling = 1;
+    // (at the recorded length: the hold that makes it readable has its own tests)
+    looks.flame = looks.cooling = looks.coolHold = 1;
     const flame = createFlame3D(pal);
     // never lit: nothing is owed
     let t = run(flame, 10, 0.5, { ...lit, th: 0 }, 0);
@@ -338,6 +344,7 @@ describe('the engines cooling', () => {
     run(flame, t, 0.05, lit, 1);
     expect(flame.glow.visible).toBe(false);
     flame.dispose();
+    looks.coolHold = DEFAULTS.coolHold;
   });
 
   it('does not show under reduced motion, at strength 0, or once the host has put the engine away', () => {
@@ -389,14 +396,14 @@ describe('the tuned strengths', () => {
     readTune((_, d) => d, world);
     expect(world.tune.finSteer).toBe(DEFAULTS.finSteer);
     expect(world.tune.stageLight).toBe(1);
-    expect(looks).toEqual({ flame: 1, cooling: 1 });
+    expect(looks).toMatchObject({ flame: 1, cooling: 1 });
     const zero = ['--rocket-fin-steer', '--rocket-stage-light', '--rocket-flame-looks', '--rocket-cooling'];
     readTune((name, d) => (zero.includes(name) ? 0 : d), world);
     expect([world.tune.finSteer, world.tune.stageLight, world.tune.flameLooks, world.tune.cooling]).toEqual([0, 0, 0, 0]);
-    expect(looks).toEqual({ flame: 0, cooling: 0 });
+    expect(looks).toMatchObject({ flame: 0, cooling: 0 });
     readTune((name, d) => (zero.includes(name) ? 99 : d), world);
-    expect([world.tune.finSteer, world.tune.stageLight, world.tune.flameLooks]).toEqual([3, 1, 1]);
+    expect([world.tune.finSteer, world.tune.stageLight, world.tune.flameLooks]).toEqual([6, 1, 1]);
     readTune((_, d) => d, world);
-    expect(looks).toEqual({ flame: 1, cooling: 1 });
+    expect(looks).toMatchObject({ flame: 1, cooling: 1 });
   });
 });

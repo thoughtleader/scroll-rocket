@@ -381,3 +381,30 @@ export function orbitLeaves(o: Orbit, x: number, r: number, right: number) {
 
 /** How tall the ship looks there, px, round a planet of radius `r`: with the planet's size but less so, bigger on the near side. */
 export const orbitTall = (r: number, z = orbitJoin(r).z) => 4.1 * Math.sqrt(Math.max(r, 1)) * (1 + 0.2 * clamp(z / (2 * Math.max(r, 1)), -1, 1));
+
+/** The lies it is in, or swings through on its way up over the poles, for `orbitDrop`: its turn on the screen and its tip toward us, end to end. */
+const DROP_AX = [FIRST.ax, HALFWAY.ax, 66, 78, POLAR.ax[0], 90, 96, POLAR.ax[1]], DROP_INC = [FIRST.inc, HALFWAY.inc, POLAR.inc[0], POLAR_MID.inc, POLAR.inc[1]];
+const dropLie = { far: 0, inc: 0, ax: 0, th: 0 }, dropAt = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, w: 0 };
+/**
+ * How far below the middle of a planet of radius `r` the ship comes on the lowest of its orbits, px: the lowest point of any of them (their longest far end),
+ * and under that half the ship's own length as it looks there (it stands upright to let its satellites out, wherever it is). Looked for, not worked out: a
+ * few thousand points, so it is asked when the window is laid out and never in a frame.
+ */
+export function orbitDrop(r: number) {
+  let most = 0;
+  dropLie.far = Math.max(FIRST.far, HALFWAY.far, POLAR.far[1]);
+  for (const ax of DROP_AX) for (const inc of DROP_INC) {
+    dropLie.ax = ax; dropLie.inc = inc;
+    for (let i = 0; i < 96; i++) {
+      dropLie.th = (i * TAU) / 96;
+      orbitPoint(dropLie, r, 1, dropAt);
+      most = Math.max(most, dropAt.y + orbitTall(r, dropAt.z) / 2);
+    }
+  }
+  return most;
+}
+/**
+ * The lowest the middle of a planet of radius `r` may stand for the ship to stay out of the corner button on every orbit, window px: `floor` is the button's
+ * top edge and `clear` the room kept over it. The planet's track ends there if that is higher than where the planet itself would stop (ScrollTarget).
+ */
+export const orbitRests = (floor: number, r: number, clear: number) => floor - clear - orbitDrop(r);

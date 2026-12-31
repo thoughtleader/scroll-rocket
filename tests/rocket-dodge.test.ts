@@ -1,25 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { PAST, SHIP, SHORT, STAYS, STEPS, blow, commit, createSwarm, dodgeDraw, hunt, launch, letGo, onLine, passGap, stalk, stepSwarm, type Pivot } from '../src/core/swarm';
+import { HIT_WAIT, PAST, SHIP, SHORT, STAYS, STEPS, blow, commit, createSwarm, dodgeDraw, hunt, launch, letGo, onLine, passGap, stalk, stepSwarm, strikeSeen, type Pivot } from '../src/core/swarm';
 import { orbitPoint } from '../src/core/orbit';
 import { debrisAt, dodge, dodgeDistance } from '../src/assets/dodge';
 
 const R = 46, H = 1 / 60, RAD = 8.16;
 const seeded = (s = 1) => () => ((s = (s * 16807) % 2147483647) / 2147483647);
+/** A near pass, as flight/sats makes it: the piece is held to a way this many times the ship's reach to one side of it, and only if it will come no nearer than this many. */
+const GAP = 1.7, LEAST = 1.3;
 const LIES = [{ far: 3, inc: 24, ax: 17 }, { far: 2.8, inc: 40, ax: 54 }, { far: 2.8, inc: 55, ax: 91 }, { far: 3.1, inc: 62, ax: 102 }];
 
 /**
  * A ship on its orbit lets four satellites out, one is blown apart, and a piece of it is sent at the ship as flight/sats sends it: straight on (`kind` STAYS), or
  * round to the line of the hull and held to its pass, the ship stepping its full step (STEPS) or too short a one (SHORT). `h`: the frame, s. What came of it.
+ * `near` (1 or -1, a side of the hull): no step at all, the piece is brought to and held to a way through the place beside the ship, and until it is held to it
+ * the pieces are given a ship that nothing strikes.
  */
-function threat(seed: number, kind: number, h = H, rad = RAD) {
+function threat(seed: number, kind: number, h = H, rad = RAD, near = 0) {
   const rnd = seeded(seed), sw = createSwarm(rnd), lie = { ...LIES[seed % LIES.length], th: 2 + rnd() * 3 };
   const P = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, w: 0 };
-  const way: Pivot = { x: 0, y: 0, z: 0, ax: 0, ay: -1 }, mark = { x: 0, y: 0, z: 0, r: rad }, off = { ms: -1, nx: 0, ny: 0, far: 0 };
+  const way: Pivot = { x: 0, y: 0, z: 0, ax: 0, ay: -1 }, mark = { x: 0, y: 0, z: 0, r: rad }, ghost = { x: 0, y: 0, z: 0, r: 0 }, off = { ms: -1, nx: 0, ny: 0, far: 0 }, side = { x: 0, y: 0 };
   const ship = () => {
     orbitPoint(lie, R, 1, P);
     const v = Math.hypot(P.vx, P.vy) || 1, f = off.ms >= 0 ? off.far * debrisAt(dodge.keys, off.ms, 2) : 0;
     way.x = P.x; way.y = P.y; way.z = P.z; way.ax = P.vx / v; way.ay = P.vy / v;
     mark.x = P.x + off.nx * f; mark.y = P.y + off.ny * f; mark.z = P.z;
+    ghost.x = mark.x; ghost.y = mark.y; ghost.z = mark.z;
+    // (the place beside the ship turns with the hull until the piece is held to its pass, and from then keeps where it lay from the ship)
+    if (near && !sw.pass.on) { side.x = -way.ay * near * GAP * rad; side.y = way.ax * near * GAP * rad; }
+    if (near) { way.x += side.x; way.y += side.y; }
   };
   const go = (dt: number) => { orbitPoint(lie, R, 1, P); lie.th += P.w * dt; if (off.ms >= 0) off.ms += dt * 1000; ship(); };
   for (let i = 0; i < 4; i++) { ship(); launch(sw, lie, mark, R, (4 - i) * 3); for (let t = 0; t < 1.9; t += H) { go(H); stepSwarm(sw, H, R); } }
@@ -32,7 +40,10 @@ function threat(seed: number, kind: number, h = H, rad = RAD) {
     go(h);
     if (sw.hunter < 0 && off.ms < 0) { if (kind === STAYS) hunt(sw, mark); else stalk(sw, way, lead, res.tries > 4 ? Infinity : 160, 2 * rad); }
     else if (sw.hunter >= 0 && sw.way.lead && !sw.pass.on) {
-      if (onLine(sw, rad)) {
+      if (near && onLine(sw, rad)) {
+        const gap = passGap(sw, way.ay * near, -way.ax * near, GAP * rad, true);
+        if (gap >= LEAST * rad && commit(sw)) { res.held = true; res.said = gap; res.range = Math.hypot(sw.way.rx, sw.way.ry); }
+      } else if (onLine(sw, rad)) {
         const far = dodgeDistance(rad, kind === SHORT);
         let side = 0, gap = kind === SHORT ? Infinity : -Infinity;
         for (let s = 1; s >= -1; s -= 2) { const g = passGap(sw, -way.ay * s, way.ax * s, far); if (kind === SHORT ? g < gap : g > gap) { gap = g; side = s; } }
@@ -41,7 +52,7 @@ function threat(seed: number, kind: number, h = H, rad = RAD) {
       if (!sw.pass.on && sw.hunt > 3.1) { letGo(sw); res.tries++; }
     }
     const n = sw.hunter, p = sw.pieces[n], x = p?.x ?? 0, y = p?.y ?? 0, held = sw.pass.on;
-    const struck = stepSwarm(sw, h, R, [], [], mark, way);
+    const struck = stepSwarm(sw, h, R, [], [], near && !sw.pass.on ? ghost : mark, way);
     if (held && sw.pass.on) res.least = Math.min(res.least, Math.hypot(p.x - mark.x, p.y - mark.y, p.z - mark.z));
     if (struck & SHIP) res.out = 'hit';
     else if (struck & PAST) { res.out = 'past'; res.jump = Math.hypot(sw.pieces[n].x - x, sw.pieces[n].y - y); }
@@ -99,6 +110,37 @@ describe('the step aside from a piece of wreckage', () => {
       if (full.held) expect(full.out).toBe('past');
       if (short.held) expect(short.out).toBe('hit');
     }
+  });
+
+  it('lets a piece go by close with no step at all: held to a way beside the ship, it comes near and never touches it', () => {
+    let passes = 0;
+    for (let seed = 1; seed <= 24; seed++) {
+      const by = threat(seed, STEPS, H, RAD, seed % 2 ? 1 : -1);
+      if (!by.held) continue;
+      // the ship has not moved and can be struck all through the pass: the piece goes by outside its reach, as near as it was said to, and within two reaches
+      expect(by.out).toBe('past');
+      expect(by.least).toBeGreaterThan(LEAST * RAD - 1.5);
+      expect(by.least).toBeGreaterThan(by.said - 1.5);
+      expect(by.least).toBeLessThan(2 * RAD);
+      expect(by.jump).toBeLessThan(6);
+      passes++;
+    }
+    expect(passes).toBeGreaterThanOrEqual(20);
+    // on slow frames too
+    for (let seed = 1; seed <= 12; seed++) { const by = threat(seed, STEPS, 0.05, RAD, 1); if (by.held) { expect(by.out).toBe('past'); expect(by.least).toBeGreaterThan(RAD); } }
+  });
+
+  it('holds back the piece that ends a ship with no step until its end will be seen whole, and not for ever', () => {
+    // no view asked for: it goes at once, as it did
+    expect(strikeSeen(0, 0, false, 0)).toBe(true);
+    // view enough ahead and room in the window: it goes
+    expect(strikeSeen(2.5, 2.5, true, 0)).toBe(true);
+    // too short a view, or too near the window's edge: it waits
+    expect(strikeSeen(2.4, 2.5, true, 0)).toBe(false);
+    expect(strikeSeen(0, 2.5, true, 3)).toBe(false);
+    expect(strikeSeen(5, 2.5, false, HIT_WAIT - 0.1)).toBe(false);
+    // held back long enough with the ship in sight, it goes all the same: a planet with no pass that long still ends a ship
+    expect(strikeSeen(0, 2.5, false, HIT_WAIT)).toBe(true);
   });
 
   it('strikes a ship that is held to no step at all, and one let go of before its pass is left alone', () => {

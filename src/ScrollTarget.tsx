@@ -43,6 +43,11 @@ export const scrollTarget = {
   on: false, shown: false, y: 0, left: 0, dragging: false, flying: false,
   /** The planet is on show and staying, not on its way in or out: its grab circle is live, and so is a press on a satellite (flight/sats). */
   ready: false,
+  /**
+   * The planet is on show and has not yet gathered in what goes round it for its leaving. What a flight has left there (satellites, rocks, wreckage) stays
+   * with it while this holds, drawn in behind it as it goes, and is cleared only after (flight/sats).
+   */
+  holds: false,
   /** Where each satellite was last drawn (written by sats3d): a press is tested against this, not the plain orbit place. */
   satsSeen: [] as Seen[],
   /** How far the planet has come up on a launch (Rocket, core/arc): 0 out of sight, 1 where it stays. A planet already on show stays as it is. */
@@ -53,6 +58,11 @@ export const scrollTarget = {
   low: 0,
   /** The rocket flies on a booster (Rocket): the planet comes from far off and goes back there, rather than sliding in and out at the window's edge. */
   arcs: false,
+  /**
+   * How far below the middle of a planet of radius `r` the ship comes on the lowest of its orbits, px (Rocket writes it: core/orbit orbitDrop; nothing before
+   * the rocket is there, and with no orbit there is nothing to keep clear). The planet's track ends where that is clear of the corner button.
+   */
+  drop: (_r: number): number => 0,
   /** How many obstacle slots `moonAt` answers for (0 while the moons are hidden, hidden by --target-moons, or still folded into the planet): slot i is moon i; slot MOONS.length + i is
    * the cloud of debris from moon i when it has been clicked (radius 0 when there is none, so the rocket's planner skips it). */
   moonN: 0,
@@ -124,7 +134,73 @@ const ORBIT_PER_SPIN = 0.1, ORBIT_BOOST = 0.72, ORBIT_KNEE = 40;
 /** Nearer moons are bigger by up to this share, and far ones paler: opacity from FAR_OP (far) to 1 (near). */
 const NEAR_SCALE = 0.33, FAR_OP = 0.62;
 
-export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
+/**
+ * The section marks: one short dash at the window's right edge for each heading of the page, at the height the planet has when that heading is at
+ * the top of the window, so the planet's lane reads as a ruler of the page: the planet passes a dash as its heading passes the top. Held in the hand
+ * (a drag), the planet also gets a small label beside it with the name of the section the reader would land in. Plain DOM, written when the page is
+ * measured again (never in the frame) and when the reader crosses into another section (the scroll event).
+ */
+/** The headings a page is marked by, unless the host passes its own selector. */
+export const MARKS_SEL = 'h2, [data-rocket-mark]';
+/** The most dashes drawn (a longer page keeps every so-many-th heading), the most headings read for the label's names, and the least room between two dashes (px). */
+export const MARKS_MAX = 24, MARKS_READ = 240, MARK_GAP = 4;
+/** How far a heading may still be below the window's top and count as reached (px: scroll positions are not whole numbers on every screen). */
+const MARK_SLACK = 2;
+/** The room between the label and the moons' reach, and the room it keeps from the window's left edge (px). */
+const LABEL_GAP = 10, LABEL_EDGE = 12;
+/**
+ * What the planet's height is taken from: its resting radius, the line its track ends above, the lowest its middle may stand for the ship's orbits to stay
+ * clear of the corner button (`rest`: Infinity where nothing asks for that), and the approach (off, or from `far` to `near` along `curve`, never past `cap`).
+ */
+export type MarkTrack = { r: number; bottom: number; rest: number; appr: boolean; far: number; near: number; curve: number; cap: number };
+/** How near the planet has come at scroll progress `p` (1 = its resting size): the frame's own rule, settled. */
+export const markAppr = (p: number, t: MarkTrack) => (t.appr ? Math.min(t.far + (t.near - t.far) * ((1 - t.curve) * p + t.curve * p ** 2.4), t.cap) : 1);
+/** The height (window px) the planet's centre settles at with the page at scroll progress `p`: the same progress-to-height rule the frame and the drag use. */
+export function markY(p: number, t: MarkTrack) {
+  const a = markAppr(p, t), top = HEADROOM + t.r * a, end = Math.max(top, Math.min(t.bottom - t.r * a, t.rest));
+  return top + p * (end - top);
+}
+/** Which of `n` things stand when only `max` are kept: spread evenly through them, the first always. */
+export function thinMarks(n: number, max: number) {
+  const out: number[] = [];
+  if (n <= max) { for (let i = 0; i < n; i++) out.push(i); return out; }
+  for (let k = 0; k < max; k++) out.push(Math.floor((k * n) / max));
+  return out;
+}
+/** A dash: the heading it is named for and goes to (`i`), the first heading it stands for (`from`: every heading from there to the next dash's is under it), its scroll progress and its height. */
+export type MarkDash = { i: number; from: number; p: number; y: number };
+/**
+ * The dashes for headings at `offsets` (px from the top of the page, in order) on a page that scrolls `scrollMax` px: at most `max` of them, each at the
+ * height of the scroll progress that brings its heading to the top (a heading the page's end comes before stays at the end). Two that would come closer
+ * than `gap` px are one dash: the earlier heading's, but at the page's end the last one's (the end of the page is its last section).
+ */
+export function markHeights(offsets: readonly number[], scrollMax: number, t: MarkTrack, max = MARKS_MAX, gap = MARK_GAP) {
+  const out: MarkDash[] = [];
+  for (const i of thinMarks(offsets.length, max)) {
+    const p = clamp(offsets[i] / Math.max(1, scrollMax), 0, 1), y = markY(p, t), prev = out[out.length - 1];
+    if (prev && y - prev.y < gap) { if (p >= 1) { prev.i = i; prev.p = p; prev.y = y; } continue; }
+    out.push({ i, from: i, p, y });
+  }
+  return out;
+}
+/**
+ * How far below the window's top a heading already counts as reached, px: `share` of the window's height (a reader who lets go with a heading in the top
+ * of the window has landed in its section, not in the tail of the one before), but never so far that the planet's disc has not yet come to that heading's dash.
+ */
+export function markLead(share: number, vh: number, scrollMax: number, t: MarkTrack) {
+  return Math.max(0, Math.min(share * vh, (t.r * scrollMax) / Math.max(1, markY(1, t) - markY(0, t))));
+}
+/** The heading the reader is in with the page scrolled to `top`: the last one within `lead` px of the window's top or above it (or that the page's end has come to), -1 above the first. */
+export function markNow(offsets: readonly number[], top: number, scrollMax: number, lead = 0) {
+  let lo = 0, hi = offsets.length - 1, at = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (Math.min(offsets[mid] - lead, scrollMax) <= top + MARK_SLACK) { at = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return at;
+}
+
+export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = MARKS_SEL }: {
   /** The current route: the target is re-measured when the page changes. */
   pathname: string;
   /** The pill the planet stays clear of. */
@@ -133,12 +209,17 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
   resnapEvent?: string;
   /** The host's own overlays (a selector) that the star field clears no space round. */
   ignore?: string;
+  /** The headings the planet's lane is marked by (a selector; '' for none). Read once. */
+  marks?: string;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const glHostRef = useRef<HTMLDivElement>(null);
   const update = useRef<(() => void) | null>(null);
   const host = useRef({ pill: anchors.pill, resnapEvent, ignore });
+  const marksRef = useRef<HTMLDivElement>(null);
+  const labelRef = useRef<HTMLDivElement>(null);
+  const marksSel = useRef(marks);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: pathname is the trigger: the target is re-measured when the page changes
   useEffect(() => { update.current?.(); }, [pathname]);
@@ -196,14 +277,24 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
     const scr = MOONS.map(() => ({ x: 0, y: 0, r: 0, wz: 0, ok: false }));
     let aim = -1, lock = 0, swallowUntil = 0;
     // Tuned values (CSS custom properties) and the geometry, refreshed on resize, page change and the events that change them (the pill, the host's resnap event), not every frame.
-    const cfg = { size: 92, show: 0.4, follow: 9, spin: 3, gain: 1, inMs: 700, outMs: 450, drift: 3, driftSpeed: 1, scale: 0.03, moons: 1, moonSize: 9, orbitIn: 60, orbitOut: 92, tilt: 26, orbitK: 1, churn: 1, blastN: 16, blastForce: 1, reform: 12, gl: 1, light: 35, ringTilt: 15, ringContrast: 1, toon: 3, persp: 1, tiltOn: 1, termOn: 1, shadowOn: 1, limbOn: 1, glintOn: 1, appr: 1, apprNear: 1.7, apprFar: 1, apprCurve: 0.5 };
-    let geo = { r: 32, cx: 0, cw: 0, col: 0, slideD: 0, top: 0, end: 0, top0: 0, end0: 0, bottom: 0, ey: 60 };
+    const cfg = { size: 92, show: 0.4, follow: 9, spin: 3, gain: 1, inMs: 700, outMs: 450, drift: 3, driftSpeed: 1, scale: 0.03, moons: 1, moonSize: 9, orbitIn: 60, orbitOut: 92, tilt: 26, orbitK: 1, churn: 1, blastN: 16, blastForce: 1, reform: 12, gl: 1, light: 35, ringTilt: 15, ringContrast: 1, toon: 3, persp: 1, tiltOn: 1, termOn: 1, shadowOn: 1, limbOn: 1, glintOn: 1, appr: 1, apprNear: 1.7, apprFar: 1, apprCurve: 0.5, clear: 6 };
+    let geo = { r: 32, cx: 0, cw: 0, col: 0, slideD: 0, top: 0, end: 0, top0: 0, end0: 0, bottom: 0, ey: 60, floor: Infinity, rMost: 32 };
+    // Where the track ends for the ship's orbits to stay out of the corner button (`restsAt`), and what that was worked out for: the layout, and the rocket's own measure.
+    let keep = Infinity, keepFor: typeof geo | null = null, keepBy: ((r: number) => number) | null = null;
+    /** The lowest the planet's middle may stand on a flight with a booster (the only kind that goes into orbit): worked out again only when the layout or the rocket has changed. */
+    const restsAt = () => {
+      if (!scrollTarget.arcs) return Infinity;
+      if (keepFor !== geo || keepBy !== scrollTarget.drop) { keepFor = geo; keepBy = scrollTarget.drop; const drop = keepBy(geo.rMost); keep = drop > 0 ? geo.floor - drop : Infinity; }
+      return keep;
+    };
     // Approach on scroll: the planet's nearness S (1 = its resting size) follows the scroll progress pS through the same follow spring as its height; the bottom of the page is its closest point.
     let pS = -1, pV = 0, appr = 1, apprMax = 1;
     // The day: the planet's light follows the reader down the page (assets/planet-day). Its values (the angle, the ring's shadow, the morning's paleness) ease
     // straight to those of the place the reader is now at, so a jump is a small turn of the light, never a pop and never a sweep through the whole day.
     // `dayPin`, `dayFloor`, `dayDawn`, `dayLiftK` and `daySoftK` are the dev hook's (window.__day): a held progress, and the limits that keep the planet light beside the text.
     const sky = { ...SKY };
+    // The planet's line work (planet3d): the ink line round its edge and how solid the near ring is over the disc, each 0 to 1 (0: as it was drawn without).
+    const lineWork = { line: 0.6, ringSolid: 0.7 };
     let dayPin: number | null = null, dayFloor = DAY_FLOOR, dayDawn = DAY_DAWN, dayLiftK = DAY_LIFT, daySoftK = DAY_SOFT, dayDeg = 35, dayRing = 1, dayMorn = 0;
     const readCfg = () => {
       const cs = getComputedStyle(docEl);
@@ -238,6 +329,8 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       const sw = (n: string) => (num(n, 1) >= 0.5 ? 1 : 0);
       cfg.persp = sw('--target-3d-persp'); cfg.tiltOn = sw('--target-3d-tilt'); cfg.termOn = sw('--target-3d-term');
       cfg.shadowOn = sw('--target-3d-shadow'); cfg.limbOn = sw('--target-3d-limb'); cfg.glintOn = sw('--target-3d-glint');
+      cfg.clear = clamp(num('--target-orbit-clear', 6), 0, 80);
+      lineWork.line = clamp(num('--target-3d-line', 0.6), 0, 1); lineWork.ringSolid = clamp(num('--target-ring-solid', 0.7), 0, 1);
       cfg.appr = sw('--target-approach'); cfg.apprNear = clamp(num('--target-approach-near', 1.7), 1, 2.5); cfg.apprFar = clamp(num('--target-approach-far', 1), 0.6, 1.5); cfg.apprCurve = clamp(num('--target-approach-curve', 0.5), 0, 1);
     };
     // The planet's centre sits (100 - show)% of its diameter past the window's edge. Its track runs a margin plus a radius in from the
@@ -249,13 +342,18 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       // The most it can grow (approach on scroll): never wider than 15% of the window.
       apprMax = cfg.appr ? Math.max(1, Math.min(Math.max(cfg.apprNear, cfg.apprFar), (0.15 * cw) / cfg.size)) : 1;
       const left = cx - REACH * r * apprMax;
-      let bottom = vh - MARGIN;
+      let bottom = vh - MARGIN, floor = Infinity;
       const pill = document.querySelector(host.current.pill);
       if (pill) {
         const p = pill.getBoundingClientRect();
         // The rocket and its tower stand on the pill's top edge (--rocket-stand-room, set by the stylesheet: the room above the pill they take) and are kept clear too.
         const room = parseFloat(getComputedStyle(pill).getPropertyValue('--rocket-stand-room')) || 0;
-        if (p.width > 0 && p.right > left - 8) bottom = Math.min(bottom, p.top - 8 - room);
+        if (p.width > 0 && p.right > left - 8) {
+          bottom = Math.min(bottom, p.top - 8 - room);
+          // The ship's orbits come lower than the planet does (the one up over the poles nearly a radius lower): the track also ends where the lowest of them, on
+          // the planet at its biggest (its closest approach, swollen, spun up by a scroll), stays --target-orbit-clear px above the pill's top edge (`restsAt`).
+          floor = p.top - cfg.clear;
+        }
       }
       // The column is only as wide as the drawing's reach (with room for the drift and the swell) and clips it at the window's edge.
       const sway = (1 + BOOST_AMP) * (cfg.drift + REACH * r * apprMax * cfg.scale) + 8;
@@ -263,7 +361,8 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       const slideD = Math.ceil(cw - left + sway) + 2;
       const moonsOut = cfg.moons || moonOn > 0.001;
       // The 3D canvas covers only the column, and as tall as the planet's reach (ring, or the moons' orbits when they are out).
-      geo = { r, cx, cw, col: moonsOut ? Math.max(slideD, Math.ceil(ORBIT_MAX * (cfg.size / DRAWN) * apprMax + MOON_ROOM + sway - (cx - cw))) : slideD, slideD, top: HEADROOM + r * appr, end: Math.max(HEADROOM + r * appr, bottom - r * appr), top0: HEADROOM + r, end0: Math.max(HEADROOM + r, bottom - r), bottom, ey: 0 };
+      geo = { r, cx, cw, col: moonsOut ? Math.max(slideD, Math.ceil(ORBIT_MAX * (cfg.size / DRAWN) * apprMax + MOON_ROOM + sway - (cx - cw))) : slideD, slideD, top: HEADROOM + r * appr, end: Math.max(HEADROOM + r * appr, bottom - r * appr), top0: HEADROOM + r, end0: Math.max(HEADROOM + r, bottom - r), bottom, ey: 0, floor, rMost: r * apprMax * (1 + (1 + BOOST_AMP) * cfg.scale) };
+      geo.end = Math.max(geo.top, Math.min(geo.end, restsAt()));
       // The 3D strip: a fixed canvas down the window's right edge, full height (planet column, rocket lane, pad).
       const stripW = Math.min(cw, STRIP_W);
       glHost.style.width = `${stripW}px`;
@@ -275,6 +374,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       if (gl) gl.resize(stripW, vh, cw - stripW);
       if (cfg.gl && !gl && !glLoading && !glFailed && mq.matches) loadGL();
       if (gl && cfg.gl) refreshPalette();
+      layMarks();
     };
     // Where the scroll position puts the centre.
     const goal = () => {
@@ -378,17 +478,18 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
         const b = blasts[i];
         if (!b) continue;
         const age = glT - b.t0;
+        // (with its moons gathered in the planet has nothing round it: by then the pieces have gone in with them, down to nothing, `keep` in moonBlast)
         if (moonK < 0.002 || moonLife(b, age, lifeO)) { blasts[i] = null; continue; }
         any = true;
         fx.moonS[i] = lifeO.s; fx.moonA[i] = lifeO.a; fx.counts[i] = b.n;
-        if (flashAt(b, age, flO)) { const o = i * 5; fx.flash[o] = b.ox; fx.flash[o + 1] = b.oy; fx.flash[o + 2] = b.oz; fx.flash[o + 3] = b.r * flO.k; fx.flash[o + 4] = flO.a; }
+        if (flashAt(b, age, flO, moonK)) { const o = i * 5; fx.flash[o] = b.ox; fx.flash[o + 1] = b.oy; fx.flash[o + 2] = b.oz; fx.flash[o + 3] = b.r * flO.k; fx.flash[o + 4] = flO.a; }
         for (const sh of b.shards) {
-          if (!shardAt(sh, age, shO)) continue;
+          if (!shardAt(sh, age, shO, moonK)) continue;
           const o = fx.shardN++ * SHARD_STRIDE;
           fx.shards[o] = i; fx.shards[o + 1] = sh.k; fx.shards[o + 2] = shO.x; fx.shards[o + 3] = shO.y; fx.shards[o + 4] = shO.z;
           fx.shards[o + 5] = shO.q[0]; fx.shards[o + 6] = shO.q[1]; fx.shards[o + 7] = shO.q[2]; fx.shards[o + 8] = shO.q[3]; fx.shards[o + 9] = shO.s; fx.shards[o + 10] = shO.a;
         }
-        const da = dustAlpha(b, age);
+        const da = dustAlpha(b, age, moonK);
         if (da > 0.003) {
           const loose = dustLoose(b, age);
           for (const g of b.dust) {
@@ -469,6 +570,119 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       phase: (i: number) => th[i],
     };
 
+    // ---- section marks ----
+    // Measured and written with the layout (resize, page change, the body's size, the pill, the host's event): the headings' places are read first, then the
+    // dashes are written, and only where one has moved. The scroll event keeps the current one and, in the hand, the label; the frame does neither.
+    const marksEl = marksRef.current, labelEl = labelRef.current;
+    const mk = {
+      /** 0 none, 1 dashes, 2 dashes and the label in the hand; the dash's length, px; how far below the window's top a heading counts as reached, px. */
+      mode: 0, len: 10, lead: 0,
+      /** The headings read, where each reaches the window's top (px of scroll), and how far the page scrolls. */
+      heads: [] as Element[], at: [] as number[], max: 1,
+      /** The dashes: the heading each stands for, its height and its element; `dashOf[i]` is the dash heading i falls under. */
+      dash: [] as MarkDash[], els: [] as HTMLElement[], dashOf: [] as number[],
+      /** The heading and the dash the reader is at (-1: above the first), and what was last written. */
+      now: -1, lit: -1, key: '', room: -1,
+      /** How often the marks have been measured (the dev hook reports it: it must stay a handful a page, never a count of frames). */
+      lays: 0,
+      track: { r: 46, bottom: 0, rest: Infinity, appr: true, far: 1, near: 1.7, curve: 0.5, cap: 1.7 } as MarkTrack,
+    };
+    const markName = (i: number) => { const h = mk.heads[i]; return h ? (h.getAttribute('data-rocket-mark') || h.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80) : ''; };
+    /** The label beside the planet, for the page as it is scrolled now: level with where the planet settles, its right edge clear of the moons' reach there. */
+    const placeLabel = () => {
+      if (!labelEl || mk.mode < 2 || mk.now < 0) return;
+      const p = clamp(scrollY / mk.max, 0, 1), a = markAppr(p, mk.track);
+      const reach = (cfg.moons ? CAP1 * (cfg.size / DRAWN) * a + MOON_ROOM : REACH * geo.r * a) + cfg.drift * (1 + BOOST_AMP);
+      const x = Math.max(LABEL_EDGE, geo.cx - reach - LABEL_GAP);
+      const room = Math.round(Math.max(0, x - LABEL_EDGE));
+      if (room !== mk.room) { mk.room = room; labelEl.style.maxWidth = `${room}px`; }
+      labelEl.style.transform = `translate3d(${x.toFixed(1)}px, ${markY(p, mk.track).toFixed(1)}px, 0) translate(-100%, -50%)`;
+    };
+    /** The section the reader is in: its dash is the dark one, and the label names it. Writes only when it changes. */
+    const markScroll = () => {
+      if (!mk.at.length) return;
+      // (where the planet's track ends can change with no layout: the rocket comes in late with its orbit's measure, or leaves. The dashes are laid again then.)
+      if (restsAt() !== mk.track.rest) { layMarks(); return; }
+      const now = markNow(mk.at, scrollY, mk.max, mk.lead);
+      if (now !== mk.now) {
+        mk.now = now;
+        const lit = now < 0 ? -1 : mk.dashOf[now];
+        if (lit !== mk.lit) { mk.els[mk.lit]?.removeAttribute('data-now'); mk.els[lit]?.setAttribute('data-now', ''); mk.lit = lit; }
+        // (the name goes in an attribute the stylesheet draws, not in a text node: the star field keeps clear of the page's text, and this is not the page's text)
+        if (labelEl && mk.mode === 2) {
+          const name = markName(now);
+          if (labelEl.dataset.name !== name) labelEl.dataset.name = name;
+          labelEl.dataset.on = name ? '1' : '0';
+        }
+      }
+      if (scrollTarget.dragging) placeLabel();
+    };
+    const layMarks = () => {
+      if (!marksEl || !labelEl) return;
+      mk.lays++;
+      // Reads first: the tuned values, how far the page scrolls, and each heading's place on it.
+      const cs = getComputedStyle(docEl);
+      const m = parseFloat(cs.getPropertyValue('--target-marks')), l = parseFloat(cs.getPropertyValue('--target-mark-len')), ld = parseFloat(cs.getPropertyValue('--target-mark-lead'));
+      const sel = marksSel.current, max = docEl.scrollHeight - innerHeight;
+      mk.mode = !sel || !mq.matches || max <= 4 ? 0 : Number.isFinite(m) ? clamp(Math.round(m), 0, 2) : 2;
+      mk.len = Number.isFinite(l) ? clamp(l, 2, 40) : 10;
+      mk.max = Math.max(1, max);
+      const heads: Element[] = [], at: number[] = [];
+      if (mk.mode) {
+        let found: Element[] = [];
+        try { found = Array.from(document.querySelectorAll(sel)); } catch { /* a selector the browser cannot read: no marks */ }
+        const top0 = scrollY, read: { el: Element; at: number }[] = [];
+        for (const i of thinMarks(found.length, MARKS_READ)) {
+          const el = found[i], b = el.getBoundingClientRect();
+          if (b.width === 0 && b.height === 0) continue; // not on the page (display: none)
+          // (the heading's own scroll-margin-top is where a jump to it stops: that is its place)
+          read.push({ el, at: Math.max(0, b.top + top0 - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0)) });
+        }
+        read.sort((a, b) => a.at - b.at);
+        for (const r of read) { heads.push(r.el); at.push(r.at); }
+      }
+      mk.heads = heads; mk.at = at;
+      mk.track.r = geo.r; mk.track.bottom = geo.bottom; mk.track.rest = restsAt(); mk.track.appr = !!cfg.appr; mk.track.far = cfg.apprFar; mk.track.near = cfg.apprNear; mk.track.curve = cfg.apprCurve;
+      mk.track.cap = Math.max(1, (0.15 * geo.cw) / cfg.size);
+      mk.dash = markHeights(at, mk.max, mk.track);
+      mk.lead = markLead(Number.isFinite(ld) ? clamp(ld, 0, 0.5) : 0.25, innerHeight, mk.max, mk.track);
+      // Writes: only when a dash has moved, come or gone.
+      let key = `${mk.mode}|${mk.len}`;
+      for (const d of mk.dash) key += `|${d.i}:${Math.round(d.y)}`;
+      if (key !== mk.key) {
+        mk.key = key;
+        marksEl.dataset.marks = String(mk.mode);
+        marksEl.style.setProperty('--mark-len', `${mk.len}px`);
+        for (let k = 0; k < mk.dash.length; k++) {
+          let el = mk.els[k];
+          if (!el) { el = mk.els[k] = document.createElement('div'); el.className = 'scroll-target__mark'; marksEl.appendChild(el); }
+          el.hidden = false;
+          el.style.top = `${Math.round(mk.dash[k].y)}px`; // (whole px: every dash is drawn alike)
+          el.title = markName(mk.dash[k].i);
+          el.removeAttribute('data-now');
+        }
+        for (let k = mk.dash.length; k < mk.els.length; k++) mk.els[k].hidden = true;
+        mk.lit = -1;
+      }
+      mk.dashOf.length = 0;
+      for (let i = 0, k = -1; i < at.length; i++) { while (k + 1 < mk.dash.length && mk.dash[k + 1].from <= i) k++; mk.dashOf.push(k); }
+      mk.now = -2; // (looked up again against the new places)
+      if (mk.mode < 2) { labelEl.dataset.on = '0'; labelEl.dataset.name = ''; }
+      if (at.length) markScroll(); else { mk.now = -1; labelEl.dataset.on = '0'; }
+    };
+    /** A click on a dash takes the reader to its heading (the heading's own scroll-margin is kept). */
+    const onMarkClick = (e: MouseEvent) => {
+      const d = mk.dash[mk.els.indexOf(e.target as HTMLElement)];
+      if (d) mk.heads[d.i]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    /** The planet has just been taken in the hand: the label comes up where the planet is. */
+    const onMarkGrab = () => { if (scrollTarget.dragging) placeLabel(); };
+    // Dev hook for checks: the dashes as laid out, the section the reader is in, and where the planet is drawn.
+    if (process.env.NODE_ENV !== 'production') (window as unknown as { __marks?: unknown }).__marks = () => ({
+      mode: mk.mode, len: mk.len, lead: mk.lead, lays: mk.lays, heads: mk.at.length, now: mk.now, lit: mk.lit, name: markName(mk.now), scrollMax: mk.max,
+      dashes: mk.dash.map((d) => ({ i: d.i, from: d.from, p: d.p, y: d.y, at: mk.at[d.i], name: markName(d.i) })), planetY: scrollTarget.pos.cy,
+    });
+
     // Its own clock, slowed with the rocket's by the debug time scale (window.__rocketTimeScale), so frames can be held for captures.
     let clock = 0;
     const tick = (frameT: number) => {
@@ -546,7 +760,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       pS = clamp(pS, 0, 1);
       const pc = (1 - cfg.apprCurve) * pS + cfg.apprCurve * Math.pow(pS, 2.4);
       appr = cfg.appr ? Math.min(cfg.apprFar + (cfg.apprNear - cfg.apprFar) * pc, Math.max(1, (0.15 * docEl.clientWidth) / cfg.size)) : 1;
-      geo.top = HEADROOM + geo.r * appr; geo.end = Math.max(geo.top, geo.bottom - geo.r * appr);
+      geo.top = HEADROOM + geo.r * appr; geo.end = Math.max(geo.top, Math.min(geo.bottom - geo.r * appr, restsAt()));
       // The crop at the window's edge stays in proportion as it grows.
       const dx = cfg.drift * wide * (MIX_A * Math.sin(ua) + MIX_B * Math.sin(ub)) + (1 - appr) * (cfg.size * cfg.show - geo.r);
       const sc = (1 + cfg.scale * wide * (MIX_A * Math.cos(ua) + MIX_B * Math.cos(ub))) * appr;
@@ -572,6 +786,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       scrollTarget.gl = glOn ? gl : null;
       glHost.dataset.gl = glOn ? '1' : '0';
       node.dataset.show = shown ? '1' : '0';
+      scrollTarget.holds = shown && gather < 0.999;
       // The grab zone is live only while the planet is on show and not heading out (the stylesheet's .target__hit takes pointer-events from this).
       scrollTarget.ready = shown && slideTo === 1 && nearK === 1;
       node.dataset.grab = scrollTarget.ready ? '1' : '0';
@@ -614,6 +829,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
             fx: broken ? fx : undefined,
             dayLight: dayDeg, ringShade: dayRing, pale: DAY_PALE * dayMorn, soft: daySoftK * dayMorn, lift: dayLiftK * dayLift(dayDeg, sky.day, dayFloor),
             moonCast: sky.moonShadow, echo: sky.echo,
+            line: lineWork.line, ringSolid: lineWork.ringSolid,
           });
         } else {
           for (let i = 0; i < blasts.length; i++) blasts[i] = null;
@@ -734,6 +950,10 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
     hit.addEventListener('pointermove', onMove);
     hit.addEventListener('pointerup', onUp);
     hit.addEventListener('pointercancel', onUp);
+    // (after the planet's own listeners: the grab has begun by the time the label is placed)
+    addEventListener('scroll', markScroll, { passive: true });
+    hit.addEventListener('pointerdown', onMarkGrab);
+    marksEl?.addEventListener('click', onMarkClick);
     // Mounted with the rocket already up (it outlives page changes, but a remount can still land mid-flight): the planet is in place at once.
     if (scrollTarget.flying) slide = slideTo = 1;
     layout();
@@ -754,6 +974,12 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
     return () => {
       update.current = null;
       dead = true;
+      removeEventListener('scroll', markScroll);
+      hit.removeEventListener('pointerdown', onMarkGrab);
+      marksEl?.removeEventListener('click', onMarkClick);
+      marksEl?.replaceChildren();
+      if (labelEl) { labelEl.dataset.name = ''; labelEl.dataset.on = '0'; }
+      delete (window as unknown as { __marks?: unknown }).__marks;
       removeEventListener('pointermove', onPtrMove, true);
       removeEventListener('pointerdown', onMoonDown, true);
       removeEventListener('click', onMoonClick, true);
@@ -764,7 +990,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
       delete (window as unknown as { __day?: unknown }).__day;
       stars?.dispose(); stars = null;
       gl?.dispose(); gl = null; scrollTarget.gl = null;
-      scrollTarget.on = false; scrollTarget.shown = false; scrollTarget.ready = false; scrollTarget.dragging = false; scrollTarget.moonN = 0;
+      scrollTarget.on = false; scrollTarget.shown = false; scrollTarget.holds = false; scrollTarget.ready = false; scrollTarget.dragging = false; scrollTarget.moonN = 0;
       ro.disconnect();
       bodyMo.disconnect(); pillMo.disconnect(); pillRo.disconnect();
       pillEl?.removeEventListener('transitionend', onPillGlide); pillEl?.removeEventListener('transitioncancel', onPillGlide);
@@ -787,6 +1013,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
     <>
     <div ref={glHostRef} className="scroll-target__glhost" data-gl="0" aria-hidden="true" />
     <div ref={el} className="scroll-target" data-show="0" data-grab="0" aria-hidden="true">
+      <div ref={marksRef} className="scroll-target__marks" data-marks="0" />
       <div ref={body} className="scroll-target__body">
         <svg viewBox="-80 -80 160 160" focusable="false"><TargetPlanet /></svg>
       </div>
@@ -794,6 +1021,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore }: {
         <div key={m.seed} className="scroll-target__moon" data-far="0"><svg viewBox="-10 -10 20 20" focusable="false"><TargetMoon seed={m.seed} /></svg></div>
       ))}
     </div>
+    <div ref={labelRef} className="scroll-target__label" data-on="0" aria-hidden="true" />
     </>
   );
 }

@@ -77,6 +77,22 @@ export function bowOut(q: number, early: number) {
 }
 
 /**
+ * The widest sideways bow, px, that keeps the ship right of `wall` all the way: it is steered from `x0`, going `v0` px/s, to be at `x1` going `v1` after `T` s, and
+ * the bow (bowOut, widest as soon as `early` has it) is laid over that toward the left. Without this a wide bow in a tall window ran the ship along the edge of the
+ * canvas it is drawn in, which stopped it dead sideways. Never less than 0.
+ */
+export function bowRoom(x0: number, v0: number, x1: number, v1: number, T: number, early: number, wall: number) {
+  const n = 2 + 2 * early, a = 2 / (2 + n), k = 1 / (a * a * (1 - a) ** n);
+  let room = Number.POSITIVE_INFINITY;
+  for (let i = 1; i < 24; i++) {
+    const q = i / 24, at = k * q * q * (1 - q) ** n;
+    const x = x0 + v0 * T * q * (1 - q) * (1 - q) + (x1 - x0) * q * q * (3 - 2 * q) - v1 * T * q * q * (1 - q);
+    if (at > 0.02) room = Math.min(room, (x - wall) / at);
+  }
+  return Math.max(0, room);
+}
+
+/**
  * The way from parting (`y0`, climbing at `v`) to the planet's place `y`: how long it takes, and how far it bows up. With the planet low it still
  * goes over the top of a full arc and comes down to meet it; with the planet high it goes straight there.
  */

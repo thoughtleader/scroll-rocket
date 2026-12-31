@@ -7,7 +7,7 @@ import { createMind, createShip, createWorld } from '../src/core/state';
 function launch() {
   const ship = createShip(), world = createWorld(900, 1440, 4000), time = { clock: 0 };
   world.dims.pad = { x: 1408, y: 790, g: 20, ok: true };
-  const sky = { on: false, left: 1440, y: 100, moonN: 0, stow: { busy: false, req: false } } as unknown as Parameters<typeof createGeometry>[0]['sky'];
+  const sky = { on: false, left: 1440, y: 100, moonN: 0, glLeft: 1140, stow: { busy: false, req: false } } as unknown as Parameters<typeof createGeometry>[0]['sky'];
   const geo = createGeometry({ ship, world, sky, booster: () => true, stacked: () => true });
   const seq = { s: { stacked: true, booster: true }, send: () => true } as unknown as Parameters<typeof createPhysics>[0]['seq'];
   const phys = createPhysics({ ship, world, mind: createMind(), sky, geo, time, now: () => time.clock, seq, burst: () => {} });

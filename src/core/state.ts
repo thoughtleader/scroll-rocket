@@ -98,7 +98,8 @@ export const createShip = () => ({
   // The way up with a booster (core/arc): how far along (1: over, or none), when the booster parted (clock ms, -1 not yet), how long the rest takes (s) and the share of that gone by.
   orbit: createOrbit(), shown: 1, homeSize: 1, // round the planet (core/orbit); its size as last drawn, whatever its depth, and as it was when it left for home
   // (`from`: how far along it was when the booster parted, where that was short of the usual place: the rest of the way starts there)
-  arc: { s: 1, t0: -1, T: 0, q: 0, up: 0, out: 0, low: 0, from: 0 },
+  // (`pace`: the share of its planned pace it flies that way at, 1 or less: where the plan would have it faster than it may go, the way takes longer instead)
+  arc: { s: 1, t0: -1, T: 0, q: 0, up: 0, out: 0, low: 0, from: 0, pace: 1 },
 });
 export type Ship = ReturnType<typeof createShip>;
 
@@ -135,8 +136,8 @@ export const gear = {
   jobs: 1, miss: 30,
   /** Dev checks: the gear to bring out next (1 dish, 2 probe, 3 arm), a panel to be set at the start of its pass whatever is about, and how that pass ends (0 by chance, 1 caught, 2 missed). */
   force: 0, staged: false, fate: 0 as 0 | 1 | 2,
-  /** The satellite that shows a white pulse (-1: none) and how white, 0 to 1. */
-  lit: -1, white: 0,
+  /** The satellite that shows a white pulse (-1: none) and how white, 0 to 1; and how many times the pack's time each of a relay's lights is held at its full. */
+  lit: -1, white: 0, hold: 4,
   /**
    * The panel: `on` 0 none, 1 offered (still piece `i` of the swarm), 2 taken out of the swarm and moved by the ship, 3 let go, to be a piece of the swarm again.
    * Offered or let go: where it is from the planet's middle and how fast it passes the ship, px and px/s as the swarm has them. Taken: where it is in the planet's

@@ -10,7 +10,7 @@ const RCS = 'color-mix(in oklab, var(--ink) 14%, var(--paper))';
 /** What a booster's engines blow off a flooded pad. */
 const STEAM = 'color-mix(in oklab, var(--ink) 17%, var(--paper))';
 /** A flake of frost off the steel: white, with a grey rim so that it shows on the paper as well as on the hull. */
-const FROST = 'radial-gradient(circle, #fff 42%, color-mix(in oklab, var(--muted) 72%, var(--paper)) 64%)';
+export const FROST = 'radial-gradient(circle, #fff 42%, color-mix(in oklab, var(--muted) 72%, var(--paper)) 64%)';
 /** A flake's width as a share of a puff's (7 px), and how long it lasts for each ms the drawing gives it (a puff fades all its life, so it is gone to the eye well before its end). */
 const FLAKE = 0.3, FLAKE_LAST = 1.4;
 
