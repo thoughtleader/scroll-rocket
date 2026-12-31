@@ -87,8 +87,8 @@ describe('the ship’s landing burn', () => {
   it('reads both falls from the tune: clamped, and the booster’s path is told its own', () => {
     const world = {} as Tuned, was = fallLook.gather;
     readTune((_, d) => d, world);
-    expect([world.tune.burnDrop, world.tune.boosterFall]).toEqual([1.6, 1]);
-    expect(fallLook.gather).toBe(1);
+    expect([world.tune.burnDrop, world.tune.boosterFall]).toEqual([1.6, 0.5]);
+    expect(fallLook.gather).toBe(0.5);
     readTune((name, d) => (name === '--rocket-burn-drop' ? 0.2 : name === '--rocket-booster-fall' ? 0 : d), world);
     expect(world.tune.burnDrop).toBe(1);
     expect(fallLook.gather).toBe(0);

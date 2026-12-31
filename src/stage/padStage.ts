@@ -1,3 +1,4 @@
+/// <reference path="../env.d.ts" />
 /**
  * The pad's stage: it makes the pad sequencer (core/pad.ts, the only source of truth) and draws what it says on the art
  * (RocketArt PadBack and friends, found by data-pad) with Web Animations of transform and opacity, finite, no frame loop. The
@@ -263,7 +264,7 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
   const onScroll = () => { if (scrollY > 0 && host.s.work === 'delivery') host.send({ type: 'launchWanted' }); };
   addEventListener('scroll', onScroll, { passive: true });
   document.addEventListener('visibilitychange', onHidden);
-  watchWear(host, root);
+  const stopWear = watchWear(host, root);
   settle();
   // Dev checks: let the hose go (or put it back) by hand, and read where it is.
   if (process.env.NODE_ENV !== 'production') (window as unknown as { __umbilical?: unknown }).__umbilical = {
@@ -297,6 +298,7 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
       document.removeEventListener('visibilitychange', onHidden);
       stopTimers();
       hoseOff();
+      stopWear();
       delete (window as unknown as { __umbilical?: unknown }).__umbilical;
       delete (window as unknown as { __truck?: unknown }).__truck;
       veh = stop(veh);

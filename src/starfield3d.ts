@@ -278,7 +278,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
   let W = 0, H = 0, vw = 0, dpr = 0;
   let wP = 0, wR = 0;                 // how present the planet's and the rocket's fields are (eased)
   let burn = 0;                       // the rocket's burn, smoothed
-  let lastNow = 0, clock = 0, lastFrame = 0;
+  let lastNow = 0, clock = 0;
   let dead = false, raf = 0, cfgT = 0, ctxLost = false;
   let pin: number | null = null;      // debug: hold the clock
   let force = false;                  // debug: treat the planet as present (the rocket need not be flying)
@@ -463,7 +463,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
     burn += (burnT - burn) * (reduce ? 1 : 1 - Math.exp(-dt / 0.12));
     if (reduce) burn = 0;
 
-    if (wP === 0 && wR === 0 && planetWant === 0 && rocketWant === 0) { canvas.style.visibility = 'hidden'; lastFrame = 0; if (reduce) drawnLook = lookKey(); return; } // asleep until the wake-up check sees the planet again
+    if (wP === 0 && wR === 0 && planetWant === 0 && rocketWant === 0) { canvas.style.visibility = 'hidden'; if (reduce) drawnLook = lookKey(); return; } // asleep until the wake-up check sees the planet again
     canvas.style.visibility = 'visible';
     if (W === 0) resize();
 
@@ -630,13 +630,19 @@ export function mountStarfield(ignore?: string): Starfield | null {
   };
 
   const wake = () => { if (!raf && !dead && !ctxLost) { lastNow = 0; raf = requestAnimationFrame(step); } };
-  const onResize = () => { resize(); wake(); };
-  const onScroll = () => { if (reduceMQ.matches) return; if (!raf) wake(); };
-  // The slow check: wake the loop when the planet comes up, refresh the page's rects, read the config. No timer runs for it in a hidden tab; with
-  // motion reduced it stays, since the still frame is drawn again from here.
-  let slow: ReturnType<typeof setInterval> | undefined;
-  const slowSet = () => { if (document.hidden) { clearInterval(slow); slow = undefined; } else if (slow === undefined) slow = setInterval(slowTick, 1500); };
+  const onResize = () => { resize(); wake(); if (reduceMQ.matches) slowTick(); };
+  // The slow check: wake the loop when the planet comes up, refresh the page's rects, read the config. Every 1.5 s, and no timer runs for it in a
+  // hidden tab or with motion reduced. With motion reduced the one still frame is drawn again only when what it came from has changed, so the
+  // check runs there when that can have happened and at no other time: the window or the page has changed size (`sized`), the page has been
+  // scrolled (once, half a second after: `onScroll`), or the motion setting itself has changed (`onMotion`).
+  let slow: ReturnType<typeof setInterval> | undefined, later: ReturnType<typeof setTimeout> | undefined;
+  const slowSet = () => { if (document.hidden || reduceMQ.matches) { clearInterval(slow); slow = undefined; } else if (slow === undefined) slow = setInterval(slowTick, 1500); };
+  const onScroll = () => {
+    if (!reduceMQ.matches) { if (!raf) wake(); return; }
+    if (later === undefined) later = setTimeout(() => { later = undefined; slowTick(); }, 500);
+  };
   const onVis = () => { slowSet(); if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else wake(); };
+  const onMotion = () => { slowSet(); wake(); };
   const slowTick = () => {
     if (dead || document.hidden) return;
     readCfg();
@@ -646,6 +652,8 @@ export function mountStarfield(ignore?: string): Starfield | null {
     if (reduceMQ.matches) { if (scrollY !== builtAt) maskDirty = true; if (lookKey() !== drawnLook || (maskDirty && wP > 0)) wake(); }
     else if (canvas.style.visibility === 'hidden') wake();
   };
+  const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (reduceMQ.matches) slowTick(); }) : null;
+  sized?.observe(document.documentElement); if (document.body) sized?.observe(document.body);
   slowSet();
   // The quick one wakes the loop at a liftoff: no timer at all in a hidden tab or with motion reduced, where nothing flies.
   const quick = quietTicker(() => { if (!raf && !dead && scrollTarget.flying) wake(); }, 250, document, reduceMQ, () => {});
@@ -658,7 +666,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
     onLost: () => { ctxLost = true; cancelAnimationFrame(raf); raf = 0; },
     onRestored: () => { ctxLost = false; maskDirty = true; wake(); },
   });
-  reduceMQ.addEventListener('change', wake);
+  reduceMQ.addEventListener('change', onMotion);
 
   readCfg();
   resize();
@@ -764,11 +772,11 @@ export function mountStarfield(ignore?: string): Starfield | null {
       if (dead) return;
       dead = true;
       cancelAnimationFrame(raf);
-      clearInterval(slow); quick();
+      clearInterval(slow); clearTimeout(later); sized?.disconnect(); quick();
       removeEventListener('resize', onResize);
       removeEventListener('scroll', onScroll);
       document.removeEventListener('visibilitychange', onVis);
-      reduceMQ.removeEventListener('change', wake);
+      reduceMQ.removeEventListener('change', onMotion);
       unguard();
       pg.dispose(); pmat.dispose();
       renderer.dispose();

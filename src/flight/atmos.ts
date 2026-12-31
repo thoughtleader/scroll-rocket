@@ -13,7 +13,7 @@ import { extrasOn } from '../core/extras';
 import { clamp, lerp, smooth } from '../core/math';
 import { mayLaunch } from '../core/pad';
 import { PLUME, delugeOn, plumeGap } from '../core/scene';
-import { CLOUD_SWEEP, cloudsLeft, padShift, seen, type View } from '../core/view';
+import { CLOUD_SWEEP, cloudsLeft, seen, type View } from '../core/view';
 import type { Rig } from './rig';
 
 /** The strip, px: how far left of the pad it goes, and how far above it. */
@@ -350,8 +350,8 @@ export function createAtmos(r: Rig) {
     rimX = pad.x + (world.dims.cw - pad.x) / Math.max(1, world.zoom); rimOver = world.tune.cloudEdge;
     // where the sky is seen from: the ship in flight; at home its seat on the pad, come to gently from wherever the arms caught it
     eye = home && eye === eye ? eye + (geo.parkY() - eye) * (1 - Math.exp(-dt / 0.7)) : home ? geo.parkY() : ship.y;
-    const up = geo.parkY() - eye, rise = up / world.tune.stageUp, f = world.far, go = padShift(f), axis = pad.x + go.x, base = foot + go.y;
-    const view: View = { far: f, size: home ? 1 : (ship.sCur * ship.zK) / geo.sPad(), up: foot - eye };
+    const up = geo.parkY() - eye, rise = up / world.tune.stageUp, f = world.far, go = geo.farGo(), axis = pad.x + go.x, base = foot + go.y;
+    const view: View = { far: f, size: home ? 1 : (ship.sCur * ship.zK) / geo.sPad(), up: foot - eye, go };
     // The deluge: the water comes on a moment before the engines light (the pad knows when: the beat before a scroll launch, the end of the
     // count), bursts out low and wide to both sides, runs on through ignition and goes off once the stack has left.
     const due = seq.s.pre ? seq.s.pre.go - time.clock : cnt.cd === 'count' ? cnt.cd0 + 3 * world.tune.countT - time.clock : Infinity;

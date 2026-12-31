@@ -1,3 +1,4 @@
+/// <reference path="./env.d.ts" />
 import { type ReactNode, useId } from 'react';
 import { umbilical } from './assets/pad-details';
 import { BoosterWear } from './BoosterWear';

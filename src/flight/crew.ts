@@ -144,11 +144,12 @@ export function createCrew(r: Rig, rand: () => number = Math.random) {
   };
 
   const arm = () => {
-    if (timer || plan.spent) return;
+    if (timer || plan.spent || document.hidden) return;
     timer = window.setTimeout(() => {
       timer = 0;
       if (!standing()) return;
-      if (!quiet()) { arm(); return; }
+      // (not now: asked again later, but not in a hidden tab or where motion is off: nothing ticks there, and `seen` asks again when that ends)
+      if (!quiet()) { if (!document.hidden && !blocked()) arm(); return; }
       r.page.readTune(); // the loop may have been still since the slider moved
       if (plan.take(world.tune.crew)) start();
     }, WAIT[0] + rand() * (WAIT[1] - WAIT[0]));
@@ -167,10 +168,13 @@ export function createCrew(r: Rig, rand: () => number = Math.random) {
   const frame = () => { if (visit && cnt.cd === 'count') flee(); };
 
   const unwatch = off ? () => {} : seq.watch(sync);
-  const hidden = () => { if (document.hidden) remove(); };
+  /** The tab is seen again, or motion is allowed again: the wait for the next visit starts over. In a hidden tab the visit goes and no timer is kept. */
+  const seen = () => { if (!off && !visit && !document.hidden && !blocked() && standing()) arm(); };
+  const hidden = () => { if (document.hidden) { remove(); clearTimeout(timer); timer = 0; } else seen(); };
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const still = () => { remove(); seen(); };
   document.addEventListener('visibilitychange', hidden);
-  reduced.addEventListener('change', remove);
+  reduced.addEventListener('change', still);
   addEventListener('resize', remove);
   // Debug hook for checks: `next dev` only. `go()` sends one out now, whatever the slider and the spell say.
   const dbg = window as unknown as { __crew?: unknown };
@@ -181,7 +185,7 @@ export function createCrew(r: Rig, rand: () => number = Math.random) {
     clearTimeout(timer);
     remove();
     document.removeEventListener('visibilitychange', hidden);
-    reduced.removeEventListener('change', remove);
+    reduced.removeEventListener('change', still);
     removeEventListener('resize', remove);
     delete dbg.__crew;
   };

@@ -36,8 +36,11 @@ const TURN_IN = 0.4;
 const FAST = 3.4, FAST_PX = 175, BRAKE = 0.32, FIRST_BURN = 0.45, FLIP = 0.9;
 /** Turned round, it holds tail first this long with the engine dark, and the braking burn then takes this long to come up to full, s. */
 const BEAT = 0.45, IGNITE = 0.35;
-/** How much quicker it goes round when it wants to go home. */
-const HURRY = 2.6;
+/**
+ * How much quicker it goes round when it wants to go home, and over how long that comes on and goes off, s (never in one step). That is where nobody sees it:
+ * in view it is held to the speed the ship may be seen at. Past the window's right edge the whole of it is back from the first to the second of HURRY_EDGE, px.
+ */
+const HURRY = 2.6, HURRY_T = 0.3, HURRY_EDGE = [12, 60] as const;
 /** A planet spun up by a scroll carries it round quicker: this share of what the moons gain, coming on and going off over these seconds. */
 const WHIRL = 0.45, WHIRL_UP = 0.7, WHIRL_DOWN = 1.6;
 /** How hard the orbit is pulled after the planet, px/s2, and how quickly it swings into a new lie, 1/s. */
@@ -71,6 +74,8 @@ export type Orbit = Lie & {
   beat: number;
   /** It wants to go home: round to the near side, quicker. */
   hurry: boolean;
+  /** How many times quicker the hurry has it going round by now, out of sight: 1 with no call home, up to HURRY. */
+  hf: number;
   /** Something has hold of it, or it is getting away: this much off or on its pace (`tug` is where that is heading). */
   held: number; tug: number;
   /** How many times its own pace the planet's spin has it going at (1 with the page still). */
@@ -104,7 +109,7 @@ export const ORBIT_LAP = LAP;
 
 export const createOrbit = (): Orbit => ({
   on: false, th: JOIN, pass: 0, ...FIRST, want: { ...FIRST }, v: { far: 0, inc: 0, ax: 0 }, cx: 0, cy: 0, cvx: 0, cvy: 0, burn: 0, next: 3, thrust: 0, z: 0, vz: 0, age: 0,
-  pace: 1, came: 1, flip: 0, tail: 0, dir: 0, beat: 0, hurry: false, held: 0, tug: 0, quick: 1, lag: 0, cue: 0,
+  pace: 1, came: 1, flip: 0, tail: 0, dir: 0, beat: 0, hurry: false, hf: 1, held: 0, tug: 0, quick: 1, lag: 0, cue: 0,
   hx: 0, hy: Number.POSITIVE_INFINITY, sx: 0, sy: 0, room: Number.POSITIVE_INFINITY, asked: 0,
   turn: 0, turnT: 0, lead: 0, bank: 0, jets: 0, by: 0, free: true, vw: Number.POSITIVE_INFINITY, vh: Number.POSITIVE_INFINITY, turnK: 1, close: 0, hold: false,
 });
@@ -176,6 +181,17 @@ function share(o: Orbit, at: typeof here, r: number, top: number) {
 }
 
 /**
+ * How many times quicker a ship called home goes round from `at` (its place from the planet's middle and its unhurried speed there): all of the hurry so far
+ * (`hf`) where it is out of sight, behind the planet or past the window's right edge, and in view only as much of it as keeps the ship at `top` px/s or under.
+ * Where its own pace is already over that it is not hurried at all.
+ */
+function hurried(o: Orbit, at: typeof here, r: number, top: number) {
+  const out = smooth(clamp((o.cx + at.x - o.vw - HURRY_EDGE[0]) / (HURRY_EDGE[1] - HURRY_EDGE[0]), 0, 1));
+  const hid = at.z < 0 ? smooth(clamp((0.95 - Math.hypot(at.x, at.y) / r) / 0.25, 0, 1)) : 0;
+  return lerp(clamp(top / Math.max(1e-6, Math.hypot(at.vx, at.vy)), 1, o.hf), o.hf, Math.max(out, hid));
+}
+
+/**
  * `h` seconds on round a planet at (x, y) of radius `r`; the orbit itself moves no faster than `top` px/s. Returns the ship's place, speed and attitude.
  * `rnd` picks the next orbit; `whirl` is how many times their resting pace the planet's moons go round at (a scroll spins it up).
  */
@@ -197,7 +213,12 @@ export function orbitMove(o: Orbit, h: number, x: number, y: number, r: number, 
   const quick = 1 + WHIRL * Math.max(0, whirl - 1);
   o.quick += (quick - o.quick) * (1 - Math.exp(-h / (quick > o.quick ? WHIRL_UP : WHIRL_DOWN)));
   const going = o.pace * (1 + o.held) * o.quick;
-  const at = orbitPoint(o, r, going * (o.hurry ? HURRY : 1), here, 1 - o.lag), g = o.lag > 0 || o.quick > 1 ? share(o, at, r, top) : 1;
+  // called home it goes round quicker: that comes on gently, and in view it is no quicker than it may be seen (`top`)
+  o.hf += ((o.hurry ? HURRY : 1) - o.hf) * (1 - Math.exp(-h / HURRY_T));
+  if (!o.hurry && o.hf < 1.002) o.hf = 1;
+  const at = orbitPoint(o, r, going, here, 1 - o.lag);
+  if (o.hf > 1) { const f = hurried(o, at, r, top); at.w *= f; at.vx *= f; at.vy *= f; at.vz *= f; }
+  const g = o.lag > 0 || o.quick > 1 ? share(o, at, r, top) : 1;
   o.th = (o.th + at.w * g * h) % TAU;
   const after = phaseOf(o), came = atMark(before, after);
   // the turn up over the poles is announced a little ahead of its burn, where the ship is there to be seen for it and has nothing else on; if not, it goes
@@ -321,7 +342,7 @@ function clearRun(o: Orbit, r: number, th: number, pace: number, right: number, 
 }
 /** How many seconds of clear view the ship has ahead of it, counted no further than `most`: 0 when it is not in view now. */
 export const orbitView = (o: Orbit, r: number, right: number, bottom: number, most: number) =>
-  clearRun(o, r, o.th, o.pace * (1 + o.held) * o.quick * (o.hurry ? HURRY : 1), right, bottom, most, AHEAD, true);
+  clearRun(o, r, o.th, o.pace * (1 + o.held) * o.quick * o.hf, right, bottom, most, AHEAD, true);
 /**
  * Whether something that takes `need` s to be seen may start now: the ship stays in view that long. Where no pass of this orbit is ever so long (a small planet at
  * the window's edge) a rule of thumb for being in front, `front`, decides instead, so it still happens.

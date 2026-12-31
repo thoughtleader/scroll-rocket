@@ -21,6 +21,7 @@
  * (--rocket-hit-view). --rocket-loss 100: no deck, the first cloud of a visit goes for the ship as it did.
  */
 import { scrollTarget } from '../ScrollTarget';
+import { mayRocks, maySats, satsCalm } from '../core/asks';
 import { drawnUnder } from '../core/geometry';
 import { ORBIT_LAP, type Opens, SATS_VIEW, orbitOpens, orbitPoint, orbitQuiet, orbitSeen, orbitSettled, orbitView, satsWait, turnWaits } from '../core/orbit';
 import { HUNT, type Obstacle, PAST, type Pivot, type Point, SHIP, SHORT, STAYS, STEPS, ahead, blow, clearSwarm, commit, createSwarm, dodgeDraw, glintDue, hunt, lastTurn, launch, letGo, onLine, passGap, stalk, stepSwarm, swarmBusy, swarmStays, throwRock, turnAway, wreck } from '../core/swarm';
@@ -80,6 +81,11 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   const way: Pivot = { x: 0, y: 0, z: 0, ax: 0, ay: -1 }, step2 = { side: 0, far: 0 };
   let space: Space3D | null = null, left = 0, apart = 0, first = true, next = 0, done = false, forced = false, swallowUntil = 0, trips = 0, home = true, slowAt = -1;
   let askedAt = 0, shutAt = 0, rocksAt = -1, aimBy = 0, thrown = 0;
+  /**
+   * A host's cue for the satellites, kept for this flight only; whether the batch that is coming out has been told to the host (its first one is out); and
+   * whether a batch of this flight's was given up with none out (the hatch never opened in its time): the flight may still have them, later.
+   */
+  let cued = false, told = false, missed = false;
   // which of the two this flight opens with, the satellites or the turn up over the poles (null: no flight yet), and what a check has asked the next one to
   let opens: Opens | null = null, opensNext: Opens | null = null;
   // whether the ship is to be hit by this cloud (null: there is none), how old the cloud is, s, and whether one has been this visit
@@ -124,7 +130,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   // since when the ship has been home with things still round the planet (-1: it is not)
   let leftAt = -1;
   /** The ship's own part is over: nothing more is let out, thrown or aimed. What is out stays where it is. */
-  const quiet = () => { left = 0; ship.poise = 0; done = false; forced = false; shutAt = 0; rocksAt = -1; noCloud(); passing = false; bay.cargo = 0; };
+  const quiet = () => { left = 0; ship.poise = 0; done = false; forced = false; cued = false; missed = false; shutAt = 0; rocksAt = -1; noCloud(); passing = false; bay.cargo = 0; };
   const reset = () => { clearSwarm(sw); quiet(); leftAt = -1; if (space) send(false); };
 
   /** What ScrollTarget has in slot `i`, moved to the planet's middle, its depth in px like the swarm's. */
@@ -356,9 +362,12 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     // Out they come once the ship has been round long enough, has nothing else out, and has enough of its pass in front still ahead for them to be seen leaving it.
     // Not soon after its turn up over the poles: they wait for a long quiet stretch after it, as the turn does after them (core/orbit orbitQuiet).
     const due = !done && slowAt >= 0 && orbitSettled(o) && t - slowAt >= satsWait(opens, trips) && orbitQuiet(ship.apart.turnT, t);
-    if (cued && left === 0 && there && flying && orbitQuiet(ship.apart.turnT, t)) { cued = false; forced = true; } // a host's cue keeps the quiet stretch after the turn up over the poles, as their own wait does
+    // A host's cue keeps the quiet stretch after the turn up over the poles, as their own wait does. It is for this flight: one that is on its way down has
+    // lost it. And it never adds to satellites that are out (the cue is refused while any are; this holds it too).
+    if (cued && ship.phase !== 'chase') cued = false;
+    if (cued && left === 0 && there && flying && orbitQuiet(ship.apart.turnT, t) && !sw.sats.some((b) => b.live)) { cued = false; forced = true; }
     if (left === 0 && there && flying && (forced || (due && !company && !bay.busy && orbitSeen(o, p.r, SATS_VIEW, world.dims.cw, world.dims.vh, o.z > 0.7 * p.r && x < p.cx + 0.2 * p.r)))) {
-      left = FEW + Math.floor(rand() * (MANY - FEW + 1)); next = askedAt = t; done = true; forced = false; first = true;
+      left = FEW + Math.floor(rand() * (MANY - FEW + 1)); next = askedAt = t; done = true; forced = false; first = true; told = false; cued = false; // (a cue still kept is met by this batch)
       // their places: evenly round the orbit, the ship's own among them (s behind it, one after the other)
       apart = ORBIT_LAP / (left + 1);
       // one orbit for the whole train, or a change of the ship's while it is letting them out would scatter them
@@ -366,7 +375,10 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
       r.logEv(t, 'the ship opens its hatch for its satellites');
     }
     if (left > 0) {
-      if (!flying || t - askedAt > HATCH_WAIT) left = 0;
+      // (the hatch never opened in the time it is given, and none came out: the flight has not had its satellites, and waits for them as it did at first.
+      // The turn up over the poles has waited for them once and does not wait again: `missed`)
+      if (t - askedAt > HATCH_WAIT && flying && !told) { left = 0; done = false; missed = true; slowAt = t; }
+      else if (!flying || t - askedAt > HATCH_WAIT) left = 0;
       // one at a time out of the open hatch, while we can see it (with no 3D ship there is no hatch to wait for)
       else if (first && there && seenShip && (bay.open || !ship.r3d)) { first = false; next = t + FIRST; }
       else if (!first && there && t >= next && seenShip && (bay.open || !ship.r3d)) {
@@ -376,6 +388,8 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
         const i = launch(sw, train, from, p.r, left * apart, out ? bay.dx * EJECT : 0, out ? bay.dy * EJECT : 0);
         // now and then one catches the light on a panel as it opens (never with motion reduced)
         if (i >= 0) { released++; sw.sats[i].glint = !calm.matches && (glintNext || glintDue(released, world.tune.glint)); glintNext = false; }
+        // (the host hears of them here, with the hatch open and the first one out of it: not when they were asked for, which can be long before)
+        if (i >= 0 && !told) { told = true; r.tell('satellites'); }
         left = i < 0 ? 0 : left - 1;
         next = t + APART;
         if (!left) { shutAt = t + SHUT_AFTER; rocksAt = t + SPREAD; aimBy = rocksAt + AIM_WAIT; thrown = 0; }
@@ -386,7 +400,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     if (ship.poise) ship.apart.satsT = t;
     // On a flight that opens with them the turn up over the poles waits until they have been asked for (from then the quiet stretch after them keeps it off);
     // not where there is no planet in 3D to let them out round, or the turn would wait for ever. (Under a trace none of this runs: the turn comes as recorded.)
-    ship.apart.wait = turnWaits(opens, done, there);
+    ship.apart.wait = turnWaits(opens, done || missed, there);
     // The hatch is spoken for from when they are due until they are out: the ship's own gear does not start meanwhile. Nor while a piece of wreckage is coming
     // for the ship or it is stepping aside (a relay and a salvage ask for a hatch that is not spoken for, so they do not start then either).
     const dodging = sw.hunter >= 0 || passing || ship.dodge.ms >= 0;
@@ -493,10 +507,18 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   };
   if (!off) { addEventListener('pointerdown', onDown, true); addEventListener('click', onClick, true); }
 
-  // A host's cues (Rocket's ref): the satellites at the next chance in orbit that the quiet rule allows, and the two rocks at the satellites that are out.
-  let cued = false;
-  r.cues.satellites = () => { if (off || !seq.s.booster || blocked() || left > 0 || ship.lostT >= 0 || hitAt >= 0) return false; cued = true; r.start(); return true; };
-  r.cues.rocks = () => { if (off || ship.lostT >= 0 || !sw.sats.some((b) => b.live)) return false; rocksAt = 0; aimBy = 0; thrown = 0; r.start(); return true; };
+  // A host's cues (Rocket's ref): the satellites at this flight's next chance in orbit that the quiet rule allows, and the two rocks at the satellites that
+  // are out. Each answers true only where it will come of it (core/asks): not on the pad or on the way down, not for a second batch beside a first.
+  const liveSats = () => { let n = 0; for (const b of sw.sats) if (b.live) n++; return n; };
+  r.cues.satellites = () => {
+    if (off || !seq.s.booster || blocked() || !scrollTarget.gl) return false;
+    if (!maySats({ flying: ship.phase === 'chase', whole: ship.lostT < 0 && hitAt < 0, homeward: ship.landWanted, asked: cued || forced, coming: left, live: liveSats() })) return false;
+    cued = true; r.start(); return true;
+  };
+  r.cues.rocks = () => {
+    if (off || !mayRocks({ inOrbit: ship.phase === 'chase' && ship.orbit.on, whole: ship.lostT < 0 && hitAt < 0, homeward: ship.landWanted, live: liveSats() })) return false;
+    rocksAt = 0; aimBy = 0; thrown = 0; r.start(); return true;
+  };
   // Dev checks for the step aside: `save()` and `fail()` send a piece at the ship now, from the pieces there are, for a full step and for too short a push;
   // `go()` does it as the chances have it (--rocket-dodge, and what the visit has seen). False with no pieces about. `state()` says where it stands.
   // (A piece sent for a check is taken from anywhere, and as many are tried as it takes: the ship is not struck without its step for want of a fair line.)
@@ -589,5 +611,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   };
   const at = (i: number, out: { x: number; y: number }) => { const b = sw.sats[i], p = scrollTarget.pos; if (!b?.live) return false; out.x = p.cx + b.x; out.y = p.cy + b.y; return true; };
   const take = (i: number) => { const b = sw.sats[i]; if (b?.live) { b.live = false; r.logEv(r.time.clock, 'a satellite is taken'); } };
-  return { frame, reset, dispose, busy: () => left > 0 || ship.lostT >= 0 || swarmBusy(sw), pick, at, take };
+  /** Something of theirs is under way that a still would show (core/asks satsCalm): not satellites that are out and only going round. */
+  const acting = () => { let loose = 0; for (const b of sw.pieces) if (b.live) loose++; for (const b of sw.rocks) if (b.live) loose++; return !satsCalm({ coming: left, standing: ship.poise !== 0 || ship.poiseK !== 0, struck: ship.lostT >= 0 || hitAt >= 0, loose }); };
+  return { frame, reset, dispose, busy: () => left > 0 || ship.lostT >= 0 || swarmBusy(sw), acting, pick, at, take };
 }

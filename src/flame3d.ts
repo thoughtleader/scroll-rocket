@@ -53,7 +53,7 @@ export type Flame3 = {
 /** The settings a plume has a look for (a first light is a spell of the one in air). */
 export type Setting = Exclude<Burn, 'ignition'>;
 /** A puff to hand the flame's pool, in window px, px/s, s, and the 2D puff's scale (7 px element x scale = diameter) and opacity. */
-export type Puff3 = { x: number; y: number; vx: number; vy: number; life: number; s0: number; s1: number; a: number };
+export type Puff3 = { x: number; y: number; vx: number; vy: number; life: number; s0: number; s1: number; a: number; m?: number };
 
 export const FLAME_LEN = 12, FLAME_R = 3.5;
 const N_PUFF = 72, SEG = 28, RINGS = 36;
@@ -159,7 +159,8 @@ const PUFF_FS = /* glsl */ `
     float fac = abs(dot(n, normalize(vV)));
     // a little volume: lit from the upper left, soft toward the rim
     float lit = 0.8 + 0.2 * dot(n, normalize(vec3(-0.5, 0.6, 0.65)));
-    vec3 col = vC > 1.5 ? uRcs : mix(uHot, uSoot, smoothstep(0.0, 0.7, vC));
+    // (a thruster puff: 2 and up, and what it is over 2 is its mark, which takes its grey further from the paper toward the ink)
+    vec3 col = vC > 1.5 ? uPaper + (uRcs - uPaper) * (1.0 + 1.75 * (vC - 2.0)) : mix(uHot, uSoot, smoothstep(0.0, 0.7, vC));
     float a = vA * pow(fac, 1.25);
     if (a < 0.004) discard;
     gl_FragColor = vec4(col * lit, a);
@@ -357,7 +358,7 @@ export function heartLook(heart: number, w: Weights, opacity: number, out = { co
   return out;
 }
 
-type P = { live: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; life: number; r0: number; r1: number; a: number; rcs: boolean; drag: number };
+type P = { live: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; life: number; r0: number; r1: number; a: number; rcs: boolean; drag: number; m: number };
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
@@ -456,7 +457,7 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
   });
   const mesh = new InstancedMesh(pg, puffMat, N_PUFF);
   mesh.frustumCulled = false; mesh.renderOrder = 2; mesh.count = 0; mesh.visible = false;
-  const pool: P[] = Array.from({ length: N_PUFF }, () => ({ live: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, life: 1, r0: 1, r1: 1, a: 0, rcs: false, drag: 1 }));
+  const pool: P[] = Array.from({ length: N_PUFF }, () => ({ live: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, life: 1, r0: 1, r1: 1, a: 0, rcs: false, drag: 1, m: 0 }));
   let lastT = -1, acc = 0;
   const m4 = new Matrix4(), q0 = new Quaternion(), vp = new Vector3(), vs = new Vector3(), tip = new Vector3(), axis = new Vector3();
   const free = () => pool.find((p) => !p.live);
@@ -535,7 +536,7 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
         }
         for (const q of o.puffsIn ?? []) {
           const p = free(); if (!p) break;
-          Object.assign(p, { live: true, x: q.x, y: q.y, z: o.rocket.position.z, vx: q.vx, vy: q.vy, vz: 0, t: o.t, life: Math.max(0.05, q.life), r0: 3.5 * q.s0, r1: 3.5 * q.s1, a: q.a, rcs: true, drag: 3 });
+          Object.assign(p, { live: true, x: q.x, y: q.y, z: o.rocket.position.z, vx: q.vx, vy: q.vy, vz: 0, t: o.t, life: Math.max(0.05, q.life), r0: 3.5 * q.s0, r1: 3.5 * q.s1, a: q.a, rcs: true, drag: 3, m: q.m ?? 0 });
         }
         // shed from the tip: a few per second at a cruise burn, more at the brake, none when it is only an ember
         const rate = o.f.parts * (f.th > 0.2 ? (3 + 16 * clamp(f.th, 0, 1.25)) * (0.4 + 0.6 * f.e) : 0) * (1 - f.dying * 0.6);
@@ -551,7 +552,7 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
           Object.assign(p, {
             live: true, x: rx + tip.x * fz, y: ry - tip.y * fz, z: tip.z,
             vx: axis.x * sp + rnd(-14, 14) * ppu, vy: -axis.y * sp + rnd(-14, 14) * ppu, vz: axis.z * sp + rnd(-10, 10) * ppu,
-            t: o.t, life: rnd(0.5, 0.95), r0: rnd(0.5, 0.95) * ppu, r1: rnd(1.5, 2.3) * ppu, a: rnd(0.5, 0.8) * clamp(0.5 + f.th, 0.5, 1.3) * o.opacity, rcs: false, drag: 1.6,
+            t: o.t, life: rnd(0.5, 0.95), r0: rnd(0.5, 0.95) * ppu, r1: rnd(1.5, 2.3) * ppu, a: rnd(0.5, 0.8) * clamp(0.5 + f.th, 0.5, 1.3) * o.opacity, rcs: false, drag: 1.6, m: 0,
           });
         }
       }
@@ -566,9 +567,10 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
         vs.set(r, r, r);
         m4.compose(vp, q0, vs);
         mesh.setMatrixAt(n, m4);
-        const fade = Math.pow(1 - k, p.rcs ? 2 : 1.5) * Math.min(1, k / 0.08 + 0.15);
+        // (a marked thruster puff keeps more of itself for longer, and carries its mark to the shader for its grey)
+        const fade = Math.pow(1 - k, p.rcs ? 2 - 0.9 * Math.min(1, p.m) : 1.5) * Math.min(1, k / 0.08 + 0.15);
         aA.array[n] = p.a * fade;
-        aC.array[n] = p.rcs ? 2 : k;
+        aC.array[n] = p.rcs ? 2 + p.m : k;
         n++;
       }
       mesh.count = n; mesh.visible = n > 0;

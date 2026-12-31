@@ -7,6 +7,8 @@ import type { Rig } from './rig';
 export const PUFFS = 100;
 export const SMOKE = 'color-mix(in oklab, var(--ink) 32%, var(--paper))';
 const RCS = 'color-mix(in oklab, var(--ink) 14%, var(--paper))';
+/** A marked thruster puff (the salute's, the retro puff's: `mark`, --rocket-puff-mark) lives this much longer and grows this much larger for each 1 of its mark; its grey deepens with it (flame3d). */
+export const MARK_LIFE = 0.9, MARK_SIZE = 1;
 /** What a booster's engines blow off a flooded pad. */
 const STEAM = 'color-mix(in oklab, var(--ink) 17%, var(--paper))';
 /** A flake of frost off the steel: white, with a grey rim so that it shows on the paper as well as on the hull. */
@@ -26,20 +28,30 @@ export function createParticles(r: Rig) {
     .map((el) => ({ el, t0: 0, life: 1, x: 0, y: 0, vx: 0, vy: 0, s0: 1, s1: 1, a: 0, live: false, vap: false, g: 0, k: 0, floor: Infinity, cx: 0 }));
   // RCS puffs go to the 3D flier's own pool while it is drawn (flame3d): same timing, place and velocity, a different renderer.
   const puffQ: Puff3[] = [];
-  const emit = (t: number, px: number, py: number, pvx: number, pvy: number, life: number, s0: number, s1: number, a: number, color = SMOKE) => {
-    if (color === RCS && ship.r3d && puffQ.length < 24) { puffQ.push({ x: px, y: py, vx: pvx * ship.zK, vy: pvy * ship.zK, life: life / 1000, s0: s0 * ship.zK, s1: s1 * ship.zK, a }); return undefined; }
+  const emit = (t: number, px: number, py: number, pvx: number, pvy: number, life: number, s0: number, s1: number, a: number, color = SMOKE, mark = 0) => {
+    if (color === RCS && ship.r3d && puffQ.length < 24) { puffQ.push({ x: px, y: py, vx: pvx * ship.zK, vy: pvy * ship.zK, life: life / 1000, s0: s0 * ship.zK, s1: s1 * ship.zK, a, m: mark }); return undefined; }
     const p = puffs.find((q) => !q.live);
     if (!p) return;
     Object.assign(p, { t0: t, life, x: px, y: py, vx: pvx * ship.zK, vy: pvy * ship.zK, s0: s0 * ship.zK, s1: s1 * ship.zK, a, live: true, vap: false });
-    p.el.style.background = color;
+    // (a marked puff the flat drawing shows is a deeper grey too, as the 3D flier's is)
+    p.el.style.background = mark > 0 && color === RCS ? `color-mix(in oklab, var(--ink) ${Math.round(14 + 24 * mark)}%, var(--paper))` : color;
     return p;
   };
   const anyPuff = () => puffs.some((p) => p.live);
-  /** A tiny RCS puff at a hull point (u along the body toward the nose, s across it) blowing along the world vector (ex, ey): quick and small in space, a little longer in air. */
-  const rcsPuff = (t: number, u: number, s: number, ex: number, ey: number, e: number) => {
+  /**
+   * A tiny RCS puff at a hull point (u along the body toward the nose, s across it) blowing along the world vector (ex, ey): quick and small in space, a little
+   * longer in air. `mark`: one that is meant to be seen at a reader's size (0: as every other).
+   */
+  const rcsPuff = (t: number, u: number, s: number, ex: number, ey: number, e: number, mark = 0) => {
+    const at = rcsSpot(u, s);
+    emit(t, at.x, at.y, ex * (110 + Math.random() * 60), ey * (110 + Math.random() * 60), lerp(130, 320, e) * (1 + MARK_LIFE * mark), 0.4, lerp(0.7, 1.15, e) * (1 + MARK_SIZE * mark), 0.85, RCS, mark);
+  };
+  /** Where on the window that hull point is this frame (the place a puff from it starts). */
+  const spot = { x: 0, y: 0 };
+  const rcsSpot = (u: number, s: number) => {
     const h = headVec(), k = world.tune.size * ship.sCur * ship.zK;
-    const px = ship.x + ship.fxNow.ox + (h.nx * u * 0.52 + h.rx * s * 0.5) * k, py = ship.y + ship.fxNow.oy + (h.ny * u * 0.52 + h.ry * s * 0.5) * k;
-    emit(t, px, py, ex * (110 + Math.random() * 60), ey * (110 + Math.random() * 60), lerp(130, 320, e), 0.4, lerp(0.7, 1.15, e), 0.85, RCS);
+    spot.x = ship.x + ship.fxNow.ox + (h.nx * u * 0.52 + h.rx * s * 0.5) * k; spot.y = ship.y + ship.fxNow.oy + (h.ny * u * 0.52 + h.ry * s * 0.5) * k;
+    return spot;
   };
   /** Pushing down (dirY > 0) or up: the pair of thrusters at the nose (or tail) shoulders blow the other way. */
   const rcsAxial = (t: number, dirY: number, e: number) => {
@@ -113,6 +125,6 @@ export function createParticles(r: Rig) {
       p.el.style.opacity = (p.a * (1 - k) * (1 - k)).toFixed(2);
     }
   };
-  return { puffs, puffQ, emit, anyPuff, rcsPuff, rcsAxial, rcsSide, burst, renderPuffs, RCS };
+  return { puffs, puffQ, emit, anyPuff, rcsPuff, rcsSpot, rcsAxial, rcsSide, burst, renderPuffs, RCS };
 }
 export type Particles = ReturnType<typeof createParticles>;

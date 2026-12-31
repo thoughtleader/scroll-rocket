@@ -34,6 +34,22 @@ describe.each([70, 240, 520])('the booster down to the barge from %d px above th
       expect(Math.abs(s.x - DECK.x)).toBeLessThan(p < 0.75 ? 18 : 3);
     }
   });
+
+  it('drifts over to it at one even pace: no half second of the way is a dash, and it is never as fast as the ship was at the parting', () => {
+    const dt = 1 / 120, way = Math.abs(path.at(0.3 / T).x - DECK.x), parting = Math.hypot(55, 200);
+    let most = 0, fastest = 0;
+    for (let t = 0.3; t + 0.52 <= T; t += dt) most = Math.max(most, Math.abs(path.at((t + 0.52) / T).x - path.at(t / T).x));
+    for (let t = 0.4; t + dt <= T; t += dt) { const a = path.at(t / T), b = path.at((t + dt) / T); fastest = Math.max(fastest, Math.hypot(b.x - a.x, b.y - a.y) / dt); }
+    // (packed into the middle of the fall it was 68 of these 144 px in one half second, at up to 166 px/s)
+    expect(way).toBeGreaterThan(120);
+    expect(most).toBeLessThan(0.3 * way);
+    expect(fastest).toBeLessThan(0.7 * parting);
+    // and no half second in the middle of the way is a pause either (the slide out and back of the belly ride is left out over a deck)
+    const over = 0.62 * T, ease = 0.25 * (over - 0.3);
+    let least = Infinity;
+    for (let t = 0.3 + ease; t + 0.52 <= over - ease; t += dt) least = Math.min(least, Math.abs(path.at((t + 0.52) / T).x - path.at(t / T).x));
+    expect(least).toBeGreaterThan(0.8 * most);
+  });
 });
 
 describe('which boosters go to the barge', () => {

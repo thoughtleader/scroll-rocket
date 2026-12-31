@@ -12,6 +12,7 @@ import { orbitSettled, orbitTug, orbitTurning } from '../core/orbit';
 import { clamp, easeOut, lerp, smooth } from '../core/math';
 import type { Space3D } from '../planet3d';
 import type { SaucerFrame } from '../saucer3d';
+import { boxGap, stepOut } from '../core/keepout';
 import type { Rig } from './rig';
 
 /** The ring's outer edge in disc radii, and half its length (px). */
@@ -44,6 +45,18 @@ export function createAlien(r: Rig, sats: Sats | null = null, rand: () => number
     if (space && space !== gl) space.setSaucer(null);
     space = gl;
     gl?.setSaucer(f);
+  };
+  const spot = { x: 0, y: 0 };
+  /**
+   * It is never over the corner button: a place there becomes the nearest one beside it (half its length and the button's margin clear), and the streak behind
+   * it is no longer than the room it has, so that does not lie across the button either. It darts from place to place, so this is one more place, not a turn.
+   */
+  const keepOff = (f: SaucerFrame) => {
+    const b = scrollTarget.button;
+    if (!b.on) return f;
+    stepOut(f.x, f.y, b, b.clear + HALF, spot);
+    f.x = spot.x; f.y = spot.y; f.streak = Math.min(f.streak, Math.max(0, boxGap(f.x, f.y, b) - b.clear));
+    return f;
   };
   const reset = () => { if (visit && visit.step > 0 && visit.step < 3) orbitTug(ship.orbit, 0); visit = null; ship.visited = false; readyT = -1; if (space) send(null); };
 
@@ -113,11 +126,11 @@ export function createAlien(r: Rig, sats: Sats | null = null, rand: () => number
       // The beam: on, flickering as the ship pulls on it, gone; it shakes as it loses the ship, and is not there at all for moments after.
       const pull = u > BEAM.away ? (0.55 + 0.45 * Math.sin(u * 70)) * (1 - smooth(clamp((u - BEAM.away) / (BEAM.off - BEAM.away), 0, 1))) : 1;
       const k = smooth(clamp((u - BEAM.on) / 0.25, 0, 1)) * pull, lost = u > BEAM.off && u < BEAM.zip - 0.3;
-      return { x, y, z, a: u > BEAM.away && u < BEAM.off ? Math.sin(u * 30) * 7 * pull : a, s, lights: !lost || Math.floor((u - BEAM.off) / 0.16) % 2 === 1, streak, heading,
-        beam: k > 0.01 ? { x: sx, y: sy, k } : undefined };
+      return keepOff({ x, y, z, a: u > BEAM.away && u < BEAM.off ? Math.sin(u * 30) * 7 * pull : a, s, lights: !lost || Math.floor((u - BEAM.off) / 0.16) % 2 === 1, streak, heading,
+        beam: k > 0.01 ? { x: sx, y: sy, k } : undefined });
     }
     const blink = u > T.blink[0] && u < T.blink[1];
-    return { x, y, z, a, s, lights: !blink || Math.floor((u - T.blink[0]) / 0.18) % 2 === 1, streak, heading };
+    return keepOff({ x, y, z, a, s, lights: !blink || Math.floor((u - T.blink[0]) / 0.18) % 2 === 1, streak, heading });
   };
 
   const leave = (t: number, ms: number, hop: { x: number; y: number } | null = null) => {
@@ -170,7 +183,7 @@ export function createAlien(r: Rig, sats: Sats | null = null, rand: () => number
     if (!scrollTarget.gl) { reset(); return; }
     if (ship.phase !== 'chase' || ship.landWanted || openRef.current) leave(t, ZIP_HOME * 1000);
     let f: SaucerFrame | null;
-    if (v.exit) f = exit(v, t);
+    if (v.exit) { f = exit(v, t); if (f) keepOff(f); }
     else {
       f = along(v, u);
       v.at = f;

@@ -1,18 +1,29 @@
 /** The flight itself: liftoff, the two frames (chasing, coming home), the landing's start and end, and the click manoeuvre that runs on top. */
 import { scrollTarget } from '../ScrollTarget';
 import { clamp, lerp, smooth, wrap } from '../core/math';
-import { BELLY, STEP } from '../core/physics';
-import { HOME_ROOM, HOME_WAIT, ORBIT_STAYS, flipRoom, orbitLeaves, orbitQuiet, orbitTurnAgain, orbitTurning, orbitView } from '../core/orbit';
+import { BELLY, DEORBIT, STEP, deorbitMs } from '../core/physics';
+import { HOME_ROOM, HOME_WAIT, ORBIT_STAYS, QUIET_MS, SATS_WAIT, flipRoom, orbitLeaves, orbitQuiet, orbitSettled, orbitTurnAgain, orbitTurning, orbitView } from '../core/orbit';
+import { LAP_EASE, LAP_LEAD, SALUTE_S, lapBegins, lapHomeTime, lapOut, saluteBank, saluteDue, turnStep } from '../core/arc';
+import { lastTurn } from '../core/swarm';
 import { bankKeys, emitMs, jetSpeed, jets, maxRollRate, nose, tail } from '../assets/polar-handoff';
 import { debrisAt, dodge } from '../assets/dodge';
-import { type Fx, NO_FX } from '../core/state';
+import { type Fx, NO_FX, gear } from '../core/state';
 import { extrasOn } from '../core/extras';
+import { wayClear } from '../core/keepout';
 import { SCORCH_MAX, scorchStep } from '../core/wear';
-import { SMOKE } from './particles';
+import { MARK_LIFE, MARK_SIZE } from './particles';
 import type { Rig } from './rig';
 
-/** The streak a flight home leaves across the sky: the plasma's own glow, washed out. */
-const TRAIL = 'color-mix(in oklab, #f2a24e 55%, var(--paper))';
+/**
+ * The streak a flight home leaves across the sky: the plasma's own glow, washed out. Its colour goes with the plasma's (the stylesheet's --rocket-plasma-warm):
+ * 1 the warm one, 0 a light grey.
+ */
+const TRAIL = 'color-mix(in oklab, color-mix(in oklab, #f2a24e 55%, var(--paper)) clamp(0%, var(--rocket-plasma-warm, 1) * 100%, 100%), color-mix(in oklab, var(--muted) 34%, var(--paper)))';
+/**
+ * The turn out of orbit (core/physics DEORBIT): its retro puffs come this far apart, ms, and last and grow this far toward the ones it makes in air (0 to 1; the
+ * short ones are hardly seen here); the thrusters that then swing the nose round fire this far apart, ms.
+ */
+const RETRO_GAP = 62, RETRO_PUFF = 0.7, SWING_GAP = 90;
 /**
  * The jets of the turn up over the poles (assets/polar-handoff): two short bursts of pulses, each pulse a puff at the nose and one at the tail. A pulse this late, ms
  * (a slow frame), is dropped. Their puffs last and grow this far toward the ones it makes in air (0 to 1): the short ones of the braking turn are hardly seen here.
@@ -25,23 +36,45 @@ const pulseAt = (i: number) => jets[Math.floor(i / emitMs.length)][0] + emitMs[i
  * the turn up over the poles).
  */
 const DODGE_OFF = 600, PORT_U = 0.52, PORT_S = 0.5, STEP_PUFF = 1.75;
+/**
+ * Quiet laps (core/arc): a roll waits for this long a quiet stretch in clear view, s (whatever of the ship's own was due has begun by then, and goes first); it
+ * looks this far ahead for the end of its clear view and looks again this often, s; it does not begin within this long of the last act round the planet, ms
+ * (satellites, wreckage, a relay, a salvage: flight/sats stamps each); called off by something it could not see coming, it goes home at up to the turn up over
+ * the poles' own rate, gathered at this many deg/s2 (never a quick twirl); and a call home waits no longer than this for it, ms.
+ */
+const LAP_CALM = 0.5, LAP_LOOK = 14, LAP_AGAIN = 0.25, ACT_REST = 8000, LAP_QUICK = 60, HOME_HOLD = 4000;
+/**
+ * The salute (core/arc): the clear view it wants beyond its own time, s; how far the ship's middle keeps from the corner button, px beyond half its own length;
+ * where along the hull its two puffs come from; the rate it levels at when something cuts it short, deg/s; and the least a lap takes with the page at rest, s
+ * (the orbit's mark, where a small change of orbit lights the engine, comes round no sooner: the salute is given with the engine dark).
+ */
+const SALUTE_MORE = 0.6, SALUTE_KEEP = 40, WING_U = 0.15, SALUTE_OFF = 60, LAP_SHORT = 11;
+/**
+ * A puff of the salute's, in px where the camera draws the ship at its flat size (both grow with ship.zK): how far it gets before it is gone (let off at up to
+ * jetSpeed x 170 px/s, slowed by the 3D flier's drag of 3 a second over its 0.26 s: 25.4) and how big it is by then (flame3d: 3.5 x 1.015 in radius). Those are
+ * an unmarked puff's: a marked one (--rocket-puff-mark) lasts longer and grows larger (flight/particles), and `puffFar`, `puffR` are what it comes to.
+ */
+const PUFF_FAR = 26, PUFF_R = 4, PUFF_S = 0.263, PUFF_DRAG = 3;
+const puffFar = (mark: number) => (PUFF_FAR * (1 - Math.exp(-PUFF_DRAG * PUFF_S * (1 + MARK_LIFE * mark)))) / (1 - Math.exp(-PUFF_DRAG * PUFF_S)), puffR = (mark: number) => PUFF_R * (1 + MARK_SIZE * mark);
 /** How wide the porthole's iris is at rest and how much wider it can go, as the drawing has them. */
 const IRIS = dodge.keys[0][1], IRIS_MORE = 1 - IRIS;
 
 export function createFlight(r: Rig) {
-  const { ship, world, mind, vap, cnt, docEl, seq, logEv, now, time, dbg } = r;
+  const { ship, world, mind, vap, cnt, docEl, seq, logEv, now, dbg } = r;
   const { layerEl, rocketEl, plasmaEl } = r.els;
   const { gx, bodyHalf, sPad, xBand, pillBlocks, earthOf, headVec, nozzle, groundY, parkY, catchY, landY, artY } = r.geo;
-  const { emit, rcsPuff, rcsAxial, rcsSide, burst, RCS } = r.fx;
-  const { measure, measurePad, thumb } = r.page;
+  const { emit, rcsPuff, rcsSpot, rcsAxial, rcsSide, burst, RCS } = r.fx;
+  const { measurePad, thumb } = r.page;
   const { setShiver } = r.vapor;
-  const { art, render, drawRoll, rollHome, drop3d, streaksLive } = r.draw;
-  const { planAvoid, stepChase, stepLand, clampChase, jinkAway } = r.phys;
+  const { art, render, drawRoll, rollHome, drop3d, streaksLive, lead, still } = r.draw;
+  const { planAvoid, stepChase, stepLand, clampChase, jinkAway, went } = r.phys;
   const { endCountUi } = r.count;
   /** Where the turn up over the poles stood at the last frame (core/orbit `turn`), for the log. */
   let turnWas = 0;
   /** Whether it was in orbit at the last frame of the chase, for the host's `orbit` moment. */
   let orbiting = false;
+  /** When the glow of the fall may start after a turn out of orbit, on the flight's clock (-1: not known yet). */
+  let glowFrom = -1;
 
   // The click manoeuvre. Each one runs on top of whatever the rocket is doing, then it carries on.
   const manFx = (t: number): Fx => {
@@ -107,6 +140,101 @@ export function createFlight(r: Rig) {
     }
     return stepFx;
   };
+  // ---- quiet laps: a slow roll out and back, and a salute at the page's end (core/arc) ----
+  // Both belong to the drawing alone (`art.lap`, `art.wag`: flight/draw adds them to the roll of the frame it sends the 3D ship); the orbit and the physics never
+  // see them. Neither runs under a motion trace (`on`), so a recorded flight replays as it was. `since`: when this flight's orbit settled, and `satsOut`: its
+  // satellites have been let out (flight/sats keeps both to itself; they say when satellites may come due). `calm`: seconds of quiet in clear view. `out`: the
+  // roll is on its way out; `quick`: it is going home in a hurry. `clear`: seconds to the next thing that needs a side of the hull, as last looked for (`look`:
+  // seconds to the next look). `wagT`: when the salute began, `puffs` how many of its two it has let off, `saluted`: this visit has had it. `askT`: since when a
+  // call home has waited for the hull. `pass`, `markT`: the orbit's count of passes and when it last went up (the ship was at the orbit's mark then).
+  const quiet = { on: extrasOn(), flight: -1, since: -1, satsOut: false, calm: 0, out: false, quick: false, clear: 0, look: 0, wagT: -1, puffs: 0, saluted: false, askT: -1, pass: -1, markT: -1 };
+  /**
+   * Seconds to the next thing that needs a side of the hull, as far as that can be told ahead: the end of the ship's clear view (it is home as it goes round behind
+   * the planet, so its way out of the shadow there finds the porthole where it was), the long idle's call home, satellites coming due, and the turn up over
+   * the poles free to be announced. What cannot be told ahead (a pointer's call home, wreckage) calls a roll off instead.
+   */
+  const clearIn = (t: number) => {
+    const ob = ship.orbit, eng = Math.max(mind.lastScroll, mind.engageT, mind.engT);
+    const call = world.tune.idle > 0 ? Math.max(eng + world.tune.idle * (document.hasFocus() ? ORBIT_STAYS : 1), mind.stayFrom + world.tune.stay) - t : Infinity;
+    const sats = quiet.satsOut ? Infinity : Math.max(quiet.since + SATS_WAIT, ship.apart.turnT >= 0 ? ship.apart.turnT + QUIET_MS : 0) - t;
+    const turn = ob.turn === 3 ? Infinity : !ob.hold ? 0 : ship.apart.wait ? Infinity : ship.apart.satsT + QUIET_MS - t;
+    return Math.min(orbitView(ob, scrollTarget.pos.r, world.dims.cw, world.dims.vh, LAP_LOOK), Math.min(call, sats, turn) / 1000);
+  };
+  /** Whether the hull is at its home angle, for a call home, which waits for it (`quietLap` sends it home the quick way meanwhile). What is left after HOME_HOLD is dropped, so nothing here can keep a ship up. */
+  const hullHome = (t: number) => {
+    if (art.lap.a === 0 && art.wag === 0) { quiet.askT = -1; return true; }
+    if (quiet.askT < 0) quiet.askT = t;
+    if (t - quiet.askT < HOME_HOLD) return false;
+    art.lap.a = art.lap.v = art.wag = 0; quiet.out = false; quiet.wagT = quiet.askT = -1;
+    return true;
+  };
+  const quietLap = (t: number, dt: number) => {
+    if (!quiet.on) return;
+    const ob = ship.orbit, L = art.lap, rate = world.tune.orbitRoll, reach = world.tune.orbitReach, x = ship.x + ship.fxNow.ox, y = ship.y + ship.fxNow.oy;
+    // (a new flight starts with nothing of the last one's)
+    if (quiet.flight !== ship.launchT) { quiet.flight = ship.launchT; quiet.since = -1; quiet.satsOut = quiet.out = quiet.quick = false; quiet.calm = 0; quiet.wagT = quiet.askT = -1; L.a = L.v = art.wag = 0; }
+    const settled = orbitSettled(ob);
+    if (!ob.on) quiet.since = -1; else if (settled && quiet.since < 0) quiet.since = t;
+    if (ship.poise !== 0) quiet.satsOut = true;
+    if (ob.pass !== quiet.pass) { quiet.pass = ob.pass; quiet.markT = t; }
+    // No act is under way: nothing of the ship's is out, asked for or spoken for, it is not turning, stepping aside, struck, visited or called home, and
+    // nothing round the planet has had it busy for a while.
+    const idle = settled && ship.r3d && !orbitTurning(ob) && ship.bank === 0 && !scrollTarget.stow.busy && scrollTarget.stow.cargo === 0 && ship.poise === 0 && ship.poiseK === 0
+      && !ship.visited && !ship.landWanted && !ship.man && ship.dodge.ms < 0 && ship.alarm === 0 && gear.ask === 0 && gear.panel.on === 0 && lastTurn.ms < 0 && ship.lostT < 0
+      && (ship.apart.satsT < 0 || t - ship.apart.satsT > ACT_REST);
+    // Quiet: that, the turn up over the poles not free to be announced, the orbit with its planet (the page still), and the ship in front of it inside the window.
+    const rest = idle && (ob.turn === 3 || ob.hold) && ob.lag === 0 && ob.held === 0 && ob.tug === 0;
+    quiet.calm = rest && ob.z > 0 && x < world.dims.cw - 24 && y > 24 && y < world.dims.vh - 24 ? quiet.calm + dt : 0;
+
+    // ---- the salute: once a visit, with the page at rest at its end ----
+    const due = world.tune.salute >= 0.5 && saluteDue(mind.prevScrollY, world.dims.sh - world.dims.vh, t - mind.lastScroll, quiet.saluted, world.dims.vh, world.tune.bottom);
+    if (quiet.wagT >= 0) {
+      const sec = (t - quiet.wagT) / 1000;
+      if (!idle || sec >= SALUTE_S) quiet.wagT = -1; // (cut short by anything that begins, it levels below)
+      else {
+        art.wag = saluteBank(sec);
+        // one small puff a side, the thrusters' own white and grey: the first starts the bank, the second sends it back the other way
+        if (quiet.puffs < 2 && sec >= quiet.puffs * 0.25 * SALUTE_S) {
+          const h = headVec(), side = quiet.puffs++ === 0 ? 1 : -1;
+          // (a puff goes where it is blown and cannot shrink on its way, so one whose way would lie on the corner button, or in the margin the planet's side keeps
+          // round it, is not let off: core/keepout. The hull banks all the same, and is itself above the button on every orbit: core/orbit orbitRests.)
+          const btn = scrollTarget.button, at = rcsSpot(WING_U, side), mark = world.tune.puffMark, far = puffFar(mark) * ship.zK;
+          if (!btn.on || wayClear(at.x, at.y, at.x + side * h.rx * far, at.y + side * h.ry * far, btn, btn.clear + puffR(mark) * ship.zK)) {
+            ship.rcsT.r = t;
+            rcsPuff(t, WING_U, side, side * jetSpeed * h.rx, side * jetSpeed * h.ry, JET_PUFF, mark);
+          }
+        }
+      }
+    } else if (due && L.a === 0 && art.wag === 0 && quiet.calm >= LAP_CALM && (quiet.look -= dt) <= 0) {
+      // it waits for a clear view of all of it, for room from the corner button, and for nothing to be due meanwhile (looked for as often as a roll looks)
+      quiet.look = LAP_AGAIN;
+      const pl = world.dims.pill, keep = SALUTE_KEEP + bodyHalf() * ship.shown, need = SALUTE_S + SALUTE_MORE;
+      const off = !pl.ok || Math.hypot(Math.max(pl.l - x, 0, x - pl.r), Math.max(pl.t - y, 0, y - pl.b)) >= keep;
+      // (the engine dark, and to stay so: a change of orbit due at the mark is still further off than the salute is long)
+      const dark = ob.thrust === 0 && ob.burn === 0 && (ob.pass + 1 < ob.next || (quiet.markT + LAP_SHORT * 1000 - t) / 1000 >= need);
+      if (off && dark && !r.blocked() && clearIn(t) >= need) { quiet.saluted = true; quiet.wagT = t; quiet.puffs = 0; logEv(t, "the ship rocks its wings at the page's end"); }
+    }
+    if (quiet.wagT < 0 && art.wag !== 0) art.wag -= clamp(art.wag, -SALUTE_OFF * dt, SALUTE_OFF * dt);
+
+    // ---- the roll ----
+    if (quiet.out) {
+      quiet.clear -= dt; quiet.look -= dt;
+      if (quiet.look <= 0) { quiet.look = LAP_AGAIN; quiet.clear = clearIn(t); }
+      // the ease-home rule (core/arc lapOut): out only while the way home from here still ends in time; a salute that is due has it home first
+      if (!rest || due || rate <= 0 || !lapOut(L.a, L.v, quiet.clear, rate)) quiet.out = false;
+    } else if (L.a !== 0 || L.v !== 0) {
+      // on its way home: in a hurry once an act has begun, the slow rate is tuned off, or the slow way would bring it home too late
+      quiet.clear -= dt; quiet.look -= dt;
+      if (quiet.look <= 0) { quiet.look = LAP_AGAIN; quiet.clear = Math.min(quiet.clear, clearIn(t)); }
+      if (!quiet.quick && (!idle || rate <= 0 || lapHomeTime(L.a, L.v, rate) > quiet.clear - 0.5 * LAP_LEAD)) { quiet.quick = true; logEv(t, 'the slow roll is called off'); }
+    } else if (rate > 0 && !due && quiet.wagT < 0 && art.wag === 0 && quiet.calm >= LAP_CALM && ob.thrust === 0 && ob.burn === 0 && (quiet.look -= dt) <= 0) {
+      // home and quiet: one begins if there is time for it
+      quiet.look = LAP_AGAIN; quiet.clear = clearIn(t);
+      if (lapBegins(quiet.clear, rate, reach) && !r.blocked()) { quiet.out = true; quiet.quick = false; logEv(t, 'a slow roll on a quiet lap'); }
+    }
+    if (quiet.out) turnStep(L, (Math.sign(world.tune.roll) || 1) * reach, rate, rate / LAP_EASE, dt); // (out as far as the tune has it reach, and at rest there while the view lasts)
+    else if (L.a !== 0 || L.v !== 0) { if (quiet.quick) turnStep(L, 0, maxRollRate, LAP_QUICK, dt); else turnStep(L, 0, rate, rate / LAP_EASE, dt); }
+  };
   // ---- per frame: plan, step, then draw and puff ----
   const frameChase = (t: number, dt: number) => {
     const Tn = thumb();
@@ -137,7 +265,8 @@ export function createFlight(r: Rig) {
     if (!ship.landWanted) ship.orbit.hurry = false;
     if (!ship.landWanted && scrollTarget.stow.req) { scrollTarget.stow.req = false; ship.stowWaitT = -1; }   // the landing was called off: the bay may open again
     if (!ship.landWanted && seq.s.landQueued) seq.send({ type: 'landCancel' });
-    if (ship.landWanted && !ship.man && beginLand(t)) return;
+    // (a call home finds the hull at its home angle: a quiet lap's roll goes home first; and the landing's first frame is flown and drawn in this one, so none is held)
+    if (ship.landWanted && !ship.man && hullHome(t) && beginLand(t)) { frameLand(t, dt); return; }
     // The tower rises beside the empty pad a beat after the rocket has climbed clear of the pill (and arms that swung clear at ignition close again).
     if (world.dims.pill.ok) seq.send({ type: 'chase', t, clear: seq.s.booster ? nozzle(0).y < artY(-46) : ship.y + bodyHalf() * ship.sCur < world.dims.pill.t - 4, delay: world.tune.towerDelay });
     // The countdown's numbers hold the word's place until the rocket has cleared the pill, then the pill's word fades back.
@@ -147,7 +276,7 @@ export function createFlight(r: Rig) {
       // a) walked away: nothing at all for the long idle (and not before the minimum stay);  b) back at the top: the mission is over.
       if (world.tune.idle > 0 && t - eng > world.tune.idle * (ship.orbit.on && document.hasFocus() ? ORBIT_STAYS : 1) && t - mind.stayFrom > world.tune.stay) { ship.landWhy = 'idle'; ship.landQuick = false; ship.landWanted = true; }
       // Scrolling never lands it (to the top, to the bottom, fast or slow): only an idle spell, the panel opening or the cursor engaging the pill.
-      if (ship.landWanted && beginLand(t)) return;
+      if (ship.landWanted && hullHome(t) && beginLand(t)) { frameLand(t, dt); return; }
     }
     const eNow = earthOf(ship.y, Tn);
 
@@ -172,13 +301,15 @@ export function createFlight(r: Rig) {
     // Satellites let out not long ago do: the turn, and the change of orbit it announces, wait for the quiet stretch after them (core/orbit orbitQuiet).
     // So do satellites still to come on a flight that opens with them (`wait`, from flight/sats: the two take turns to come first, core/orbit orbitOpens).
     ship.orbit.hold = ship.apart.wait || !orbitQuiet(ship.apart.satsT, t);
-    ship.orbit.free = !ship.orbit.hold && !scrollTarget.stow.busy && scrollTarget.stow.cargo !== 2 && ship.poise === 0 && ship.poiseK === 0 && !ship.visited && !ship.landWanted && !ship.man;
+    ship.orbit.free = !ship.orbit.hold && !scrollTarget.stow.busy && scrollTarget.stow.cargo !== 2 && ship.poise === 0 && ship.poiseK === 0 && !ship.visited && !ship.landWanted && !ship.man && art.lap.a === 0 && art.wag === 0; // (nor is the turn announced with the hull off its home angle: quiet laps)
     ship.out.T = ship.out.rx = ship.out.ry = ship.out.h = 0;
     ship.acc += dt;
-    let n = 0;
-    while (ship.acc >= STEP && n < 16) { stepChase(STEP); ship.acc -= STEP; n++; ship.stepN++; if (dbg.__rocketTraceOn) (dbg.__rocketTrace ||= []).push([ship.stepN, +ship.x.toFixed(4), +ship.y.toFixed(4), +ship.ang.toFixed(4), +ship.angV.toFixed(3), Math.round(ship.Tact), ship.xf.ph]); }
+    // (where it stood before the last step, for the drawing's even frames: flight/draw `lead`)
+    let n = 0, x0 = ship.x, y0 = ship.y, a0 = ship.ang;
+    while (ship.acc >= STEP && n < 16) { x0 = ship.x; y0 = ship.y; a0 = ship.ang; stepChase(STEP); ship.acc -= STEP; n++; ship.stepN++; if (dbg.__rocketTraceOn) (dbg.__rocketTrace ||= []).push([ship.stepN, +ship.x.toFixed(4), +ship.y.toFixed(4), +ship.ang.toFixed(4), +ship.angV.toFixed(3), Math.round(ship.Tact), ship.xf.ph]); }
     if (n >= 16) ship.acc = 0;
     clampChase(yMin, yMax);
+    lead(n, x0, y0, a0); // (after the clamp: held at an edge, it has not moved)
     const E = earthOf(ship.y, Tn);
     const hh = Math.max(ship.out.h, 1e-6);
     if (ship.out.h > 0) ship.thrNow = ship.out.T / hh; // a frame with no substep keeps the last throttle (else the flame flickers off on fast displays)
@@ -233,6 +364,7 @@ export function createFlight(r: Rig) {
     // The roll of that turn (the orbit's `bank`, eased away where the orbit ended under it) is lent to the roll program's angle while the frame is drawn and then
     // taken back, so the program keeps its own angle and rate. (flight/draw could add `ship.bank` to the frame's roll itself.)
     ship.bank += clamp((ship.orbit.on ? ship.orbit.bank : 0) - ship.bank, -maxRollRate * dt, maxRollRate * dt);
+    quietLap(t, dt);
     if (ship.bank !== 0) { const phi = art.phi, v = art.rollV; art.phi = phi + ship.bank; render(t, E); art.phi = phi; art.rollV = v; }
     else render(t, E);
   };
@@ -241,23 +373,33 @@ export function createFlight(r: Rig) {
     ship.fxNow = sidestep(t, dt, ship.stage === 'flop' ? manFx(t) : NO_FX); // (what is left of a step aside it was called home from eases away as it leaves)
     ship.out.T = ship.out.rx = ship.out.ry = ship.out.h = 0;
     ship.acc += dt;
-    let n = 0;
-    while (ship.acc >= STEP && n < 16 && ship.phase === 'land') { stepLand(STEP); ship.acc -= STEP; n++; }
+    let n = 0, x0 = ship.x, y0 = ship.y, a0 = ship.ang;
+    while (ship.acc >= STEP && n < 16 && ship.phase === 'land') { x0 = ship.x; y0 = ship.y; a0 = ship.ang; stepLand(STEP); ship.acc -= STEP; n++; }
     if (n >= 16) ship.acc = 0;
     if (ship.phase !== 'land') return;
+    lead(n, x0, y0, a0);
     const pad = world.dims.pad;
     const e = Math.max(earthOf(ship.y, ship.anchorY), smooth(clamp((t - ship.landT) / 250, 0, 1)));
     if (ship.out.h > 0) ship.thrNow = ship.out.T / ship.out.h;
     // Heat: it builds with speed through the air and goes when it turns upright.
     const target = ship.stage === 'flop' ? clamp((ship.vy / Math.max(1, ship.vTerm) - 0.2) / 0.7, 0, 1) * Math.sqrt(e) : 0;
     ship.plasmaCur += (target - ship.plasmaCur) * Math.min(1, dt * (ship.stage === 'flop' ? 4 : 18));
+    // After a turn out of orbit the glow waits: it starts part of the way into the turn, and not before the planet has begun its leaving (a planet that
+    // stays where it is, at the page's end with no booster, is waited for no longer than the turn takes), then comes up slowly. It is never ahead of that.
+    const turnMs = deorbitMs(world.tune.deorbit, ship.landQuick), since = t - ship.landT;
+    if (turnMs > 0) {
+      if (glowFrom < 0 && since >= DEORBIT.glow * turnMs && (!scrollTarget.ready || since >= turnMs)) glowFrom = t;
+      ship.plasmaCur = Math.min(ship.plasmaCur, glowFrom < 0 ? 0 : smooth(clamp((t - glowFrom) / (DEORBIT.glowUp * turnMs), 0, 1)));
+    }
     // The heat marks its tiles as it burns: each flight home leaves a little more, for the visit.
     if (extrasOn()) ship.scorch = scorchStep(ship.scorch, ship.scorchTo, ship.plasmaCur, dt);
     // What burns off it hangs in the sky where it passed: a thin streak behind it, soon gone.
     if (extrasOn() && ship.plasmaCur > 0.3 && t - ship.trailT > 45) { ship.trailT = t; emit(t, ship.x, ship.y, 0, -5, 1500, 0.4, 1.3, 0.4 * ship.plasmaCur, TRAIL); }
-    // The nose-and-tail thrusters that swing it round (thin air only).
-    const turn = wrap(BELLY - ship.ang);
-    if (ship.stage === 'flop' && e < 0.7 && Math.abs(turn) > 12 && t - ship.rcsT.r > 55) {
+    // The nose-and-tail thrusters that swing it round (thin air only). In a turn out of orbit the retro puff comes first, and they fire, more sparely, for what
+    // is left of the turn.
+    const turn = wrap(BELLY - ship.ang), retroTill = DEORBIT.puff * turnMs;
+    if (ship.stage === 'flop' && since < retroTill) { if (t - ship.rcsT.r > RETRO_GAP) retro(t); }
+    else if (ship.stage === 'flop' && (turnMs > 0 ? since < turnMs : e < 0.7) && Math.abs(turn) > 12 && t - ship.rcsT.r > (turnMs > 0 ? SWING_GAP : 55)) {
       ship.rcsT.r = t;
       const s = Math.sign(turn), h = headVec();
       rcsPuff(t, 1, -s, -s * h.rx, -s * h.ry, e); rcsPuff(t, -1, s, s * h.rx, s * h.ry, e);
@@ -273,6 +415,17 @@ export function createFlight(r: Rig) {
     }
   };
 
+  /**
+   * The retro puff of a turn out of orbit: the pair of thrusters at the end of the hull that leads blow the way it is going, quicker than it goes, so the puff
+   * runs on ahead. Hardly moving, it is the old nudge: the nose's pair, upward.
+   */
+  const retro = (t: number) => {
+    const v = Math.hypot(ship.vx, ship.vy);
+    ship.rcsT.r = t;
+    if (v < 8) { rcsAxial(t, 1, 0); return; }
+    const h = headVec(), ux = ship.vx / v, uy = ship.vy / v, lead = ux * h.nx + uy * h.ny >= 0 ? 1 : -1, k = 1 + v / 140;
+    for (const s of [-1, 1]) rcsPuff(t, lead, s, ux * k, uy * k, RETRO_PUFF, world.tune.puffMark);
+  };
   // Nothing attached to the hull (hatch, dish, arm, probe pylon) is ever seen outside it in flight: before the descent burn the bay is stowed and shut
   // (rocketParts3d folds it away in well under a second once asked). The wait is capped so a stuck flag can never keep it on the ground.
   const beginLand = (t: number): boolean => {
@@ -289,6 +442,7 @@ export function createFlight(r: Rig) {
     if (ship.orbit.on && (!orbitLeaves(ship.orbit, ship.x, scrollTarget.pos.r, world.dims.cw) || (ship.y > catchY() - HOME_ROOM && t - ship.homeAskT < HOME_WAIT * 1000))) return false;
     ship.stowWaitT = -1;
     if (!seq.askLand()) return false; // the arms are busy (never, without a booster)
+    const round = ship.orbit.on;
     ship.scorchTo = Math.min(SCORCH_MAX, ship.scorch + 1);
     if (ship.dodge.ms >= 0 && ship.dodge.offT < 0) ship.dodge.offT = t;
     ship.phase = 'land'; ship.arc.s = 1; ship.orbit.on = false; ship.homeSize = ship.shown; ship.goAround = false; ship.landWanted = false; ship.touched = false; ship.thrNow = 0; ship.acc = 0; ship.man = null; ship.fxNow = NO_FX; ship.xf.ph = 0; ship.xf.want = 0;
@@ -307,9 +461,17 @@ export function createFlight(r: Rig) {
     const dist = Math.max(60, ship.yFlip - ship.y);
     const a = 0.8 * world.tune.grav, T = Math.max(0.5, world.tune.fallT) * (ship.landQuick ? 0.7 : 1);
     ship.vTerm = clamp(a * (T - Math.sqrt(Math.max(0, T * T - (2 * dist) / a))), 60, 2600);
-    ship.vy = Math.max(ship.vy, 80);
-    // The first push: a deorbit nudge from the thrusters.
-    rcsAxial(t, 1, 0);
+    glowFrom = -1;
+    // The turn out of orbit (--rocket-deorbit): it keeps the speed it has, the one it really came round at (the orbit gives its unhurried one), and the step
+    // bends that into the fall (core/physics); its first sign is a retro puff, on this frame. With no belly-first fall to turn into, or tuned off, it drops at once.
+    if (world.tune.deorbit > 0 && ship.stage === 'flop') {
+      if (round) { ship.vx = went.vx; ship.vy = went.vy; }
+      retro(t);
+    } else {
+      ship.vy = Math.max(ship.vy, 80);
+      // The first push: a deorbit nudge from the thrusters.
+      rcsAxial(t, 1, 0);
+    }
     return true;
   };
   const finishLand = (why = 'home') => {
@@ -318,7 +480,7 @@ export function createFlight(r: Rig) {
     ship.phase = 'pad'; ship.stage = 'flop'; ship.arc.s = 1; ship.orbit.on = false; scrollTarget.flying = false; scrollTarget.stow.req = false;
     // Home from a landing it hangs where the arms caught it (the pad's work then sets it down); snapped home it is seated.
     ship.x = world.dims.pad.x; ship.y = why === 'home' ? catchY() : parkY(); ship.vx = ship.vy = 0; ship.ang = ship.angV = 0; ship.man = null; ship.fxNow = NO_FX; ship.plasmaCur = 0; ship.thrNow = 0; ship.Tact = ship.Rx = ship.Ry = 0; ship.sCur = sPad();
-    art.rollArm = false; art.rollT0 = -1; art.phi = art.rollV = 0; ship.bank = 0; drawRoll(true); noStep();
+    art.rollArm = false; art.rollT0 = -1; art.phi = art.rollV = 0; ship.bank = 0; drawRoll(true); noStep(); still();
     // Caught and the engine cut: a beat later the tower folds away. Snapped home (tab hidden, panel opened): it goes at once.
     seq.send(why === 'home' ? { type: 'home', stowMs: world.tune.stowDelay } : { type: 'snap' });
     rocketEl.style.visibility = 'hidden';
@@ -342,7 +504,7 @@ export function createFlight(r: Rig) {
     logEv(t, 'liftoff');
     setShiver(false); vap.fuelLvl = 0; // vapor already out lives on round the liftoff
     // A real launch from the pad: the roll program is armed (it waits for the rocket to leave the pad, then the delay). Relights never roll.
-    art.rollArm = true; art.rollT0 = -1; art.phi = art.rollV = 0; ship.bank = 0; drawRoll(true); noStep();
+    art.rollArm = true; art.rollT0 = -1; art.phi = art.rollV = 0; ship.bank = 0; drawRoll(true); noStep(); still();
     docEl.setAttribute('data-rocket-flying', '');
     rocketEl.style.visibility = 'visible';
     ship.thrNow = 0;
@@ -352,9 +514,11 @@ export function createFlight(r: Rig) {
     // A booster's engines throw more, started a little wider. No faster than the first lot: smoke reaches no further over the page than it did.
     if (seq.s.booster) { burst(t, world.dims.pad.x - 3, groundY(), 10, 130, 18); burst(t, world.dims.pad.x - 6, groundY(), 6, 80, 12); }
   };
-  // Dev checks: `go()` takes a settled ship back to the halfway orbit, to turn up over the poles again at its next pass; `state()` says where the turn stands.
+  // Dev checks: `go()` takes a settled ship back to the halfway orbit, to turn up over the poles again at its next pass; `state()` says where the turn stands;
+  // `quiet()` says where a quiet lap's roll and the salute stand, and `quiet(true)` lets this visit have its salute again.
   if (process.env.NODE_ENV !== 'production') (window as unknown as { __polar?: unknown }).__polar = {
     go: () => ship.orbit.on && orbitTurnAgain(ship.orbit),
+    quiet: (again = false) => { if (again) quiet.saluted = false; return { ...quiet, lap: art.lap.a, rate: art.lap.v, wag: art.wag, ahead: ship.orbit.on ? clearIn(now()) : 0, x: ship.x, y: ship.y, z: ship.orbit.z, cargo: scrollTarget.stow.cargo, busy: scrollTarget.stow.busy, thrust: ship.orbit.thrust, satsT: ship.apart.satsT, turnT: ship.apart.turnT, wait: ship.apart.wait, hold: ship.orbit.hold, call: ship.landWanted }; },
     state: () => {
       const o = ship.orbit;
       return { on: o.on, turn: o.turn, t: o.turnT, lead: o.lead, bank: o.bank, shown: ship.bank, jets: o.jets, pass: o.pass, next: o.next, by: o.by, r: scrollTarget.pos.r, free: o.free, far: o.far, inc: o.inc, ax: o.ax, want: { ...o.want }, close: o.close, z: o.z, quick: o.quick, lag: o.lag, hurry: o.hurry, burn: o.burn, flip: o.flip, pace: o.pace, cx: o.cx, cy: o.cy, view: o.on ? orbitView(o, scrollTarget.pos.r, world.dims.cw, world.dims.vh, 8) : 0 };

@@ -24,9 +24,22 @@ const BOOSTER = !new URLSearchParams(location.search).has('bare');
 const REDUCED = '(prefers-reduced-motion: reduce)';
 /** `?long` repeats the article ten times, to check what a long page costs. */
 const SECTIONS = new URLSearchParams(location.search).has('long') ? 120 : 12;
+/** `?worlds` gives each page a planet of its own (`--target-worlds: 1`); `?world=3` holds one world, by its number, on every page (`--target-world`). */
+const ASKED = new URLSearchParams(location.search);
+if (ASKED.has('worlds')) document.documentElement.style.setProperty('--target-worlds', '1');
+if (ASKED.get('world')) document.documentElement.style.setProperty('--target-world', ASKED.get('world') as string);
+/** The demo's two pages. The route is the fragment (`#/notes`), so the built demo needs no server rules. */
+const routeNow = () => (location.hash === '#/notes' ? '/notes' : '/');
 
 export function Demo() {
   const [open, setOpen] = useState(false);
+  // The page: a change of route goes to the top, as a page change does, and is passed on as `pathname` (the flight stays out; the planet is measured again).
+  const [route, setRoute] = useState(routeNow);
+  useEffect(() => {
+    const onRoute = () => { setRoute(routeNow()); window.scrollTo(0, 0); };
+    addEventListener('hashchange', onRoute);
+    return () => removeEventListener('hashchange', onRoute);
+  }, []);
   const [arrived, setArrived] = useState(false);
   const [pill, setPill] = useState<'off' | 'grow' | 'on'>('off');
   const [Flight, setFlight] = useState<ComponentType<ComponentProps<typeof Rocket>> | null>(null);
@@ -37,7 +50,7 @@ export function Demo() {
   const flight = useRef<RocketHandle>(null);
   const [flights, setFlights] = useState<string[][]>([]);
   const onEvent = (e: RocketEvent) => {
-    if (e.flight < 1 || e.name === 'countdown') return; // (a countdown belongs to the flight it starts, which has no number yet)
+    if (e.flight < 1) return; // (the first stack set down, before any flight: a countdown carries the number of the flight it starts)
     setFlights((was) => was.toSpliced(e.flight - 1, 1, [...(was[e.flight - 1] ?? []), e.name.replaceAll('-', ' ') + (e.detail ? ` (${e.detail})` : '')]));
   };
 
@@ -118,17 +131,21 @@ export function Demo() {
 
   return (
     <>
+      {/* The two pages, in the room above the heading (out of the flow: the page is as long as it was). */}
+      <nav style={{ position: 'absolute', insetBlockStart: '0.9rem', insetInline: 0, textAlign: 'center', fontSize: '0.875rem' }}>
+        <a href="#/">Front page</a> · <a href="#/notes">Notes</a> <span style={{ opacity: 0.6 }}>(two pages; with <code>?worlds</code> each has a planet of its own)</span>
+      </nav>
       <main className="page">
-        <h1 data-rocket-mark="Top">scroll-rocket</h1>
+        <h1 data-rocket-mark="Top">{route === '/' ? 'scroll-rocket' : 'Notes'}</h1>
         <p>Scroll down and the rocket on the button takes off. Stop, then move the pointer toward the button, and it comes in to land.</p>
         <p>
           Or ask it: <button type="button" onClick={() => flight.current?.launch()}>Launch</button>{' '}
           <button type="button" onClick={() => flight.current?.home()}>Bring it home</button>{' '}
           {(['satellites', 'rocks', 'barge'] as const).map((cue) => <button key={cue} type="button" data-cue={cue} onClick={() => flight.current?.cue(cue)}>{cue === 'barge' ? 'Next booster to the barge' : cue === 'rocks' ? 'Rocks' : 'Satellites'}</button>)}
         </p>
-        {Array.from({ length: SECTIONS }, (_, i) => (
+        {Array.from({ length: route === '/' ? SECTIONS : Math.max(4, SECTIONS - 4) }, (_, i) => (
           <section key={i}>
-            <h2>Section {i + 1}</h2>
+            <h2>{route === '/' ? 'Section' : 'Note'} {i + 1}</h2>
             <p>This is placeholder text. It is here to make the page long enough to scroll, so that there is somewhere for the rocket to go.</p>
             <p>Drag the planet at the right edge to scroll the page: it stands in for the scrollbar where the rocket flies.</p>
           </section>
@@ -191,13 +208,13 @@ export function Demo() {
         </div>
       )}
 
-      <ScrollTarget pathname="/" anchors={PILL} />
+      <ScrollTarget pathname={route} anchors={PILL} />
       {Flight && (
         <Flight
           open={open}
           pill={pill === 'on'}
           arrived={arrived}
-          pathname="/"
+          pathname={route}
           anchors={BOOSTER ? ON_BOOSTER : BARE}
           pad={stage.current?.host}
           ref={flight}

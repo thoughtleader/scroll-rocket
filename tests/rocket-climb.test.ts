@@ -48,6 +48,23 @@ describe('the pad seen from high up', () => {
     expect(geo.farY(29.56)).toBeGreaterThan(foot + 5); expect(geo.farX()).toBeGreaterThan(1408 + 8);
     expect(geo.farY(29.56) - geo.farY(-45)).toBeCloseTo((foot - top) / 2, 6);
   });
+
+  it('stops short of the button a long way off: a booster in its arms is never under the button’s top edge, and the pad as shipped is where it was', () => {
+    const { world, geo } = launch(), edge = geo.artY(29.56), bells = () => geo.farY(5.7 - 40.42 + 22.5);
+    // (as shipped the pad is seen at 0.55 of its size at its smallest: its foot 17 px x 0.45 under the edge, as before)
+    world.far = 0.55;
+    expect(geo.farY(29.56) - edge).toBeCloseTo(17 * 0.45, 6);
+    // out of sight at the page's end (0.15) its foot used to be 14 px under the edge, the caught booster with it, over the button's corner
+    world.far = 0.15;
+    expect(bells()).toBeLessThan(edge - 2.9); expect(bells()).toBeGreaterThan(edge - 3.1);
+    // and on the way there the bells are never under 3 px clear, with no jump
+    let was = NaN;
+    for (let f = 1; f >= 0.15; f -= 0.01) {
+      world.far = f;
+      expect(bells(), `bells at ${f.toFixed(2)}`).toBeLessThan(edge - 2.9);
+      const y = geo.farY(29.56); if (was === was) expect(Math.abs(y - was)).toBeLessThan(0.3); was = y;
+    }
+  });
 });
 
 describe('from the parting to the planet', () => {

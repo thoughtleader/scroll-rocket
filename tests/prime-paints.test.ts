@@ -4,80 +4,118 @@ import { primePaints } from '../src/flight/prime';
 
 /** A flight's first paints are made in the page's quiet moments, by throwaway copies that no eye sees and that are gone a moment later. */
 describe('primePaints', () => {
-  afterEach(() => { vi.useRealTimers(); delete (document as { getAnimations?: unknown }).getAnimations; });
-  const stand = (o: { up?: boolean; rest?: boolean; seen?: boolean; loaded?: boolean } = {}) => {
+  afterEach(() => {
+    vi.useRealTimers(); delete (document as { getAnimations?: unknown }).getAnimations;
+    document.documentElement.removeAttribute('style');
+  });
+  const stand = (o: { up?: boolean; rest?: boolean; seen?: boolean; loaded?: boolean; sea?: boolean } = {}) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
-    const state = { up: o.up ?? true, rest: o.rest ?? true, flying: false, seen: o.seen ?? true, loaded: o.loaded ?? true };
+    const state = { up: o.up ?? true, rest: o.rest ?? true, flying: false, steady: false, seen: o.seen ?? true, loaded: o.loaded ?? true, sea: o.sea ?? true };
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (state.seen ? 'visible' : 'hidden') });
     Object.defineProperty(document, 'readyState', { configurable: true, get: () => (state.loaded ? 'complete' : 'loading') });
-    document.body.innerHTML = '<div class="rocket-layer"><div class="rocket"><svg viewBox="0 0 24 40"><g id="heat" opacity="0" data-live="0"><defs><linearGradient id="rocket-heat"></linearGradient></defs><g class="rocket__sheath"><path d="M0 0"/></g></g></svg></div><div class="rocket__clip"><div class="rocket__splash"></div></div><span class="rocket__puff"></span></div>';
+    document.body.innerHTML = '<button class="pill"><i class="crew"></i></button><div class="rocket-layer"><div class="rocket"><svg viewBox="0 0 24 40"><g id="heat" opacity="0" data-live="0"><defs><linearGradient id="rocket-heat"></linearGradient></defs><g class="rocket__sheath"><path d="M0 0"/></g><g class="rocket__trail"><path d="M0 0"/></g></g></svg></div><div class="rocket__clip"><div class="rocket__splash"></div></div><span class="rocket__puff"></span></div><p class="host"></p>';
     const layer = document.querySelector<HTMLElement>('.rocket-layer')!, also = vi.fn();
-    const stop = primePaints(layer, document.getElementById('heat')!, () => state.up, also, () => state.flying, () => state.rest);
+    const stop = primePaints(layer, document.getElementById('heat')!, {
+      up: () => state.up, also, flying: () => state.flying, rest: () => state.rest, steady: () => state.steady,
+      own: (el) => layer.contains(el) || !!el.closest('.pill'), sea: () => state.sea,
+    });
     /** The clock moves on to `ms` after the start. */
     const to = (ms: number) => vi.advanceTimersByTime(ms - performance.now() + t0), t0 = performance.now();
     const show = (seen: boolean) => { state.seen = seen; document.dispatchEvent(new Event('visibilitychange')); };
-    return { layer, stop, to, show, state, also, kids: () => layer.children.length };
+    /** The copies that are in now (the layer's own three come first). */
+    const copies = () => Array.from(layer.children).slice(3) as HTMLElement[];
+    return { layer, stop, to, show, state, also, copies, kids: () => layer.children.length };
   };
+  /** What is running in the page, as the browser lists it. */
+  const run = (...list: { on: string; ends: number; box?: [number, number] }[]) => {
+    (document as unknown as { getAnimations: () => unknown[] }).getAnimations = () => list.map((a) => {
+      const target = document.querySelector(a.on)!;
+      const [w, top] = a.box ?? [0, 0];
+      target.getBoundingClientRect = () => ({ width: w, height: w, top, left: 0, bottom: top + w, right: w }) as DOMRect;
+      return { playState: 'running', effect: { target, getComputedTiming: () => ({ endTime: a.ends }) } };
+    });
+  };
+  /** When each paint is made on a page that is quiet from the start (ms after it). */
+  const AT = { puffs: 3000, deck: 3450, rings: 3900, flat: 4350, sheath: 4800, trail: 5250, fan: 5700, water: 6150, barge: 6600 };
 
-  it('makes one paint in each quiet stretch, in the order a flight meets them, none in the page\'s first three seconds, and then holds nothing', () => {
-    const { layer, to, also, kids } = stand();
+  it('makes one paint in each quiet moment, what a liftoff meets first, none in the page\'s first three seconds, and then holds nothing', () => {
+    const { layer, to, also, kids, copies } = stand();
     to(2999);
     expect(kids()).toBe(3);
-    to(3000);
-    expect(kids()).toBe(5);
-    // the fan a liftoff lights under the bells, in a clip of its own: its two gradients, and the clip's rounded shape and mask
-    const deck = layer.lastElementChild as HTMLElement, bells = deck.firstElementChild as HTMLElement;
-    expect(deck.className).toBe('rocket__clip');
-    expect(deck.style.getPropertyValue('--fan-stop')).toBe('8px');
-    expect(bells.className).toBe('rocket__splash');
-    expect(bells.hasAttribute('data-bells')).toBe(true);
-    const flat = layer.children[3] as HTMLElement; // the flat box on a layer of its own, at an angle, goes in with the fan
-    expect(flat.style.transform).toContain('rotate');
-    expect(flat.style.willChange).toBe('transform');
-    expect(+flat.style.opacity).toBeGreaterThanOrEqual(1 / 255); // weaker than one part in 255, a flat layer is not drawn at all
+    to(AT.puffs); // a frost flake and a wisp of vapor: one kind of paint, and the longest still a liftoff met
+    expect(copies().map((c) => c.className)).toEqual(['rocket__puff', 'rocket__puff']);
     to(3399);
     expect(kids()).toBe(5);
     to(3400); // out again before the next goes in
     expect(kids()).toBe(3);
-    to(3799);
+    to(AT.deck); // the fan a liftoff lights under the bells, in a clip of its own: its two gradients, faded toward the tower in its own paint
+    const deck = copies()[0], bells = deck.firstElementChild as HTMLElement;
+    expect(copies().length).toBe(1);
+    expect(deck.className).toBe('rocket__clip');
+    expect(bells.className).toBe('rocket__splash');
+    expect(bells.hasAttribute('data-bells')).toBe(true);
+    expect(bells.style.getPropertyValue('--fan-end')).toBe('70px');
+    to(AT.rings - 1);
     expect(also).not.toHaveBeenCalled();
-    to(3800);
+    to(AT.rings);
     expect(also).toHaveBeenCalledTimes(1);
     expect(kids()).toBe(3);
-    to(4600);
-    expect(kids()).toBe(5);
-    expect(layer.querySelectorAll('.rocket__puff').length).toBe(3); // the page's own and the two copies
-    to(5400); // the landing burn's fan (the plain one) goes in with the plasma: a flight meets both on its way home
-    expect(kids()).toBe(5);
-    expect(layer.children[3].className).toBe('rocket__splash');
-    expect(layer.children[3].hasAttribute('data-bells')).toBe(false);
-    expect(layer.lastElementChild!.querySelector('svg')).not.toBeNull();
-    to(6200);
+    to(AT.flat); // two boxes on layers of their own, at an angle: one flat, one of two colours (a layer the browser keeps as a picture)
+    expect(copies().length).toBe(2);
+    for (const flat of copies()) {
+      expect(flat.style.transform).toContain('rotate');
+      expect(flat.style.willChange).toBe('transform');
+      expect(+flat.style.opacity).toBeGreaterThanOrEqual(1 / 255); // weaker than one part in 255, a flat layer is not drawn at all
+    }
+    expect(copies()[0].style.borderLeftWidth).toBe('');
+    expect(copies()[1].style.borderLeftWidth).toBe('2px');
+    // the plasma, a part at a time: each is a paint of its own kind
+    to(AT.sheath);
+    expect(copies().length).toBe(1);
+    expect(copies()[0].querySelector('.rocket__sheath')).not.toBeNull();
+    expect(copies()[0].querySelector('.rocket__trail')).toBeNull();
+    to(AT.trail);
+    expect(copies().length).toBe(1);
+    expect(copies()[0].querySelector('.rocket__trail')).not.toBeNull();
+    expect(copies()[0].querySelector('.rocket__sheath')).toBeNull();
+    to(AT.fan); // the landing burn's fan (the plain one)
+    expect(copies().map((c) => [c.className, c.hasAttribute('data-bells')])).toEqual([['rocket__splash', false]]);
+    // the sea's two masks, each round a layer of its own
+    to(AT.water);
+    expect(copies().map((c) => c.className)).toEqual(['rocket-sea__layer']);
+    expect((copies()[0].firstElementChild as HTMLElement).style.willChange).toBe('transform');
+    to(AT.barge);
+    expect(copies().map((c) => c.className)).toEqual(['rocket-sea__clip']);
+    expect(vi.getTimerCount()).toBe(1); // (only the last copy's way out)
+    to(AT.barge + 400);
     expect(kids()).toBe(3);
     expect(also).toHaveBeenCalledTimes(1);
+    expect(layer.querySelectorAll('.rocket__puff').length).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it('keeps the copies unseen, and leaves the real ones as they were', () => {
-    const { layer, to } = stand();
+    const { to, copies } = stand();
     const seen: HTMLElement[] = [];
-    for (const at of [3000, 4600, 5400]) { to(at); seen.push(...(Array.from(layer.children).slice(3) as HTMLElement[])); }
-    expect(seen.length).toBe(6);
+    for (const at of Object.values(AT)) { to(at); seen.push(...copies()); }
+    expect(seen.length).toBe(10);
     for (const c of seen) {
       expect(c.style.visibility).toBe('visible');
-      // (the clip is as the real one, at full strength with nothing of its own to show: the fan inside it is the unseen one)
-      const shown = c.className === 'rocket__clip' ? c.firstElementChild as HTMLElement : c;
-      expect(shown.style.visibility).toBe('visible');
+      // (a clip or a mask is as the real one, at full strength with nothing of its own to show: what is inside it is the unseen one)
+      const shown = /rocket__clip|rocket-sea__/.test(c.className) ? c.firstElementChild as HTMLElement : c;
       expect(+shown.style.opacity).toBeLessThanOrEqual(0.004); expect(+shown.style.opacity).toBeGreaterThan(0);
     }
     // the first of each class is still the real one (the page's own lookups find it), and no name is in the page twice
     expect(document.querySelector('.rocket__splash')!.parentElement!.className).toBe('rocket__clip');
     expect(document.querySelectorAll('#rocket-heat').length).toBe(1);
     expect(document.getElementById('heat')!.getAttribute('opacity')).toBe('0');
-    // the plasma's copy is shown, with its streaks still
-    const heat = seen[5].querySelector('g')!;
-    expect(heat.getAttribute('opacity')).toBe('1');
-    expect(heat.getAttribute('data-live')).toBe('0');
+    // the plasma's copies are shown, with their streaks still
+    for (const ship of seen.slice(5, 7)) {
+      const heat = ship.querySelector('g')!;
+      expect(heat.getAttribute('opacity')).toBe('1');
+      expect(heat.getAttribute('data-live')).toBe('0');
+      expect(heat.querySelector('defs')).toBeNull();
+    }
   });
 
   it('is put off by a whole quiet stretch by whatever the reader does', () => {
@@ -88,18 +126,22 @@ describe('primePaints', () => {
     expect(kids()).toBe(3);
     to(3700);
     expect(kids()).toBe(5);
-    to(4000);
+    to(4100); // (the puffs are out; the fan in its clip went in at 4150 otherwise)
     document.body.dispatchEvent(new Event('pointermove', { bubbles: true }));
-    to(4799);
+    to(4899);
+    expect(kids()).toBe(3);
+    to(4900);
+    expect(kids()).toBe(4);
+    to(5349);
     expect(also).not.toHaveBeenCalled();
-    to(4800);
+    to(5350);
     expect(also).toHaveBeenCalledTimes(1);
     // a reader who never stops: nothing is made
-    for (let at = 5000; at < 20000; at += 500) { to(at); window.dispatchEvent(new Event('scroll')); }
+    for (let at = 5500; at < 20000; at += 500) { to(at); window.dispatchEvent(new Event('scroll')); }
     expect(kids()).toBe(3);
   });
 
-  it('waits for the page to load, for the rocket to stand still and for an animation that ends, and for the 3D four seconds at most', () => {
+  it('waits for the page to load, for the rocket to stand still, and for the 3D four seconds at most', () => {
     const a = stand({ loaded: false });
     a.to(9000);
     expect(a.kids()).toBe(3);
@@ -114,13 +156,7 @@ describe('primePaints', () => {
     b.to(5000);
     expect(b.kids()).toBe(3);
     b.state.rest = true;
-    let ends = 500;
-    const anim = { playState: 'running', effect: { getComputedTiming: () => ({ endTime: ends }) } };
-    (document as unknown as { getAnimations: () => unknown[] }).getAnimations = () => [anim];
-    b.to(8000);
-    expect(b.kids()).toBe(3);
-    ends = Infinity; // one that loops for ever is not waited for
-    b.to(8600);
+    b.to(5400);
     expect(b.kids()).toBe(5);
     b.stop();
 
@@ -129,6 +165,50 @@ describe('primePaints', () => {
     expect(c.kids()).toBe(3);
     c.to(7000);
     expect(c.kids()).toBe(5);
+    c.stop();
+  });
+
+  it('waits while the page moves: an animation that ends, one that loops in view, a video playing in view; not for the package\'s own', () => {
+    const a = stand();
+    run({ on: '.host', ends: 500 });
+    a.to(8000);
+    expect(a.kids()).toBe(3);
+    run({ on: '.host', ends: Infinity }); // one that loops for ever out of view is not waited for: it would never end, and no eye is on it
+    a.to(8600);
+    expect(a.kids()).toBe(5);
+    run({ on: '.host', ends: Infinity, box: [40, 100] }); // in view it is
+    a.to(12000);
+    expect(a.kids()).toBe(3);
+    run({ on: '.host', ends: Infinity, box: [40, 5000] });
+    a.to(12300); // (it asks again every 0.8 s)
+    expect(a.kids()).toBe(4);
+    a.stop();
+
+    // the crew walking out to the pad, and whatever else the package itself animates, hold nothing up
+    const b = stand();
+    run({ on: '.crew', ends: 2350, box: [10, 700] }, { on: '.rocket', ends: Infinity, box: [20, 100] });
+    b.to(3000);
+    expect(b.kids()).toBe(5);
+    b.stop();
+
+    const c = stand();
+    const video = document.createElement('video');
+    let paused = false;
+    Object.defineProperty(video, 'paused', { get: () => paused }); Object.defineProperty(video, 'ended', { get: () => false });
+    let top = 100;
+    video.getBoundingClientRect = () => ({ width: 300, height: 200, top, left: 0, bottom: top + 200, right: 300 }) as DOMRect;
+    document.body.append(video);
+    c.to(6000);
+    expect(c.kids()).toBe(3);
+    top = 4000; // scrolled out of view: it plays to no one
+    c.to(6300);
+    expect(c.kids()).toBe(5);
+    top = 100;
+    c.to(8000);
+    expect(c.kids()).toBe(3);
+    paused = true;
+    c.to(8300);
+    expect(c.kids()).toBe(4);
     c.stop();
   });
 
@@ -147,24 +227,138 @@ describe('primePaints', () => {
     expect(kids()).toBe(3);
   });
 
-  it('ends for good when a flight begins, and after a minute of a page that is never still', () => {
-    const a = stand();
-    a.to(3000);
-    a.state.flying = true;
-    a.to(3800);
-    expect(a.also).not.toHaveBeenCalled();
-    expect(a.kids()).toBe(3);
-    expect(vi.getTimerCount()).toBe(0);
-    a.state.flying = false;
-    a.to(30000);
-    expect(a.also).not.toHaveBeenCalled();
+  it('holds no timer once the reader asks for less motion, and starts over when motion is allowed again', () => {
+    const real = window.matchMedia;
+    const calm = { matches: false, on: [] as (() => void)[], addEventListener(_: string, f: () => void) { this.on.push(f); }, removeEventListener(_: string, f: () => void) { this.on = this.on.filter((g) => g !== f); } };
+    window.matchMedia = (() => calm) as unknown as typeof window.matchMedia;
+    try {
+      const { to, kids } = stand();
+      const set = (less: boolean) => { calm.matches = less; for (const f of [...calm.on]) f(); };
+      to(AT.puffs);
+      expect(kids()).toBe(5);
+      set(true);
+      to(20000); // (the copy that is in still goes out)
+      expect(vi.getTimerCount()).toBe(0);
+      expect(kids()).toBe(3);
+      set(false);
+      to(20799);
+      expect(kids()).toBe(3);
+      to(20800);
+      expect(kids()).toBe(4);
+      to(30000); // done: it listens no more
+      expect(calm.on.length).toBe(0);
+    } finally { window.matchMedia = real; }
+  });
 
-    const b = stand({ rest: false });
-    b.to(70000);
+  it('makes nothing on the way up; in a steady orbit it makes what the way home needs; the rest once the rocket is back on its pad', () => {
+    const { to, state, also, copies, kids } = stand();
+    to(AT.puffs);
+    state.flying = true; // a launch after the first paint
+    to(20000);
+    expect(kids()).toBe(3);
+    expect(also).not.toHaveBeenCalled();
+    state.steady = true; // in orbit, slowed, nothing else out: three seconds of that first
+    to(20000 + 2999);
+    expect(kids()).toBe(3);
+    const made: string[] = [];
+    for (let at = 23000; at < 26000; at += 50) { to(at); for (const c of copies()) { const k = c.querySelector('.rocket__sheath') ? 'sheath' : c.querySelector('.rocket__trail') ? 'trail' : c.className; if (!made.includes(k)) made.push(k); } }
+    expect(made).toEqual(['sheath', 'trail', 'rocket__splash']);
+    expect(also).not.toHaveBeenCalled(); // (what a liftoff meets is not made up there: this flight has made its own)
+    // a turn, a satellite, a call home: not steady, and it starts the wait over
+    state.steady = false; state.flying = false; state.rest = false; // landed, the pad still at work
+    to(40000);
+    expect(kids()).toBe(3);
+    state.rest = true;
+    to(40800);
+    expect(copies().map((c) => c.className)).toEqual(['rocket__clip']);
+    to(41250);
+    expect(also).toHaveBeenCalledTimes(1);
+    to(43000);
+    expect(kids()).toBe(3);
     expect(vi.getTimerCount()).toBe(0);
-    b.state.rest = true;
-    b.to(90000);
+  });
+
+  it('is put off in orbit too by what the reader does, and by an orbit that is not steady for long', () => {
+    const { to, state, kids } = stand();
+    to(2000);
+    state.flying = true;
+    state.steady = true;
+    to(5000);
+    state.steady = false;
+    to(6000);
+    state.steady = true;
+    to(8000);
+    window.dispatchEvent(new Event('scroll'));
+    expect(kids()).toBe(3);
+    to(9599);
+    expect(kids()).toBe(3);
+    to(9600); // three seconds of a steady orbit from 6.2 s on, and 0.8 s after the scroll
+    expect(kids()).toBe(4);
+  });
+
+  it('gives up after a minute of a page that is never still on the pad; a flight\'s length is not counted', () => {
+    const a = stand({ rest: false });
+    a.to(70000);
+    expect(vi.getTimerCount()).toBe(0);
+    a.state.rest = true;
+    a.to(90000);
+    expect(a.kids()).toBe(3);
+
+    const b = stand();
+    b.state.flying = true;
+    b.to(200000);
+    b.state.flying = false;
+    b.to(200800);
+    expect(b.kids()).toBe(5);
+    b.stop();
+  });
+
+  it('obeys the host: --rocket-prime 0 is off for good, 2 does not wait for the page, --rocket-busy holds it', () => {
+    const root = document.documentElement;
+    root.style.setProperty('--rocket-prime', '0');
+    const add = vi.spyOn(window, 'addEventListener');
+    const a = stand();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(add).not.toHaveBeenCalled();
+    add.mockRestore();
+    root.style.setProperty('--rocket-prime', '1');
+    a.to(20000);
+    expect(a.kids()).toBe(3);
+    a.stop();
+
+    const b = stand();
+    b.to(AT.puffs);
+    root.style.setProperty('--rocket-prime', '0'); // turned off later: it ends at its next look
+    b.to(20000);
     expect(b.kids()).toBe(3);
+    expect(vi.getTimerCount()).toBe(0);
+    b.stop();
+
+    root.style.setProperty('--rocket-prime', '2');
+    const c = stand();
+    run({ on: '.host', ends: Infinity, box: [40, 100] });
+    c.to(AT.puffs);
+    expect(c.kids()).toBe(5);
+    c.stop();
+
+    root.style.setProperty('--rocket-prime', '1'); root.style.setProperty('--rocket-busy', '1');
+    delete (document as { getAnimations?: unknown }).getAnimations;
+    const d = stand();
+    d.to(9000);
+    expect(d.kids()).toBe(3);
+    root.style.setProperty('--rocket-busy', '0');
+    d.to(9500);
+    expect(d.kids()).toBe(5);
+    d.stop();
+  });
+
+  it('leaves the sea\'s paints out where no booster lands on a barge', () => {
+    const { to, copies, kids } = stand({ sea: false });
+    const made: string[] = [];
+    for (let at = 3000; at < 9000; at += 50) { to(at); for (const c of copies()) if (!made.includes(c.className)) made.push(c.className); }
+    expect(made.some((k) => k.startsWith('rocket-sea'))).toBe(false);
+    expect(kids()).toBe(3);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('is gone at once when stopped, whenever that is', () => {

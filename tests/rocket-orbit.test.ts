@@ -90,6 +90,42 @@ describe('the ship round the planet', () => {
     }
   });
 
+  it('hurries home gently: the hurry comes on with no step, and in view the ship is never seen faster than it may go', () => {
+    const r = 78; let quickest = 0;
+    for (let from = 12; from < 60; from += 2.7) {
+      const o = joined(r); o.vw = 1440;
+      let s = orbitMove(o, H, X, Y, r, TOP, rnd), last = s;
+      for (let t = 0; t < from; t += H) { last = s; s = orbitMove(o, H, X, Y, r, TOP, rnd); }
+      const seen = !hidden(o.z, s, r);
+      let was = Math.hypot(s.x - last.x, s.y - last.y) / H;
+      // called home from a place with no room to leave from: it has to go round for one
+      o.hurry = true; o.hx = X - 41; o.hy = 842;
+      for (let t = 0; t < 12 && !orbitLeaves(o, s.x, r, 1440); t += H) {
+        last = s; s = orbitMove(o, H, X, Y, r, TOP, rnd);
+        const v = Math.hypot(s.x - last.x, s.y - last.y) / H;
+        // (it used to be 2.6 times quicker from one step to the next: 71 px/s more in 1/240 s, and up to 278 px/s in view)
+        if (t < 0.1 && seen) expect(Math.abs(v - was), `step at the call, from ${from.toFixed(1)} s`).toBeLessThan(3);
+        if (!hidden(o.z, s, r) && !hidden(o.z, last, r)) expect(v, `seen at ${t.toFixed(2)} s, from ${from.toFixed(1)} s`).toBeLessThan(TOP * 1.02);
+        quickest = Math.max(quickest, v); was = v;
+      }
+      expect(o.hf).toBeGreaterThanOrEqual(1); expect(o.hf).toBeLessThanOrEqual(2.6);
+    }
+    // out of sight it still makes up the time
+    expect(quickest).toBeGreaterThan(1.5 * TOP);
+  });
+
+  it('lets the hurry go as gently when the call is taken back', () => {
+    const o = joined();
+    for (let t = 0; t < 14; t += H) orbitMove(o, H, X, Y, R, TOP, rnd);
+    o.hurry = true;
+    for (let t = 0; t < 1; t += H) orbitMove(o, H, X, Y, R, TOP, rnd);
+    expect(o.hf).toBeGreaterThan(2.4);
+    o.hurry = false; orbitMove(o, H, X, Y, R, TOP, rnd);
+    expect(o.hf).toBeGreaterThan(2.3);
+    for (let t = 0; t < 3; t += H) orbitMove(o, H, X, Y, R, TOP, rnd);
+    expect(o.hf).toBe(1);
+  });
+
   /** Radians gone round in `secs`, from a settled slow orbit, with the planet's moons at `whirl` times their resting pace. */
   function settledThen(secs: number, whirl: number, each: (o: ReturnType<typeof createOrbit>, t: number) => void = () => {}) {
     const o = joined();

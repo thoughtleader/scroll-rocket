@@ -15,9 +15,9 @@ const FLIGHT = [
 describe('the public moments are mapped from the log', () => {
   it('a flight reads as its public moments, in order, and the other lines are nobody\'s business', () => {
     const told = FLIGHT.map(momentOf).filter((m) => m !== null);
-    expect(told.map((m) => m.name)).toEqual(['countdown', 'liftoff', 'staging', 'satellites', 'polar-turn', 'heading-home', 'go-around', 'heading-home', 'landed']);
-    expect(told.map((m) => m.phase)).toEqual([null, 'climb', null, null, null, 'home', 'climb', 'home', 'pad']);
-    expect(told.map((m) => m.detail)).toEqual([undefined, undefined, undefined, undefined, undefined, 'idle', undefined, 'pointer', 'caught']);
+    expect(told.map((m) => m.name)).toEqual(['countdown', 'liftoff', 'staging', 'polar-turn', 'heading-home', 'go-around', 'heading-home', 'landed']);
+    expect(told.map((m) => m.phase)).toEqual([null, 'climb', null, null, 'home', 'climb', 'home', 'pad']);
+    expect(told.map((m) => m.detail)).toEqual([undefined, undefined, undefined, undefined, 'idle', undefined, 'pointer', 'caught']);
   });
 
   it('one liftoff is told once: the countdown\'s own line for it is not a second one', () => {

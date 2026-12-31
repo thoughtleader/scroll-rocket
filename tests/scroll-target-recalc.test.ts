@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MARKS_MAX, type MarkTrack, markAppr, markHeights, markLead, markNow, markY, thinMarks } from '../src/ScrollTarget';
+import { MARKS_MAX, type MarkTrack, markAppr, markHeights, markLead, markNow, markY, thinMarks } from '../src/core/marks';
 
 /**
  * Reading the tuned values (getComputedStyle of <html>) and the pill's box restyles the page, so ScrollTarget re-reads them only where

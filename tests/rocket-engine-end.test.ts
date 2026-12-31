@@ -61,6 +61,8 @@ describe('the engine end\'s tunes', () => {
     const uses = css.match(/var\(--rocket-fan[^)]*\)/g) ?? [];
     expect(uses.length).toBeGreaterThan(0);
     for (const u of uses) expect(u).toBe(`var(--rocket-fan, ${DEFAULTS.fan})`);
-    expect(css).toMatch(/\.rocket__clip \{[^}]*mask-image: linear-gradient\(to right, #000 calc\(100% - var\(--fan-stop, -8px\) - var\(--fan-fade\)\), transparent calc\(100% - var\(--fan-stop, -8px\)\)\)/);
+    // the fan's own paint fades out before the tower (where the flight says that is, in the fan's own box), and the clip round it wears no mask
+    expect(css).toMatch(/\.rocket__splash::before, \.rocket__splash\[data-bells\]::after \{[^}]*mask-image: linear-gradient\(to right, #000 calc\(var\(--fan-end, 200px\) - var\(--fan-fade\)\), transparent var\(--fan-end, 200px\)\)/);
+    for (const rule of css.match(/\.rocket__clip \{[^}]*\}/g) ?? []) expect(rule).not.toContain('mask');
   });
 });

@@ -68,13 +68,15 @@ html[data-rocket-count] .rocket-pill__count { opacity: 1; transition-duration: 0
 .rocket__nozzle { fill: var(--muted); }
 .rocket__flame { fill: var(--accent); }
 .rocket__core { fill: color-mix(in oklab, var(--accent) 30%, var(--paper)); }
-/* Re-entry plasma: a thin sheath on the belly edge and a few fine streaks; --pl is the heat, 0 to 1. */
-.rocket__heat-end { stop-color: color-mix(in oklab, var(--accent) 45%, orange); }
-.rocket__heat-core { stop-color: color-mix(in oklab, orange 12%, white); }
-.rocket__trail-a { stop-color: color-mix(in oklab, orange 80%, white); stop-opacity: 1; }
-.rocket__trail-b { stop-color: orange; stop-opacity: 0; }
-.rocket__sheath { filter: drop-shadow(-1px 0 3px color-mix(in oklab, orange 90%, transparent)); }
-.rocket__sheath-halo { fill: none; stroke: color-mix(in oklab, orange 80%, var(--accent)); stroke-width: calc(2px + var(--pl, 0) * 2px); stroke-linecap: round; opacity: 0.7; }
+/* Re-entry plasma: a thin sheath on the belly edge and a few fine streaks; --pl is the heat, 0 to 1. Its colours are a mix on --rocket-plasma-warm: at 1 the orange
+   it has always been, at 0 a paper-white core in a pale halo of the accent, with streaks (and the trail's dots, flight/flight) of light grey; between, a blend of
+   the two. Each line below is the warm colour, how much of it, then the pale one. The hull is white and grey either way. */
+.rocket__heat-end { stop-color: color-mix(in oklab, color-mix(in oklab, var(--accent) 45%, orange) clamp(0%, var(--rocket-plasma-warm, 1) * 100%, 100%), color-mix(in oklab, var(--accent) 35%, var(--paper))); }
+.rocket__heat-core { stop-color: color-mix(in oklab, color-mix(in oklab, orange 12%, white) clamp(0%, var(--rocket-plasma-warm, 1) * 100%, 100%), color-mix(in oklab, var(--paper) 60%, white)); }
+.rocket__trail-a { stop-color: color-mix(in oklab, color-mix(in oklab, orange 80%, white) clamp(0%, var(--rocket-plasma-warm, 1) * 100%, 100%), color-mix(in oklab, var(--muted) 45%, var(--paper))); stop-opacity: 1; }
+.rocket__trail-b { stop-color: color-mix(in oklab, orange clamp(0%, var(--rocket-plasma-warm, 1) * 100%, 100%), color-mix(in oklab, var(--muted) 45%, var(--paper))); stop-opacity: 0; }
+.rocket__sheath { filter: drop-shadow(-1px 0 3px color-mix(in oklab, color-mix(in oklab, orange 90%, transparent) clamp(0%, var(--rocket-plasma-warm, 1) * 100%, 100%), color-mix(in oklab, var(--accent) 45%, transparent))); }
+.rocket__sheath-halo { fill: none; stroke: color-mix(in oklab, color-mix(in oklab, orange 80%, var(--accent)) clamp(0%, var(--rocket-plasma-warm, 1) * 100%, 100%), color-mix(in oklab, var(--accent) 40%, var(--paper))); stroke-width: calc(2px + var(--pl, 0) * 2px); stroke-linecap: round; opacity: 0.7; }
 .rocket__sheath-hot { fill: none; stroke: url(#rocket-heat); stroke-width: calc(1.2px + var(--pl, 0) * 1.1px); stroke-linecap: round; }
 .rocket__streak { fill: url(#rocket-trail); transform-box: fill-box; transform-origin: 0 50%; transform: scaleX(calc(0.35 + var(--pl, 0) * 0.75)); animation: rocket-flick 0.13s ease-in-out infinite alternate; }
 .rocket__streak:nth-child(2) { animation-duration: 0.17s; animation-delay: -0.05s; }
@@ -96,19 +98,23 @@ html[data-rocket-flying] .rocket-pill__icon { visibility: hidden; }
 .rocket--booster[data-show="0"] { display: none; }
 .rocket__air { position: absolute; display: none; pointer-events: none; }
 .rocket__clip { position: absolute; left: 0; top: 0; overflow: hidden; pointer-events: none; }
-/* The fan never reaches the tower: while the tower stands the flight says how far in from the pill's right end its footing is (--fan-stop), and the fan
-   fades out over the last 7 px before it, so it has no square end. At --rocket-fan 2 there is no fade: the hard cut it was. */
-.rocket__clip { --fan-fade: calc(7px * clamp(0, 2 - var(--rocket-fan, 1), 1)); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--fan-stop, -8px) - var(--fan-fade)), transparent calc(100% - var(--fan-stop, -8px))); mask-image: linear-gradient(to right, #000 calc(100% - var(--fan-stop, -8px) - var(--fan-fade)), transparent calc(100% - var(--fan-stop, -8px))); }
-/* The fan lies at or below the resting nozzle line, spreading sideways under the rocket, clipped to the pill's own rounded shape. */
-.rocket__splash { position: absolute; left: -50px; top: 0; width: 100px; height: 10px; transform-origin: 50% 0; opacity: 0; will-change: transform, opacity; pointer-events: none; background: radial-gradient(ellipse 50% 100% at 50% 0%, color-mix(in oklab, orange 15%, white) 0, color-mix(in oklab, orange 80%, white) 22%, orange 45%, color-mix(in oklab, var(--accent) 60%, transparent) 72%, transparent 100%); }
-/* Lit off a booster, with its bells still on the button: the same fan in the accent (the engines' own flame, not the landing burn's orange). */
-.rocket__splash[data-bells] { background: none; }
-.rocket__splash[data-bells]::before, .rocket__splash[data-bells]::after { content: ""; position: absolute; left: 0; top: 0; width: 100%; }
-/* --rocket-fan 1, the fan: a low mound under the bells, palest there, with a pale accent either side that thins out and is gone well before the ends (not a
+/* The fan lies at or below the resting nozzle line, spreading sideways under the rocket, clipped to the pill's own rounded shape. It is a layer of its
+   own (the flight moves and fades it each frame); its colour is its ::before's (and, under the bells, its ::after's too). */
+.rocket__splash { position: absolute; left: -50px; top: 0; width: 100px; height: 10px; transform-origin: 50% 0; opacity: 0; will-change: transform, opacity; pointer-events: none; }
+/* The fan never reaches the tower: while the tower stands the flight says where in the fan's own box the tower's footing is (--fan-end, from its left
+   edge) and how many of the box's px one px of the screen is (--fan-k), and the fan's paint fades out over the last 7 px of the screen before it, so it
+   has no square end. At --rocket-fan 2 there is no fade: the hard cut it was. The fade is in the fan's own paint, and not a mask on the clip around
+   it: a masked, rounded clip around a layer of its own is put on the screen in two ways nothing else on a page asks for, and the browser stood still
+   to build each in a liftoff's first seconds (40 to 60 ms each, measured). With no tower the mask ends far outside the box (200 px): nothing fades. */
+.rocket__splash::before, .rocket__splash[data-bells]::after { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 100%; --fan-fade: calc(7px * clamp(0, 2 - var(--rocket-fan, 1), 1) * var(--fan-k, 1)); -webkit-mask-image: linear-gradient(to right, #000 calc(var(--fan-end, 200px) - var(--fan-fade)), transparent var(--fan-end, 200px)); mask-image: linear-gradient(to right, #000 calc(var(--fan-end, 200px) - var(--fan-fade)), transparent var(--fan-end, 200px)); }
+/* The landing burn's fan, orange. */
+.rocket__splash::before { background: radial-gradient(ellipse 50% 100% at 50% 0%, color-mix(in oklab, orange 15%, white) 0, color-mix(in oklab, orange 80%, white) 22%, orange 45%, color-mix(in oklab, var(--accent) 60%, transparent) 72%, transparent 100%); }
+/* Lit off a booster, with its bells still on the button: the same fan in the accent (the engines' own flame, not the landing burn's orange).
+   --rocket-fan 1, the fan: a low mound under the bells, palest there, with a pale accent either side that thins out and is gone well before the ends (not a
    bar of solid accent). Under 1 it is fainter, 0 none; from 1 to 2 it gives way to the bar below. */
 .rocket__splash[data-bells]::before { height: 170%; opacity: clamp(0, min(var(--rocket-fan, 1), 2 - var(--rocket-fan, 1)), 1); background: radial-gradient(ellipse 15% 100% at 50% 0%, color-mix(in oklab, var(--accent) 24%, var(--paper)) 0, color-mix(in oklab, var(--accent) 42%, var(--paper)) 50%, color-mix(in oklab, var(--accent) 40%, transparent) 78%, transparent 100%), radial-gradient(ellipse 50% 42% at 50% 0%, color-mix(in oklab, var(--accent) 55%, var(--paper)) 0, color-mix(in oklab, var(--accent) 50%, var(--paper)) 26%, color-mix(in oklab, var(--accent) 38%, transparent) 52%, transparent 80%); }
 /* --rocket-fan 2: the flat bar of accent it was. */
-.rocket__splash[data-bells]::after { height: 100%; opacity: clamp(0, var(--rocket-fan, 1) - 1, 1); background: radial-gradient(ellipse 50% 100% at 50% 0%, color-mix(in oklab, var(--accent) 30%, white) 0, color-mix(in oklab, var(--accent) 65%, white) 22%, var(--accent) 45%, color-mix(in oklab, var(--accent) 60%, transparent) 72%, transparent 100%); }
+.rocket__splash[data-bells]::after { opacity: clamp(0, var(--rocket-fan, 1) - 1, 1); background: radial-gradient(ellipse 50% 100% at 50% 0%, color-mix(in oklab, var(--accent) 30%, white) 0, color-mix(in oklab, var(--accent) 65%, white) 22%, var(--accent) 45%, color-mix(in oklab, var(--accent) 60%, transparent) 72%, transparent 100%); }
 /* The roll hull: fins facing away draw behind the hull in a lighter tone (set inline); fins facing the viewer draw over it, parted from
    it by a paper hairline whose width grows as they turn toward you (0 in profile, so at rest it is the icon). */
 .rocket__rfins path { fill: var(--ink); stroke: var(--paper); stroke-width: 0; stroke-linejoin: round; paint-order: stroke; }
@@ -244,8 +250,8 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
 @media (min-width: 768px) and (prefers-reduced-motion: no-preference) and (hover: hover) {
   html { scrollbar-width: none; }
   /* The way back: set data-rocket-failed on <html> when the rocket does not come up (its chunk fails, or it never mounts), so the
-     scrollbar returns. */
-  html[data-rocket-failed] { scrollbar-width: auto; }
+     scrollbar returns. The planet marks <html> itself (data-rocket-gone) when it is taken off the page, and takes the mark off when it is put back. */
+  html[data-rocket-failed], html[data-rocket-gone] { scrollbar-width: auto; }
   .scroll-target {
     display: block; position: fixed; z-index: 899; inset-block: 0; inset-inline-end: 0; width: 0; overflow: hidden;
     pointer-events: none; visibility: hidden; user-select: none;

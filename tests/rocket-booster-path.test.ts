@@ -81,14 +81,24 @@ describe.each(SEPARATIONS)('the booster home from %s', (_, input) => {
     }
   });
 
-  it('gathers speed as it falls: never slower from the flop to the burn, and the burn only slows it', () => {
-    const dt = 1 / 240, down = (t: number) => (path.at((t + dt) / T).y - path.at(t / T).y) / dt;
-    const flopped = path.cues.find((c) => c.kind === 'flipStop')!.p * T;
-    let fastest = 0;
-    for (let t = flopped; t + dt <= path.burnAt; t += dt) { expect(down(t + dt) - down(t), `fall at ${t.toFixed(3)} s`).toBeGreaterThan(-1e-6); fastest = Math.max(fastest, down(t + dt)); }
-    for (let t = path.burnAt; t + 2 * dt <= T; t += dt) expect(down(t + dt) - down(t), `burn at ${t.toFixed(3)} s`).toBeLessThan(1e-6);
-    // well up on where it started: just after the parting it falls at under six tenths of its fastest
-    expect(down(0.3)).toBeGreaterThan(0); expect(down(0.3)).toBeLessThan(fastest * 0.6);
+  it('gathers speed while it is large and is the steady fall again when small: fastest long before the burn, never faster after, slow just after the parting', () => {
+    const dt = 1 / 240, flopped = path.cues.find((c) => c.kind === 'flipStop')!.p * T, steady = createBoosterPath({ ...input, gather: 0 });
+    const pace = (way: typeof path, t: number) => (way.at((t + dt) / T).y - way.at(t / T).y) / dt;
+    // (the shipped fall is half way to the full gathering one: both keep the shape)
+    for (const [way, start] of [[path, 0.75], [createBoosterPath({ ...input, gather: 1 }), 0.5]] as const) {
+      const down = (t: number) => pace(way, t);
+      let fastest = 0, when = 0;
+      for (let t = 0.3; t + dt <= T; t += dt) if (down(t) > fastest) { fastest = down(t); when = t; }
+      // its fastest comes in the first half of the way to the burn, while it still has most of its size to lose
+      expect(when).toBeLessThan(0.62 * way.burnAt);
+      expect(way.at(when / T).u - PAD_U, `size at its fastest, ${when.toFixed(2)} s`).toBeGreaterThanOrEqual(0.7 * (input.u - PAD_U));
+      for (let t = Math.min(flopped, when); t + 2 * dt <= when; t += dt) expect(down(t + dt) - down(t), `gathering at ${t.toFixed(3)} s`).toBeGreaterThan(-1e-6);
+      for (let t = when + dt; t + 2 * dt <= T; t += dt) expect(down(t + dt) - down(t), `easing at ${t.toFixed(3)} s`).toBeLessThan(1e-6);
+      // just after the parting it is well under its fastest, and by the burn it is the steady fall: the same place at the same moment from there on
+      expect(down(0.3)).toBeGreaterThan(0); expect(down(0.3)).toBeLessThan(fastest * start);
+      expect(fastest).toBeLessThan(1.45 * pace(steady, 0.4));
+      for (let t = way.burnAt; t <= T; t += 0.05) expect(way.at(t / T).y).toBeCloseTo(steady.at(t / T).y, 6);
+    }
   });
 
   it('steers its fins by the same turn as the steady fall, at the shipped strength: never at their stop, and drawn no smaller while they swing', () => {
@@ -179,6 +189,13 @@ describe('the booster’s phases and clock', () => {
     // and half way between the two it is half way between them
     const half = createBoosterPath({ ...from(520, -40), gather: 0.5 }), full = createBoosterPath({ ...from(520, -40), gather: 1 });
     expect(half.at(0.3).y).toBeCloseTo((steady.at(0.3).y + full.at(0.3).y) / 2, 6);
+    // which is how it ships: a path given no pace of its own takes the tune's default
+    expect(DEFAULTS.boosterFall).toBe(0.5);
+    expect(createBoosterPath(from(520, -40)).at(0.3).y).toBeCloseTo(half.at(0.3).y, 9);
+    // the full gathering fall is at its fastest long before the burn (it used to be at the burn), and never over 1.35 times the steady speed
+    const pace = (way: typeof steady, t: number) => (way.at((t + dt) / T).y - way.at(t / T).y) / dt;
+    expect(pace(full, 0.5 * full.burnAt)).toBeGreaterThan(1.2 * pace(full, full.burnAt));
+    for (let t = 0.3; t < T; t += 0.05) expect(pace(full, t)).toBeLessThan(1.35 * down(0.4));
   });
 
   it('gives every cue exactly once, however the frames fall', () => {

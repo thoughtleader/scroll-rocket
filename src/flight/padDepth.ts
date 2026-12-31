@@ -3,7 +3,7 @@
  * down to the right, and come near again as the ship comes home. The button itself is part of the page and keeps its size.
  */
 import { clamp, easeOut, lerp, smooth } from '../core/math';
-import { farAt, padShift } from '../core/view';
+import { farAt } from '../core/view';
 import { scrollTarget } from '../ScrollTarget';
 import type { Rig } from './rig';
 
@@ -50,7 +50,7 @@ export function createPadDepth(r: Rig) {
     }
     const far = towerSimple(f, world.tune.towerFar, simple);
     if (far !== simple) { simple = far; for (const p of parts) p.classList.toggle('pad--far', far); }
-    const d = devicePixelRatio || 1, go = padShift(world.far), axis = world.dims.pad.x + go.x, foot = geo.artY(29.56) + go.y, one = Math.max(1, Math.round(f * d)) / d;
+    const d = devicePixelRatio || 1, go = geo.farGo(), axis = world.dims.pad.x + go.x, foot = geo.artY(29.56) + go.y, one = Math.max(1, Math.round(f * d)) / d;
     /** A length from the axis or the foot, put on the grid as seen, back in the drawing's px. */
     const grid = (v: number, from: number) => (Math.round((from + v * f) * d) / d - from) / f;
     let odd = false;
@@ -84,8 +84,8 @@ export function createPadDepth(r: Rig) {
     if (Math.abs(size - drawn) < 0.0015 && (size !== 1 || drawn === 1)) return;
     if (!parts.length || !parts[0].isConnected) parts = Array.from(document.querySelectorAll<HTMLElement>(`${r.at.current.pill} .pad`));
     drawn = size;
-    // down into the distance: its foot goes behind the button's top edge, so what is under that line is cut off
-    const go = padShift(world.far), near = drawn === 1;
+    // down into the distance: its foot goes behind the button's top edge, so what is under that line is cut off (a long way off it stops short of the edge: core/view)
+    const go = geo.farGo(), near = drawn === 1;
     for (const p of parts) {
       p.style.scale = near ? '' : drawn.toFixed(4); p.style.translate = near ? '' : `${go.x.toFixed(2)}px ${go.y.toFixed(2)}px`;
       p.style.clipPath = near ? '' : `inset(-100% -100% ${(go.y / drawn).toFixed(2)}px -100%)`;

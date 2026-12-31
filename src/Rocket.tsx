@@ -1,13 +1,15 @@
+/// <reference path="./env.d.ts" />
 'use client';
 
 import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from 'react';
 import { RocketFlame, RocketHalo, RocketPlasma, RocketRollBody } from './RocketArt';
 import { scrollTarget } from './ScrollTarget';
 import type { RocketAnchors } from './anchors';
+import { eventFlight, heldHome } from './core/asks';
 import { createGeometry } from './core/geometry';
-import { orbitDrop } from './core/orbit';
+import { orbitDrop, orbitSettled, orbitTurning } from './core/orbit';
 import { clamp } from './core/math';
-import { mayLaunch } from './core/pad';
+import { mayLand, mayLaunch } from './core/pad';
 import { createPhysics } from './core/physics';
 import { createCount, createMind, createShip, createVapor, createWorld } from './core/state';
 import { createAlien } from './flight/alien';
@@ -138,7 +140,9 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
       if (m.phase && m.phase !== phase) docEl.dataset.rocketPhase = phase = m.phase;
       if (!m.name) return;
       if (m.name === 'liftoff') flights++;
-      const e: RocketEvent = { name: m.name, flight: flights, phase, t: Math.round(time.clock) };
+      // (the clock as it stands at this moment, read without moving it: a moment told on the pad, with the frame loop at rest, is not given the last frame's time)
+      const k = dbg.__rocketTimeScale;
+      const e: RocketEvent = { name: m.name, flight: eventFlight(m.name, flights), phase, t: Math.round(time.clock + (performance.now() - realPrev) * (typeof k === 'number' && k > 0 ? k : 1)) };
       if (m.detail) e.detail = m.detail;
       queueMicrotask(() => { if (live) { dispatchEvent(new CustomEvent('rocket:event', { detail: e })); heard(e); } });
     };
@@ -186,14 +190,28 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     // (the planet's track ends where the ship's lowest orbit is clear of the corner button: the planet asks how low that is)
     scrollTarget.drop = orbitDrop;
     const padDepth = createPadDepth(rig), atmos = createAtmos(rig);
-    // (a flight's first paints, made in the page's quiet moments, with the 3D up, this loop at rest and a flight possible here: flight/prime. Not where
-    // the layer is never shown, and not while a motion-trace harness drives the page: its pictures stay as they were recorded)
-    const unprime = blocked() || '__trace' in window ? () => {}
-      : primePaints(layerEl, plasmaEl, () => !!scrollTarget.gl?.ready(), atmos.prime, () => ship.phase !== 'pad' || !!seq.s.pre, () => !loop.raf && world.eligible);
+    // (a flight's first paints, made in the page's quiet moments, with the 3D up, this loop at rest, nothing at work on the pad and a flight possible
+    // here; what the way home needs and a flight already up still lacks, in its steady orbit: flight/prime. Not where the layer is never shown, and
+    // not while a motion-trace harness drives the page: its pictures stay as they were recorded)
+    const unprime = blocked() || '__trace' in window ? () => {} : primePaints(layerEl, plasmaEl, {
+      up: () => !!scrollTarget.gl?.ready(), also: atmos.prime,
+      flying: () => ship.phase !== 'pad' || !!seq.s.pre,
+      rest: () => !loop.raf && world.eligible && !seq.s.work,
+      // (satellites that are out and only going round do not hold it, or a batch a host cued early would cost the flight its re-entry paints: core/asks satsCalm)
+      steady: () => ship.phase === 'chase' && orbitSettled(ship.orbit) && !orbitTurning(ship.orbit) && !ship.landWanted && !booster.busy() && !sats.acting() && !alien.busy(),
+      own: (el) => layerEl.contains(el) || !!el.closest(`${at.current.pill}, .rocket-sea`),
+      sea: () => !!seq.s.booster && world.tune.barge > 0,
+    });
 
-    const frame = () => {
+    // A flight home the host asked for while the booster was still up (when, on the flight's clock; -1: none), and the flight home as a host's ask makes it.
+    let homeHeld = -1;
+    const wantHome = () => { homeHeld = -1; ship.landWhy = 'host'; ship.landQuick = false; ship.landWanted = true; };
+    const pace = () => { const k = dbg.__rocketTimeScale; return typeof k === 'number' && k > 0 ? k : 1; };
+    const frame = (ts: number) => {
       loop.raf = 0;
       const t = now();
+      // (how long after the frame's own time the clock was read, on the flight's clock: the ship is drawn where it is at the frame's time, flight/draw `leadTo`)
+      art.late = ts > 0 ? clamp(realPrev - ts, 0, 50) * pace() : 0;
       const dt = clamp((t - loop.last) / 1000, 0, 0.05);
       loop.last = t;
       if (t - world.lastMeasure > MEASURE_MS * (dbg.__rocketTimeScale ?? 1)) measure(t);
@@ -205,6 +223,10 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
       alien.frame(t);
       sats.frame(t, dt, alien.busy());
       stepTouches(rig, t); // before the ship is drawn, so the probe's puffs go out in the same frame
+      if (homeHeld >= 0) {
+        const how = heldHome(homeHeld, ship.phase === 'chase', ship.lostT < 0, ship.landWanted, Math.max(mind.lastScroll, mind.engageT), mayLand(seq.s));
+        if (how === 'go') wantHome(); else if (how === 'drop') homeHeld = -1;
+      }
       // (a ship that has been hit is neither flown nor drawn: flight/sats ends its flight)
       if (ship.phase === 'chase') { if (ship.lostT < 0) frameChase(t, dt); }
       else if (ship.phase === 'land') frameLand(t, dt);
@@ -242,6 +264,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     const unwatch = seq.watch((s, was) => {
       if (s.snaps !== was.snaps) { booster.reset(); padDepth.near(); if (ship.phase !== 'pad') finishLand('pad reset'); }
       if (s.launchQueued && !was.launchQueued) start();
+      if (homeHeld >= 0 && mayLand(s) && !mayLand(was)) start(); // (a held flight home: the pad is clear for the ship now)
       if (s.stacked && s.boosterAt === 'pad' && was.boosterAt === 'truck') say(momentNamed('stack-ready')); // the truck has set a stack down (the first of the visit too, where the flight was up to see it)
     });
     // What the host may ask for through the ref (flight/rig RocketHandle). A launch from the pad, as the countdown makes it (a scrolled page gets the tower's
@@ -261,7 +284,8 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
       },
       home: () => {
         if (ship.phase !== 'chase' || ship.lostT >= 0) return false;
-        if (!ship.landWanted) { ship.landWhy = 'host'; ship.landQuick = false; ship.landWanted = true; }
+        // (with the booster still up the ask is held and the booster is not hurried home for it: the frame passes it on once the pad is clear, core/asks)
+        if (!ship.landWanted) { if (mayLand(seq.s)) wantHome(); else homeHeld = now(); }
         start();
         return true;
       },
@@ -303,8 +327,8 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
       alien.dispose();
       sats.dispose();
       endTouches();
-      // (dev hooks whose makers have no end of their own: the turn's and the sea's)
-      if (process.env.NODE_ENV !== 'production') for (const k of ['__polar', '__sea']) delete (window as unknown as Record<string, unknown>)[k];
+      // (dev hooks whose makers have no end of their own: the turn's, the sea's, the booster's and its barge's, the frost's, the ship's wear)
+      if (process.env.NODE_ENV !== 'production') for (const k of ['__polar', '__sea', '__booster', '__barge', '__frost', '__shipWear']) delete (window as unknown as Record<string, unknown>)[k];
       if (!padRef.current) seq.dispose();
       docEl.removeAttribute('data-rocket-flying');
       docEl.removeAttribute('data-rocket-phase');

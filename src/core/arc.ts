@@ -34,6 +34,62 @@ export function rollStep(phi: number, v: number, want: number, max: number, dt: 
   return [phi + rate * dt, rate];
 }
 
+/**
+ * One frame of turning `s.a` (deg) toward `want`: never faster than `max` deg/s, its rate changing by no more than `acc` deg/s2, and slowing in time to stop
+ * on `want` exactly (rollStep, above, only ever comes near). Writes the new angle and rate into `s`, so a frame makes nothing.
+ */
+export function turnStep(s: { a: number; v: number }, want: number, max: number, acc: number, dt: number) {
+  // (`slow`: the most it may be turning now and still stop on the mark, a frame's turn from here included)
+  const d = want - s.a, step = acc * dt, slow = Math.sqrt(step * step + 2 * acc * Math.abs(d)) - step;
+  s.v += clamp(Math.sign(d) * Math.min(max, slow) - s.v, -step, step);
+  // there: all but on it and all but still (what is left of its rate is a frame's worth, so it stops without a jolt)
+  if (Math.abs(s.v) <= step * 1.000001 && Math.abs(d) <= 1.5 * step * dt + 1e-9) { s.a = want; s.v = 0; }
+  else s.a += s.v * dt;
+}
+/** Seconds `turnStep` takes to turn `d` deg from rest to rest. */
+export const turnTime = (d: number, max: number, acc: number) => (Math.abs(d) * acc >= max * max ? Math.abs(d) / max + max / acc : 2 * Math.sqrt(Math.abs(d) / acc));
+
+/**
+ * A quiet lap's roll (flight/flight `quietLap`). In its slow orbit, with nothing out and nothing due, the ship rolls about its long axis while it is in clear view:
+ * out from the home angle (window and black tiles toward us) at the tuned rate and back again, so it is home as it goes round behind the planet and comes out of
+ * its shadow. Seconds it takes to come up to that rate; seconds it is home before the next thing that needs a side of the hull (the pass behind the planet, a call
+ * home, the hatch); what the reckoning allows for a frame's lateness, s; the least of it worth starting for, deg (less than this moves the window a few px on
+ * the hull and is not seen); and the most its reach can be tuned to, deg. How far it goes out is the tune's (`--rocket-orbit-reach`, core/tune `orbitReach`):
+ * there it waits with the view still clear. At the shipped 35 the window stayed in sight in every picture of a roll; at 50 it was out of sight for part
+ * of the lap (where the hull comes nose up through the view), though not at every place on it.
+ */
+export const LAP_EASE = 1.1, LAP_LEAD = 1.5, LAP_SLACK = 0.3, LAP_LEAST = 35, LAP_MOST = 50;
+/** Seconds the way home takes from `a` deg off the home angle, turning at `v` deg/s, at no more than `rate`: still going out, it stops first, and that takes it farther. */
+export function lapHomeTime(a: number, v: number, rate: number) {
+  const acc = rate / LAP_EASE, out = Math.max(0, v * (Math.sign(a) || Math.sign(v)));
+  return out / acc + turnTime(Math.abs(a) + (out * out) / (2 * acc), rate, acc);
+}
+/** The ease-home rule: `a` deg out and turning at `v`, with `clear` s to the next thing that needs a side, it may go on outward only while the way home from here still ends LAP_LEAD s before that. */
+export const lapOut = (a: number, v: number, clear: number, rate: number) => rate > 0 && lapHomeTime(a, v, rate) + LAP_SLACK < clear - LAP_LEAD;
+/** Whether one is worth beginning with `clear` s ahead: there is time to show LAP_LEAST deg of it (or all of its `reach`, where that is less) and be home. */
+export const lapBegins = (clear: number, rate: number, reach = LAP_MOST) => rate > 0 && reach > 0 && 2 * turnTime(Math.min(LAP_LEAST, reach), rate, rate / LAP_EASE) + LAP_SLACK < clear - LAP_LEAD;
+
+/**
+ * The salute at the page's end (flight/flight `quietLap`): once a visit the ship rocks its wings, SALUTE_DEG one way, as far the other, and level. It turns no
+ * faster than SALUTE_PEAK deg/s and each of its three legs spends SALUTE_EASE of its time gathering speed and as much losing it; SALUTE_S, s, follows from those.
+ * The page must have been still this long, ms.
+ */
+export const SALUTE_DEG = 20, SALUTE_PEAK = 60, SALUTE_EASE = 0.2, SALUTE_REST = 600;
+export const SALUTE_S = (4 * SALUTE_DEG) / (SALUTE_PEAK * (1 - SALUTE_EASE));
+/**
+ * Whether the salute is due: the page (`max` px of scroll, in a window `vh` tall) is at least two windows long, it stands within `bottom` px of its end (and in
+ * its lower half, whatever `bottom` is), it has been still for `restedMs`, and this visit has not had one (`done`).
+ */
+export const saluteDue = (scrollY: number, max: number, restedMs: number, done: boolean, vh: number, bottom: number) =>
+  !done && vh > 0 && max >= vh && max - scrollY <= Math.min(Math.max(0, bottom), max / 2) && restedMs >= SALUTE_REST;
+/** 0 to 1 over `x` 0 to 1, from rest to rest: speed gathered evenly over the first `e` of the time, held, and lost over the last `e`. */
+const glide = (x: number, e: number) => (x < e ? (x * x) / (2 * e * (1 - e)) : x > 1 - e ? 1 - ((1 - x) * (1 - x)) / (2 * e * (1 - e)) : (x - e / 2) / (1 - e));
+/** The salute's bank `s` seconds in, deg: a quarter of its time out to one side, half of it across to the other, a quarter back to level. 0 before and after. */
+export function saluteBank(s: number) {
+  const u = clamp(s / SALUTE_S, 0, 1);
+  return SALUTE_DEG * (u < 0.25 ? glide(4 * u, SALUTE_EASE) : u < 0.75 ? 1 - 2 * glide(2 * u - 0.5, SALUTE_EASE) : glide(4 * u - 3, SALUTE_EASE) - 1);
+}
+
 /** The rocket's size at `s`, between its size on the pad and at the planet, with `swell` more of itself at the middle. */
 export const arcSize = (s: number, pad: number, far: number, swell: number) => lerp(pad, far, smooth(clamp(s, 0, 1))) + swell * Math.sin(Math.PI * clamp(s, 0, 1)) ** 1.6;
 

@@ -213,15 +213,16 @@ let count = 0;
 /** Catches the booster in use has on it. */
 export const wear = () => count;
 
-/** Follow the pad's sequencer and write the count where the SVG marks read it (--booster-wear on `root`). */
+/** Follow the pad's sequencer and write the count where the SVG marks read it (--booster-wear on `root`). Returns the way to stop, which takes the dev hook down too. */
 export function watchWear(host: { watch(w: (s: PadState, was: PadState) => void): () => void }, root: HTMLElement) {
   const set = (n: number) => { count = n; root.style.setProperty('--booster-wear', String(n)); };
   // Dev checks only: put a number of catches on the booster.
   if (process.env.NODE_ENV !== 'production') (window as unknown as { __boosterWear?: (n: number) => void }).__boosterWear = set;
-  return host.watch((s, was) => {
+  const stop = host.watch((s, was) => {
     if (!extrasOn()) return;
     const v = Number.parseFloat(getComputedStyle(root).getPropertyValue('--rocket-reuse'));
     const n = wearStep(count, Math.min(WEAR_MAX, Math.max(0, Math.round(Number.isFinite(v) ? v : DEFAULTS.reuse))), s, was);
     if (n !== count) set(n);
   });
+  return () => { stop(); if (process.env.NODE_ENV !== 'production') delete (window as unknown as { __boosterWear?: unknown }).__boosterWear; };
 }

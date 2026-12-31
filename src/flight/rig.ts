@@ -26,11 +26,11 @@ export type RocketEventName = (typeof ROCKET_EVENTS)[number];
 export type RocketPhase = 'pad' | 'climb' | 'orbit' | 'home';
 export type RocketEvent = {
   name: RocketEventName;
-  /** Which flight of this visit, counted from 1 at each liftoff (0: before the first). */
+  /** Which flight of this visit, counted from 1 at each liftoff (0: before the first). A `countdown` carries the number of the flight it starts. */
   flight: number;
   /** The phase from this moment on. */
   phase: RocketPhase;
-  /** Ms on the rocket's own clock, which starts when it mounts. */
+  /** Ms on the rocket's own clock, which starts when it mounts: read at the moment itself, on the pad as in flight. */
   t: number;
   /**
    * `heading-home`: 'idle', 'pointer' (it went for the button), 'host' (`home()`) or 'window' (too narrow to fly in now).
@@ -40,7 +40,7 @@ export type RocketEvent = {
 };
 /** What `cue` can ask for: the satellites, the two rocks thrown at them, and the next booster to the barge. */
 export type RocketCue = 'satellites' | 'rocks' | 'barge';
-/** The ref of `<Rocket>`. Each returns false where it cannot be done now. */
+/** The ref of `<Rocket>`. Each returns false where it cannot be done now, and true only where what it asks for will come of it (core/asks). */
 export type RocketHandle = { launch(): boolean; home(): boolean; cue(name: RocketCue): boolean };
 
 /** A moment as the flight's one teller takes it: a public name (null: none, only the phase changes) and the phase it begins (null: the same). */
@@ -53,14 +53,13 @@ export const momentNamed = (name: RocketEventName) => NAMED[name];
 /**
  * The log lines that are public moments. The log is the flight's own record and the motion trace compares it line for line, so its wording stays as it is:
  * the public names are mapped from it here and nowhere else. (The moments with no line of their own are told by name: the booster's two landings, the
- * orbit, the new stack.)
+ * orbit, the new stack; and the satellites, whose line is written when they are asked for, which can be long before the hatch is open and the first is out.)
  */
 const LINES = new Map<string, Moment>([
   ['countdown starts', NAMED.countdown],
   // (the countdown's own "liftoff (hover countdown...)" line comes just before this one, for the same liftoff)
   ['liftoff', NAMED.liftoff],
   ['staging: the booster parts', NAMED.staging],
-  ['the ship opens its hatch for its satellites', NAMED.satellites],
   ['the turn up over the poles is made', NAMED['polar-turn']],
   ['up over the poles, unannounced', NAMED['polar-turn']],
   ['the ship is hit and comes apart', NAMED['ship-lost']],

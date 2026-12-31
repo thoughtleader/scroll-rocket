@@ -6,15 +6,42 @@ import type { Space3D } from '../planet3d';
 import { clamp, easeIO, lerp, smooth, wrap } from '../core/math';
 import { GEAR_VIEW, orbitSeen, orbitSettled, orbitShade, orbitTall } from '../core/orbit';
 import { heatStart } from '../assets/hull-light';
+import { STEP, deorbitMs, flopSway } from '../core/physics';
 import { STACK } from '../core/scene';
 import type { Rig } from './rig';
 
 // The pad's plane in the depth scene, as a share of the camera distance (toward the viewer from the planet at the top of the page).
 const Z_PAD = 0.68;
 
+/**
+ * Even frames. The flight moves the ship in whole physics steps (core/physics STEP, 240 a second) and a frame takes three, four or five of them as its clock
+ * falls, so a ship drawn at its last step moved a quarter more or less from one frame to the next at a steady speed. The drawing puts it where it is at the
+ * frame's own time instead: at its last step, and on (or back) along what that step moved it, by the part of a step between the two. Only the drawing has
+ * this: the ship's place and heading are never written, so physics, hit tests, the catch and the booster's parting read the stepped ship, as they did.
+ * `mx`, `my`, `ma`: what the last step moved and turned it (px, px, degrees). `f`: how far from that step it is drawn, in steps. `x`, `y`, `a`: what that adds.
+ */
+export type Lead = { mx: number; my: number; ma: number; f: number; x: number; y: number; a: number };
+export const newLead = (): Lead => ({ mx: 0, my: 0, ma: 0, f: 0, x: 0, y: 0, a: 0 });
+/** A step that took it further than this (px, degrees) was a jump and not a movement, so nothing is drawn on from it; and the furthest back it is drawn, in steps. */
+const JUMP = 12, SWING = 8, BACK = 4;
+/** Nothing is added: the ship is drawn at its step. */
+export const leadNone = (L: Lead) => { L.mx = L.my = L.ma = L.f = L.x = L.y = L.a = 0; };
+/**
+ * A frame's lead. `n` steps were taken and the last of them moved the ship by (`mx`, `my`) and turned it `ma`; `acc` is the time not yet stepped and `late` how
+ * long after the frame's own time the clock was read (both seconds). A frame with no step keeps the last movement and goes further along it. The ship is
+ * never drawn at an earlier moment than it was last drawn at.
+ */
+export function leadTo(L: Lead, n: number, mx: number, my: number, ma: number, acc: number, late: number) {
+  if (n > 0) { const jump = Math.abs(mx) > JUMP || Math.abs(my) > JUMP; L.mx = jump ? 0 : mx; L.my = jump ? 0 : my; L.ma = Math.abs(ma) > SWING ? 0 : ma; }
+  L.f = Math.max(clamp((acc - late) / STEP, -BACK, 1), L.f - n);
+  L.x = L.mx * L.f; L.y = L.my * L.f; L.a = L.ma * L.f;
+}
+
 export function createDraw(r: Rig) {
   const { ship, world, seq, logEv, at } = r;
-  const { rocketEl, flameEl, plasmaEl, splashEl, clipEl, hullEl } = r.els;
+  const { rocketEl, flameEl, plasmaEl, splashEl, hullEl } = r.els;
+  /** What the fan was last told of where it ends (flight/draw `--fan-end`, `--fan-k`). */
+  let fanEnd = '', fanK = '';
   const { sPad, groundY, parkY, offPad, artY } = r.geo;
   const { puffQ } = r.fx;
   /** What only the drawing keeps: the size and throttle it last showed, the 3D space it last drew into, and the roll. */
@@ -22,6 +49,29 @@ export function createDraw(r: Rig) {
     sT: 0, thSm: 0, thT: 0, thPk: 0, thDecT: 0,
     sent: null as Space3D | null,
     rollArm: false, rollT0: -1, rollFrom: 0, rollTo: 0, rollDur: 800, rollV: 0, phi: 0, phiDrawn: 0,
+    // even frames (`leadTo`): what this frame's drawing adds to the stepped ship, and how long after the frame's own time its clock was read (ms; Rocket's frame)
+    lead: newLead(), late: 0,
+    // quiet laps (flight/flight `quietLap`): a slow roll out from the home angle and back (deg and deg/s) and the salute's bank (deg), each on top of the roll
+    // program's angle in the frame sent to the 3D ship and nowhere else; 0 is home, and 0 is all they ever are under a motion trace
+    lap: { a: 0, v: 0 }, wag: 0,
+  };
+  // ---- even frames ----
+  // Off while a motion-trace harness drives the page (it sets window.__trace): what it recorded is the ship drawn at its steps.
+  const even = !('__trace' in window);
+  let leadPh = ship.phase;
+  /** No lead: the ship is drawn at its step (it has just been put somewhere: the pad, a liftoff). */
+  const still = () => leadNone(art.lead);
+  /**
+   * The frame's lead, once its steps are taken (flight/flight): `n` of them, the last from (`x0`, `y0`) heading `a0`. Nothing is carried over a change of phase
+   * (the frame it changes in is drawn at its step), and nothing is added once it is down: on the pad it stands where its step has it.
+   */
+  const lead = (n: number, x0: number, y0: number, a0: number) => {
+    const L = art.lead, changed = ship.phase !== leadPh;
+    leadPh = ship.phase;
+    if (!even || world.tune.smooth < 0.5 || (ship.phase === 'land' && ship.stage === 'bounce')) { leadNone(L); return; }
+    if (changed) leadNone(L);
+    leadTo(L, n, ship.x - x0, ship.y - y0, wrap(ship.ang - a0), ship.acc, art.late / 1000);
+    if (changed) L.f = L.x = L.y = L.a = 0;
   };
   // The re-entry streaks flick (the stylesheet's rocket-flick) only while the heat shows: an animation on SVG paths repaints the page's root layer every frame,
   // seen or not, so it is paused (data-live="0") whenever the plasma is at 0.
@@ -140,8 +190,8 @@ export function createDraw(r: Rig) {
     stepRoll(t, sDt);
     const wob = ship.phase === 'chase'
       ? Math.sin(t / 60) * Math.exp(-(t - ship.jinkT) / 500) * 2.5 + (e > 0.3 ? Math.sin(t / 55) * (ship.thrNow / Math.max(1, world.tune.main)) * 2 : 0)
-      : ship.stage === 'flop' ? Math.sin(t / 210) * 5 * clamp(ship.vy / Math.max(1, ship.vTerm), 0, 1) + Math.sin(t / 95) * 1.6 : 0;
-    const a = ship.ang + ship.fxNow.spin + wob;
+      : ship.stage === 'flop' ? flopSway(t, t - ship.landT, deorbitMs(world.tune.deorbit, ship.landQuick), clamp(ship.vy / Math.max(1, ship.vTerm), 0, 1), ship.angV) : 0;
+    const a = ship.ang + ship.fxNow.spin + wob, ld = art.lead; // (`ld`: even frames; added to where the ship is drawn and to nothing else)
     // 3D or SVG this frame (see drop3d): flying, inside the strip, the switch on and the canvas ready. Decided first, since the depth sizes everything below.
     const gl3 = scrollTarget.gl, xw = ship.x + ship.fxNow.ox;
     const edge = scrollTarget.glLeft + (ship.r3d ? 8 : 36);
@@ -182,7 +232,7 @@ export function createDraw(r: Rig) {
       ship.sCur = lerp(ship.homeSize, sp, Math.max(fell, ship.touched ? smooth(clamp((t - ship.bounceT) / 300, 0, 1)) : 0)) / ship.zK;
     }
     ship.shown = ship.sCur * ship.zK;
-    rocketEl.style.transform = `translate3d(${(ship.x + ship.fxNow.ox - size / 2).toFixed(2)}px, ${(ship.y + ship.fxNow.oy - 0.365 * H).toFixed(2)}px, 0) rotate(${a.toFixed(2)}deg) scale(${(ship.sCur * ship.zK).toFixed(3)})`;
+    rocketEl.style.transform = `translate3d(${(ship.x + ship.fxNow.ox + ld.x - size / 2).toFixed(2)}px, ${(ship.y + ship.fxNow.oy + ld.y - 0.365 * H).toFixed(2)}px, 0) rotate(${(a + ld.a).toFixed(2)}deg) scale(${(ship.sCur * ship.zK).toFixed(3)})`;
     // The main engine's plume follows the throttle: idle is a small flicker, full thrust a plume about 1.7 rockets long (wide and bright),
     // in the vacuum it widens and fades. At liftoff it sputters, then grows with the spool-up (a ramped thrust is a growing flame).
     const burn = ship.phase === 'land' && ship.stage === 'flip' && ship.thrNow > 0;
@@ -229,14 +279,18 @@ export function createDraw(r: Rig) {
     const plume = `translate(12 28) scale(${sx.toFixed(2)} ${(sy * own).toFixed(3)}) translate(-12 -28)`;
     flameEl.setAttribute('transform', plume);
     if (cut > 0.5) {
-      const w = Math.min(80, 5 + cut * 2.4), hh = 2 + Math.min(cut, 20) * 0.15;
-      splashEl.style.transform = `translate3d(${(ship.x + ship.fxNow.ox - pl.l).toFixed(1)}px, ${(groundY() - pl.t).toFixed(1)}px, 0) scale(${(w / 50).toFixed(3)}, ${(hh / 10).toFixed(3)})`;
+      const w = Math.min(80, 5 + cut * 2.4), hh = 2 + Math.min(cut, 20) * 0.15, x = ship.x + ship.fxNow.ox - pl.l;
+      splashEl.style.transform = `translate3d(${x.toFixed(1)}px, ${(groundY() - pl.t).toFixed(1)}px, 0) scale(${(w / 50).toFixed(3)}, ${(hh / 10).toFixed(3)})`;
       splashEl.style.opacity = Math.min(1, cut / 6 * (0.85 + Math.random() * 0.15)).toFixed(2);
+      // The fan never crosses the tower: while it stands the fan ends at its footing (or at the pill's right end, if that comes first). The fan is
+      // told where that is in its own box, which is 100 wide with the ship's axis at 50, and how wide it is drawn (the stylesheet fades its paint
+      // out there). Written only while it is lit, and only when it has changed.
+      const end = (seq.s.booster || seq.s.tower !== 'off') && pl.ok ? `${(50 + (Math.min(pl.r, world.dims.towerL) - pl.l - x) * 50 / w).toFixed(1)}px` : '';
+      const k = end ? (50 / w).toFixed(3) : '';
+      if (end !== fanEnd) splashEl.style.setProperty('--fan-end', (fanEnd = end));
+      if (k !== fanK) splashEl.style.setProperty('--fan-k', (fanK = k));
     } else splashEl.style.opacity = '0';
     if (splashEl.hasAttribute('data-bells') !== stacked) splashEl.toggleAttribute('data-bells', stacked);
-    // The fan never crosses the tower: while it stands the fan ends at its footing, that far in from the pill's right end (the stylesheet's mask fades it out there).
-    const ins = (seq.s.booster || seq.s.tower !== 'off') && pl.ok ? `${Math.max(0, pl.r - world.dims.towerL).toFixed(1)}px` : '';
-    if (clipEl.style.getPropertyValue('--fan-stop') !== ins) clipEl.style.setProperty('--fan-stop', ins);
     const flameOp = lerp(0.45, 1, e) * clamp(0.4 + 0.8 * th, 0, 1);
     // The ship's own engine is dark while it rides a booster, and lights just before they part (1 with no booster).
     const lit = r.booster.lit(t);
@@ -249,7 +303,9 @@ export function createDraw(r: Rig) {
         art.sent = gl3;
         gl3.setRocket({
           // (a launch is looked at from close in, world.zoom: bigger, and that much farther from the pad's foot)
-          x: world.dims.pad.x + (xw - world.dims.pad.x) * world.zoom, y: artY(29.56) + (ship.y + ship.fxNow.oy - artY(29.56)) * world.zoom, u: (size / 24) * ship.sCur * world.zoom, a, roll: art.phi, vx: ship.vx, vy: ship.vy, shade, wear: ship.hull.wear, hull: ship.hull, park: ship.orbit.on ? orbitSettled(ship.orbit) && !ship.visited : undefined, show: !ship.orbit.on || (orbitSettled(ship.orbit) && orbitSeen(ship.orbit, scrollTarget.pos.r, GEAR_VIEW, world.dims.cw, world.dims.vh, ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.5 * scrollTarget.pos.r)), dim: ship.orbit.on ? orbitShade(ship.orbit, ship.x, ship.y, scrollTarget.pos.r, world.dims.cw) : 0, alarm: ship.alarm, flinch: world.tune.dodgeFlinch,
+          // (`show` is what the gear, a relay, a salvage and a look through the porthole wait for: never with the hull off its home angle, `art.lap` and `art.wag`,
+          // which belong to an orbit and are not drawn out of one)
+          x: world.dims.pad.x + (xw + ld.x - world.dims.pad.x) * world.zoom, y: artY(29.56) + (ship.y + ship.fxNow.oy + ld.y - artY(29.56)) * world.zoom, u: (size / 24) * ship.sCur * world.zoom, a: a + ld.a, roll: art.phi + (ship.orbit.on ? art.lap.a + art.wag : 0), vx: ship.vx, vy: ship.vy, shade, wear: ship.hull.wear, hull: ship.hull, park: ship.orbit.on ? orbitSettled(ship.orbit) && !ship.visited : undefined, show: !ship.orbit.on || (art.lap.a === 0 && art.wag === 0 && orbitSettled(ship.orbit) && orbitSeen(ship.orbit, scrollTarget.pos.r, GEAR_VIEW, world.dims.cw, world.dims.vh, ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.5 * scrollTarget.pos.r)), dim: ship.orbit.on ? orbitShade(ship.orbit, ship.x, ship.y, scrollTarget.pos.r, world.dims.cw) : 0, alarm: ship.alarm, flinch: world.tune.dodgeFlinch,
           fx: sx, fy: sy, fo: flameOp * lit,
           fl3: { len: lenQ, wid: widBase, th, dying, e, brake: ship.fxNow.brake || burn, flick: world.tune.flameFlick, core: world.tune.flameCore, parts: world.tune.flameParts }, puffs: puffQ.splice(0),
           bare: ship.orbit.on, bankOn: world.r3dBankCfg >= 0.5 && !ship.orbit.on, depthOn: world.r3dDepthCfg >= 0.5 && !ship.orbit.on, zf: ship.zf, zN: ship.zN, zr: ship.zR, fade: world.r3dFadeCfg >= 0.5 ? 0.3 * ship.zf : 0, t: t / 1000, tilt: ship.orbit.on ? clamp((Math.atan2(ship.orbit.vz, Math.hypot(ship.vx, ship.vy)) * 180) / Math.PI, -50, 50) * smooth(clamp(ship.orbit.age / 0.6, 0, 1)) * Math.cos(Math.PI * smooth(ship.orbit.flip)) : ship.phase === 'chase' && ship.xf.ph !== 0 ? clamp(ship.angV * 0.06, -38, 38) : 0,
@@ -275,6 +331,6 @@ export function createDraw(r: Rig) {
     const size = world.tune.size, sp3 = scrollTarget.pos, orbits = world.r3dCfg >= 0.5 && !!scrollTarget.gl && sp3.r > 1;
     return (size / 24) * arcSize(PART_AT, sPad(), orbits ? orbitTall(sp3.r) / (27.2 * (size / 24)) : 1, (world.tune.swell * 24) / size);
   };
-  return { art, streaksLive, drawRoll, rollHome, drop3d, render, stagedUnit, wear: drawWear };
+  return { art, streaksLive, drawRoll, rollHome, drop3d, render, stagedUnit, wear: drawWear, lead, still };
 }
 export type Draw = ReturnType<typeof createDraw>;

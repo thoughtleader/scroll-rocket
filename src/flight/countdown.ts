@@ -1,5 +1,4 @@
 /** The two waits before a launch: the hover countdown (rest on the pill and it launches itself) and the pre-launch beat of a scroll launch. */
-import { scrollTarget } from '../ScrollTarget';
 import { clamp, easeOut, lerp, smooth } from '../core/math';
 import { mayLaunch, preDue } from '../core/pad';
 import type { Rig } from './rig';

@@ -38,13 +38,18 @@ Use a window at least 768px wide with a mouse, then:
   its heading. While you hold the planet, a small label beside it names the section you would land in.
 
 Add `?bare` to the address to see the rocket on the button alone, without booster and truck. Add `?long` for a page ten times as long.
+Add `?worlds` to give each of the demo's two pages (the links at the top) a planet of its own, or `?world=2` to hold one world (0 to 4) on
+both.
 
-Other scripts: `npm test`, `npm run typecheck`, `npm run build` (the demo, into `dist/`).
+Other scripts: `npm test`, `npm run typecheck`, `npm run build` (the demo, into `dist/`). The type-check runs twice: as the package has
+it, and as a host has it that was made from Vite's React starter (`tsconfig.host.json`: its strict settings, `types: ["vite/client"]`
+and no Node types), over the four entries.
 
 ## Using it in your app
 
 The package is not published to npm. Copy `src/` and `styles.css` into your project, or work from a clone. The entries are TypeScript
-and TSX source, so your bundler has to compile them; the code reads `process.env.NODE_ENV`, which Vite replaces for you. It needs
+and TSX source, so your bundler has to compile them; the code reads `process.env.NODE_ENV`, which Vite replaces for you. Your own
+type-check passes over them without Node's types: that one name is declared in `src/env.d.ts`, which each entry refers to. It needs
 React 19.3.1 or a later 19.x, and three 0.187 (the flight and the planet import it).
 
 The names below are the package's own `exports`. If you copy the files instead, import them by path (`src/RocketArt`,
@@ -53,10 +58,13 @@ The names below are the package's own `exports`. If you copy the files instead, 
 | entry | what | load it |
 |---|---|---|
 | `@thoughtleader/scroll-rocket/art` | the drawings: the icon, the catch tower, the pad | with the page |
-| `@thoughtleader/scroll-rocket/target` | `<ScrollTarget>`, the planet | with the page |
+| `@thoughtleader/scroll-rocket/target` | `<ScrollTarget>`, the planet, and `TARGET_MQ`, the media query it is drawn under | with the page |
 | `@thoughtleader/scroll-rocket/pad` | `createPadStage`, the booster, truck and tower | with the page |
 | `@thoughtleader/scroll-rocket/flight` | `<Rocket>`, the flight | with `import()`, after the page |
 | `@thoughtleader/scroll-rocket/styles.css` | the styles | with the page |
+
+What this page names is what is public. An entry exports a few other names that its own parts talk through (`scrollTarget` on
+`./target` is one, marked `@internal`): they change without notice.
 
 `example/Demo.tsx` is a complete host and the best thing to copy. The steps:
 
@@ -72,6 +80,15 @@ The names below are the package's own `exports`. If you copy the files instead, 
 For the rocket without a booster, leave out `createPadStage`, `pad` and `data-booster`, and put `<CatchTower />` beside the icon.
 
 Use one rocket per page. The components keep shared state in modules and use fixed SVG ids.
+
+A planet for each page (off as shipped): with `--target-worlds: 1` on `:root` the planet is chosen by `pathname`, the same page always
+getting the same one. There are five worlds, all drawn by the one planet in the same greys with the one accent band: `home` (0, the planet
+as it has always been, and the front page's), `wide` (1, a ring opened wide with a broad division), `fine` (2, a thin outer ring nearly
+edge on, fine belts, one moon), `bare` (3, no ring, a deeper grey, heavy belts) and `broad` (4, a broad dense ring, one moon). When the
+page changes while the ship is out, the planet gathers in what goes round it and leaves to the top right as it does when a flight ends;
+the other page's planet then comes in from far off at the same place, and what the flight had out comes back out from behind it with
+its moons. With the ship home the planet is out of sight and simply is the other one at the next launch. `--target-world` holds one
+world on every page. The flat planet (`--target-3d: 0`, or no WebGL) keeps its one drawing; only its moons and spin follow the world.
 
 ### `<Rocket>`
 
@@ -96,8 +113,9 @@ booster camera's picture of it).
 
 These names are new and may still change.
 
-`onEvent` gets `{ name, flight, phase, t, detail? }`: `flight` counts this visit's flights from 1 (0 before the first liftoff), `phase` is
-the phase from that moment on, `t` is ms since the rocket mounted. The same object is the `detail` of a `rocket:event` event on `window`,
+`onEvent` gets `{ name, flight, phase, t, detail? }`: `flight` counts this visit's flights from 1 at each liftoff (a `countdown` carries
+the number of the flight it starts; a `stack-ready` before the first countdown carries 0), `phase` is the phase from that moment on, `t`
+is ms since the rocket mounted, on the pad as in flight. The same object is the `detail` of a `rocket:event` event on `window`,
 for code outside your React tree. Both arrive just after the frame the moment happened in; `ROCKET_EVENTS` lists the names.
 
 | name | when | `detail` |
@@ -108,7 +126,7 @@ for code outside your React tree. Both arrive just after the frame the moment ha
 | `booster-caught` | the tower's arms have the booster | |
 | `booster-on-barge` | the booster is down on the barge at sea | |
 | `orbit` | the ship begins to go round the planet | |
-| `satellites` | the hatch opens for the satellites, which follow one by one | |
+| `satellites` | the hatch is open and the first satellite of a batch is out of it; the others follow one by one | |
 | `polar-turn` | the turn up over the poles is made | |
 | `ship-lost` | wreckage hit the ship and it came apart; no `landed` follows | |
 | `heading-home` | the flight home begins | `idle`, `pointer`, `host` (`home()`) or `window` (too narrow to fly in now) |
@@ -122,15 +140,15 @@ planet: no `orbit` and nothing that happens there. The same goes for the orbit w
 `html[data-rocket-phase]` is `pad`, `climb`, `orbit` or `home` while the flight is mounted, beside `html[data-rocket-flying]`.
 
 The ref has three commands. Each returns false where it cannot be done now (the rocket is not there, your panel is open, motion is
-reduced).
+reduced), and true only where what it asks for will come of it. What can still call it off afterwards is in its row.
 
 | command | |
 |---|---|
 | `launch()` | lift off from the pad, also at the top of the page. If the truck is still at work the launch follows it, on a scrolled page |
-| `home()` | fly home as it does after a long idle; a scroll still calls it back |
-| `cue('satellites')` | the satellites at the next chance in orbit. It keeps the 90 s between them and the turn up over the poles |
-| `cue('rocks')` | two rocks at the satellites that are out. The cloud of wreckage they leave is dealt its card from the deck like any other (`--rocket-loss`): the next card in order, and none while an earlier cloud is still about |
-| `cue('barge')` | the next booster that has room for the sea lands on the barge |
+| `home()` | fly home as it does after a long idle; a scroll still calls it back. False on the pad. Asked while the booster is still up (under the ship, in the air or in the tower's arms), it is true and held: the booster comes down at its own pace, and the flight home begins once the pad is clear for the ship |
+| `cue('satellites')` | one batch of satellites (3 or 4) at this flight's next chance in orbit. It keeps the 90 s between them and the turn up over the poles. False on the pad, on the way home, with a batch already asked for, and while any satellite of an earlier batch is still out: no more than one batch is ever out at once. It is kept for this flight only; a flight that heads home first drops it |
+| `cue('rocks')` | two rocks at the satellites that are out. False unless the ship is in its orbit, not called home, with satellites out. The cloud of wreckage they leave is dealt its card from the deck like any other (`--rocket-loss`): the next card in order, and none while an earlier cloud is still about |
+| `cue('barge')` | the next booster that has room for the sea lands on the barge. This one is kept across flights, until a booster has taken it; it may be asked on the pad |
 
 ```tsx
 const rocket = useRef<RocketHandle>(null);
@@ -138,24 +156,50 @@ const rocket = useRef<RocketHandle>(null);
 addEventListener('rocket:event', (e) => console.log((e as CustomEvent<RocketEvent>).detail.name));
 ```
 
+### Host switches
+
+Two custom properties on `:root` are your say over the paints the rocket makes ahead of its first flight ("First paints" says what
+they are and when each is made). They are read at each step, so either can be set or cleared at any time:
+
+| | default | |
+|---|---|---|
+| `--rocket-prime` | 1 | 0: no primer. Set before the rocket mounts, it adds no listener and no timer; set later, it ends at the next step. The first flight then makes its own first paints, in motion. 2: the paints are made whatever is moving on the page (the reader being idle is enough): for a page with an animation that never rests |
+| `--rocket-busy` | 0 | above 0 it holds the primer while your page is busy in a way the rocket cannot see (a canvas you draw each frame, a script-driven animation, a heavy load); set it back to 0 when the page is quiet |
+
+Neither changes what a command answers or when an event comes. What a command does to the primer matters only on a first flight that
+began before its paints were made, when the two steps re-entry needs are still owed up in the orbit:
+
+| command | the primer's steps in orbit |
+|---|---|
+| `home()` | none from the call on, held during the climb or not: the orbit is over. A flight called home before they were made makes those first paints itself on the way down, in motion, as it would with no primer |
+| `cue('satellites')` | held while the batch comes out, the ship standing with its hatch open. Once it has closed up they are made beside the satellites, which only go round: a batch cued at `orbit` costs the flight none of them |
+| `cue('rocks')` | held until the rocks and the wreckage are gone |
+| `cue('barge')` | no difference. The sea's own step is made on the pad only, so a barge asked for before the primer was through has its sea's first paint in motion |
+
 ### `<ScrollTarget>`
 
 `pathname`, `anchors={{ pill }}` (the button the planet stays clear of), and optionally `resnapEvent` (a window event after which the
 planet reads its custom properties again), `ignore` (a selector for your own overlays, which the star field clears no space round) and
-`marks` (a selector for the headings the planet's lane is marked by; the default is `h2, [data-rocket-mark]`, `''` for none).
+`marks` (a selector for the headings the planet's lane is marked by; the default is `h2, [data-rocket-mark]`, `''` for none). All of
+them but `pathname` are read once, when it mounts.
 
 The section marks: each heading the selector finds gets a short dash at the window's right edge, at the height the planet has when that
 heading is at the top of the window, so the planet passes a dash as its heading passes the top. A page with more than 24 headings keeps
 every so-many-th dash; headings that share the last window of the page share one dash. The label reads the heading's
-`data-rocket-mark` value if it has one, its text otherwise, and a heading's own `scroll-margin-top` is kept. The dashes are there only
-while the planet is, are not in the accessibility tree (the headings are), and cost nothing per frame: they are measured with the
-planet's layout and updated on scroll.
+`data-rocket-mark` value if it has one, its text otherwise, and a heading's own `scroll-margin-top` is kept. A heading is marked where
+it lies in the flow of the page: a sticky heading (or one in a sticky box) where it lies unstuck, however far the page is scrolled, and
+a heading in a fixed box (a drawer, a side menu, a dialog) not at all. A click on a dash scrolls to that same place. The dashes are
+there only while the planet is, are not in the accessibility tree (the headings are), and cost nothing per frame: they are measured
+with the planet's layout and updated on scroll. (A page with sticky headings has their `position` and offsets overridden through the
+element's `style` object for the length of that one measurement, and put back before anything is painted.)
 
 ## Styling and tuning
 
 `styles.css` defines `--ink`, `--paper`, `--muted`, `--rule` and `--accent` with no specificity, so your own `:root` values win. It
 positions the button in the lower right corner. It hides the native scrollbar where the rocket flies; set `data-rocket-failed` on
-`<html>` if the flight fails to load, and the scrollbar returns (the demo does this).
+`<html>` if the flight fails to load, and the scrollbar returns (the demo does this). When `<ScrollTarget>` unmounts it sets
+`data-rocket-gone` on `<html>` itself, which brings the scrollbar back the same way, and takes it off when it mounts again. A page that
+has the stylesheet and never mounts the planet has to set `data-rocket-failed` itself.
 
 The rocket's behaviour is read from custom properties on `:root`. None has to be set. Some of them:
 
@@ -188,6 +232,8 @@ The rocket's behaviour is read from custom properties on `:root`. None has to be
 | `--rocket-deluge` | 1 | the water that floods the pad from just before the engines light until the stack has left, 0 for none |
 | `--rocket-frost` | 1 | the flakes of frost a stack sheds as it leaves the pad: 0 for none, under 1 fewer, up to 2 bigger |
 | `--rocket-hull-light` | 1 | the light on the ship's hull: the heat of a flight home, a pale glow (paper white and light grey, never orange: the plasma beside the hull keeps the warm colours) that travels along the belly and cools into that flight's mark, the hull coming out of the planet's shadow a surface at a time, a reflection or a cloud's shadow passing over it. 0 for none of it, under 1 fainter, up to 2 a brighter glow |
+| `--rocket-deorbit` | 700 | the turn out of orbit when the ship is called home, in ms (a pointer's call takes 450/700 of it): over the first 250 ms a short retro puff while the ship keeps the speed it came round at; over 600 ms that speed is bent into the fall with an eased blend, so nothing steps at the call; the nose comes round to belly first at no more than 170 deg/s, as drawn too (the small sway of the fall gives way while the nose swings fast); the glow of the fall starts at 400 ms, takes 900 ms to come up, and waits until the planet has begun to leave. 0 for none: it drops and glows at once, as it did |
+| `--rocket-plasma-warm` | 1 | the colour of the re-entry glow beside the hull, in the stylesheet alone: 1 is the orange sheath, streaks and trail; 0 a paper-white core in a pale halo of the accent, with streaks and trail dots of light grey; between, a blend. The hull is white and grey either way (`--rocket-hull-light`) |
 | `--rocket-strike` | 1 | how much harder the first rock's strike on a satellite flashes than the strikes after it, 0 for the same flash as the rest |
 | `--rocket-glint` | 5 | one satellite in this many catches the light on a panel as it unfolds (the third let out, then every fifth), 0 for none |
 | `--rocket-loss` | 50 | what a cloud of wreckage brings the ship is dealt from a deck, one card to a cloud and none twice before all have come: a piece goes by close, a panel is salvaged, the ship steps aside, the ship is struck. This is the weight of the "struck" card against the other three when a deck is shuffled: the heavier, the sooner in each deck it comes. It is in every deck, and never the first cloud of a page load: in a visit's first deck it is the second or the third card, and a ship that gets home before the piece arrives meets it with the next cloud. 0 for never. 100 for no deck at all, as it was before there was one: the first cloud of every page load goes for the ship, and after a loss three later clouds in ten |
@@ -204,7 +250,7 @@ The rocket's behaviour is read from custom properties on `:root`. None has to be
 | `--rocket-bird-size` | 1.5 | how large those birds are drawn, in times the size they were recorded at (0.5 to 2.5) |
 | `--rocket-reuse` | 5 | catches before a clean booster |
 | `--rocket-nearmiss` | 20 | catches in 100 that nearly miss |
-| `--rocket-booster-fall` | 1 | how far the booster's fall gathers speed: slow just after the parting, fastest as its landing burn lights, in the same time; 0 for one steady speed all the way down |
+| `--rocket-booster-fall` | 0.5 | how far the booster's fall gathers speed: slow just after the parting, fastest early, while the booster is still large on the page, and back at the steady speed before it is small and its landing burn lights, in the same time; 0 for one steady speed all the way down, 1 for the most |
 | `--rocket-burn-drop` | 1.6 | how much faster than its belly-first fall the ship may be going when its landing burn lights (it drops for a quarter of a second, engine out, as it turns upright; the burn itself only ever slows it); 1 for no speed-up and a longer burn, up to 3 |
 | `--rocket-cam` | 0 | 1 opens a camera view beside the falling booster on hover |
 | `--rocket-fin-steer` | 4 | how far the falling booster's grid fins swing just before it turns (0 to 6; at 4 they go from flat squares to thin dark bars, which is what shows at the page's size, and they never pass 75 degrees), 0 for fins that stay flat |
@@ -217,8 +263,17 @@ The rocket's behaviour is read from custom properties on `:root`. None has to be
 | `--rocket-flame-heart` | 0.7 | how much of a pale accent the flame's hot middle keeps where it used to burn out to paper white (a hole on a pale page): at 1 the full pale accent, a slightly deeper line down the first third of its axis and, in vacuum, a firm line of accent inside the plume's rim. 0 for the flame as it was |
 | `--rocket-fan` | 1 | the fan the lit bells spread along the button at liftoff: 1 is a low, pale mound under the bells that fades out before its ends and short of the tower, 2 the flat bar of accent it was (cut square at the tower), 0 none; values between blend. The landing burn's fan keeps its look and only loses its square end at the tower |
 | `--rocket-stern` | 1 | the ship's stern seen from behind: three dark engine mouths in a lighter ring with a darker rim, 0 for the plain disc it was |
+| `--rocket-smooth` | 1 | even frames: the ship is drawn where it is at the frame's own time, between two of its physics steps (240 a second), so a steady flight moves the same distance in every frame on any display; 0 draws it at its last whole step, as it was (a frame then shows three, four or five steps' worth). The flight itself is the same either way |
+| `--rocket-orbit-roll` | 28 | quiet laps: degrees a second at which the ship rolls about its long axis on a quiet lap: in clear view in front of its planet, with nothing out and nothing due. It rolls out from its home angle (window and black tiles toward the reader) as far as `--rocket-orbit-reach`, where it waits while the view lasts, and back, and is home 1.5 s before its clear view ends, so it goes round behind the planet, and meets its gear, its hatch, the turn up over the poles and a call home, with the window where it was. It takes 1.1 s to come up to the rate, and one begins only where the view is long enough to show all of its reach, or 35 degrees of a longer one (about 6.5 s at 28). 0: it never rolls, as it was; up to 40 |
+| `--rocket-orbit-reach` | 35 | quiet laps: how far that roll goes out, degrees from the home angle. At 35 the window stays in sight all the way out and while it waits there. Up to 50, the reach it had at first: on part of the lap, where the hull comes nose up through the view, the window is then out of sight while it waits. 0: it never rolls |
+| `--rocket-salute` | 1 | once a visit, when the page has come to rest within `--rocket-bottom` px of its end for 0.6 s and the ship is on a quiet lap in clear view with its engine dark, it rocks its wings: 20 degrees one way, 20 the other, level, with one small thruster puff a side. Never on a page shorter than two windows, or with gear, satellites or a turn under way. 0: never |
+| `--rocket-puff-mark` | 1 | how plainly the thruster puffs that are there to be seen show at a reader's size (the two of the salute, and the retro puff of the turn out of orbit): at 1 each is a mid grey, twice as large and lasts about twice as long (half a second); 0: as pale, small and brief as every other thruster puff, as they were; up to 1.5 |
+| `--rocket-bottom` | 150 | how close to the page's end, px, counts as its end for the salute |
 | `--target-size`, `--target-scale` | 92, 3 | the planet's size |
 | `--target-orbit-clear` | 6 | how far above the corner button the ship stays on the lowest of its orbits, px: with a booster the planet's track ends that much higher than the button asks (about 39 px in the demo), and the section marks are laid along that shorter track, the page's last dash where the planet rests |
+| `--target-button-clear` | 6 | the margin round the corner button that nothing going round the planet is drawn in, px (nor in the button's box itself): moons, rocks, wreckage, satellites, the salvage panel, the visitor |
+| `--target-button-fade` | 12 | over how many px short of that margin a rock, a piece of wreckage or a satellite that comes by the button shrinks away to nothing: it passes behind the button and is never drawn bigger than the room it has there (0: only as small as it must be) |
+| `--target-button-lead` | 160 | over how many px of the planet's way down to its rest the moons' orbits are drawn in to pass the button (the far moon's to about four fifths at the end of a page in the demo); 0 leaves it to the last moment, which is quicker than the planet itself moves |
 | `--target-3d`, `--rocket-3d` | 1, 1 | 0 keeps the flat drawings |
 | `--target-marks` | 2 | the section marks in the planet's lane: 2 for the dashes and the label beside a held planet, 1 for the dashes alone, 0 for none |
 | `--target-mark-len` | 10 | a dash's length in px (2 to 40); the current section's dash is half as long again |
@@ -228,12 +283,58 @@ The rocket's behaviour is read from custom properties on `:root`. None has to be
 | `--target-moon-shadow` | 1 | how dark the small shadow is that a moon throws on the planet and its ring as it passes the light, 0 for none |
 | `--target-3d-line` | 0.6 | the thin ink line round the planet's edge (one px at its far size, growing with the planet as the ring's own end line does; heavier on the shade side, fading out at the window's edge), so the body ends in a line as its ring does; 0 for the edge as it was, up to 1 |
 | `--target-ring-solid` | 0.7 | how solid the near half of the ring is where it crosses the planet: at 1 it is the same greys there as against the page and the accent band stops cleanly at its two edges; 0 lets the planet show through it as before |
+| `--target-worlds` | 0 | 1 gives each page a planet of its own, chosen from five worlds by `pathname` (the front page keeps the first, the planet as it has always been); 0 is that one planet on every page |
+| `--target-world` | none | holds one world on every page, by its number: 0 `home`, 1 `wide`, 2 `fine`, 3 `bare`, 4 `broad`; unset or below 0 holds none. A world sets the ring's opening itself, so `--target-ring-tilt` is the first world's only |
 | `--rocket-echo` | 1 | the planet's reflection crossing the ship's steel side on a close pass, 0 for none |
 | `--stars-pass` | 1 | how far a star on the ship's path brightens before the ship passes in front of it (once a flight at most), 0 for none |
 | `--stars-meteor` | 20 | chance in percent of one far meteor in a flight with a long quiet orbit, 0 for none |
+| `--rocket-prime` | 1 | a host switch for the paints made ahead of the first flight: see "Host switches" |
+| `--rocket-busy` | 0 | a host switch that holds those paints: see "Host switches" |
 
 The full list is in `src/core/tune.ts` (`--rocket-*`), `src/ScrollTarget.tsx` and `src/starfield3d.ts` (`--target-*`, `--moon-*`,
 `--stars-*`).
+
+## First paints
+
+The first time a browser paints a new kind of thing (a soft-edged gradient, a masked layer, a stroked shape) it builds what it needs to
+paint that kind, and shows no new frame until it has: 0.05 to 0.25 s for each kind in Chrome. A first flight is full of such kinds, so
+left alone it stops for a moment at liftoff, at staging and at re-entry. The rocket therefore paints each kind once ahead of time, as a
+copy too faint to see (less than one level of a light page), at a moment when nothing on the page is moving. The cost is the same still,
+moved to where no motion shows it:
+
+| step | what it is for | still, ms, lowest to highest and the middle one (Chrome on Windows, 1440x900, 13 first visits) |
+|---|---|---|
+| 1 | the smoke puffs at liftoff and the dust at a landing | 171 to 245 (196) |
+| 2 | the engines' fan on the deck, under the pad's rounded edge, fading out at the tower | 103 to 172 (120) |
+| 3 | the engines' pulses through the smoke and the clouds | 97 to 163 (114) |
+| 4 | layers drawn at an angle (the ship as it leans, a second after liftoff) | under 50 |
+| 5 | the re-entry plasma's sheath | 136 to 210 (149) |
+| 6 | the re-entry plasma's trail | 73 to 132 (87) |
+| 7 | the landing burn's fan | none: step 2 has built it |
+| 8 | the sea under the barge | 86 to 193 (96) |
+| 9 | the barge coming out of that sea | none: step 2 has built it |
+
+In all 0.7 to 1.1 s (0.76 s in the middle) in six stills, the first about 2 s and the last about 5 s after the page is ready, each
+with nothing moving. Without the primer the first flight has the same stills while it moves, and the first barge landing one of 0.2 s.
+A still is as long as the slowest kind in its step, not the sum, and it does not shrink with the copy's size (the copies are a few px
+as it is), so no step can be split into smaller stills: it could only be split into more of them.
+
+When a step is made:
+
+- not before the planet is drawn, and not in the page's first 3 s;
+- only when the reader has left the page alone for 0.8 s (no scroll, wheel, key, pointer or touch), 0.45 s or more after the step before;
+- only in a tab that is seen, with the rocket at rest on its pad;
+- not while an animation or a transition is running on your page (one that never ends counts only while it is in the window), and not
+  while a video is playing in the window. The rocket's own pad crew does not count.
+
+It asks again every 0.8 s, and gives up after a minute of waiting on the pad. If a flight begins first, the steps that re-entry needs (the
+plasma and the landing burn) are made 3 s into the long steady orbit, where the ship barely moves, and never at re-entry itself; the rest
+wait until the rocket is home. Satellites that are out and only going round do not put those steps off; a batch coming out, rocks and
+wreckage do. Under reduced motion, on a touch screen and under 768px there is no flight, and no primer; in a hidden
+tab, and once the reader asks for less motion, it holds no timer.
+
+Two custom properties on `:root` are your say over all of this, `--rocket-prime` and `--rocket-busy`: see "Host switches" under "Using it
+in your app".
 
 ## When it stays put
 

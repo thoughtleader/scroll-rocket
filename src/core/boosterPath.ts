@@ -50,27 +50,46 @@ const fallen = (s: number, a: number, b: number) => {
 };
 /**
  * How the booster's fall is paced, as core/tune last read it (--rocket-booster-fall): 0 is one steady speed from the parting to the brake, 1 a fall that starts
- * slow and gathers speed until its landing burn lights. A path may be given its own (PathInput.gather).
+ * slow, gathers to its fastest while the booster is still large, and is back at the steady speed by the time it is small. A path may be given its own
+ * (PathInput.gather).
  */
-export const fallLook = { gather: 1 };
-/** The gathering fall: its speed just after the parting, as a share of its fastest. */
-const GATHER_FROM = 0.35;
+export const fallLook = { gather: 0.5 };
+/** The gathering fall: its speed just after the parting, as a share of the steady fall's, and how far from then to the steady pace it is at its fastest. */
+const GATHER_FROM = 0.35, GATHER_PEAK = 0.5;
 /**
  * The area so far under the curve the speed gathers along, r (1.5 - r^2 / 2): steeply at first, levelling off into its fastest as the air holds it, so there is
- * no jolt where the brake takes over. Ends at 0.625.
+ * no jolt where it starts to ease. Ends at 0.625.
  */
 const gainSum = (r: number) => r * r * (0.75 - 0.125 * r * r);
 /**
- * The same fall, 0 to 1, gathering speed: it is at GATHER_FROM of its fastest by `a`, gathers to its fastest at `b` and brakes from there, arriving with no speed
- * and no jolt. It never slows before `b`.
+ * The shape of a gathering fall whose steady one is up to speed by `a`: slow until `a`, at its fastest at `m`, and the steady fall itself from `e` on (given
+ * at or before the steady fall's brake). `peak` is its fastest as a share of the steady speed: what the slow start lost is made up by `e` exactly, so the fall
+ * is never ahead of the steady one, and from `e` on it is in the same place at the same moment.
  */
-const gathered = (s: number, a: number, b: number) => {
-  const n = b - a, head = (GATHER_FROM * a) / 2, body = n * (GATHER_FROM + (1 - GATHER_FROM) * gainSum(1));
-  const d = s <= a ? GATHER_FROM * a * s5sum(s / a)
-    : s <= b ? head + GATHER_FROM * (s - a) + (1 - GATHER_FROM) * n * gainSum((s - a) / n)
-    : head + body + (s - b) - (1 - b) * s5sum((s - b) / (1 - b));
-  return d / (head + body + (1 - b) / 2);
+const gatherShape = (a: number, e: number) => {
+  const m = a + GATHER_PEAK * (e - a), n = m - a, back = e - m;
+  // (the steady fall has covered a / 2 + (e - a) by `e`; this one GATHER_FROM a / 2, then n (GATHER_FROM + 0.625 (peak - GATHER_FROM)), then back (1 + (peak - 1) / 2))
+  const peak = (a / 2 + (e - a) - (GATHER_FROM * a) / 2 - 0.375 * GATHER_FROM * n - back / 2) / (0.625 * n + back / 2);
+  return { m, e, peak };
 };
+/**
+ * The same fall, 0 to 1, gathering speed (`a` and `b` as `fallen` has them, `g` its gatherShape): GATHER_FROM of the steady speed by `a`, its fastest at `g.m`
+ * (as the air takes hold of it, just after it has turned onto its belly), eased back to the steady speed by `g.e`, and the steady fall from there on: its
+ * fastest stretch is over while it is still drawn large, and where it is small it is no faster than the steady fall.
+ */
+const gathered = (s: number, a: number, b: number, g: { m: number; e: number; peak: number }) => {
+  if (s >= g.e) return fallen(s, a, b);
+  const n = g.m - a, head = (GATHER_FROM * a) / 2, r = (s - g.m) / (g.e - g.m);
+  const d = s <= a ? GATHER_FROM * a * s5sum(s / a)
+    : s <= g.m ? head + GATHER_FROM * (s - a) + (g.peak - GATHER_FROM) * n * gainSum((s - a) / n)
+    : head + n * (GATHER_FROM + 0.625 * (g.peak - GATHER_FROM)) + (s - g.m) + (g.peak - 1) * (g.e - g.m) * (r - s5sum(r));
+  return d / ((1 + b - a) / 2);
+};
+/**
+ * A move spread evenly, 0 to 1: its speed comes up over the first `e` of the way, holds, and goes down over the last `e`, with no jolt at either end. Its
+ * fastest is 1 / (1 - e) of its mean (a plain ease's is 1.875), so no stretch of it reads as a dash.
+ */
+const even = (p: number, e = 0.25) => (p <= 0 ? 0 : p >= 1 ? 1 : (p < e ? e * s5sum(p / e) : p <= 1 - e ? p - e / 2 : 1 - e - e * s5sum((1 - p) / e)) / (1 - e));
 /** max(0, v) with its corner rounded over `k`. */
 const over = (v: number, k: number) => (v <= -k ? 0 : v >= k ? v : ((v + k) * (v + k)) / (4 * k));
 
@@ -118,11 +137,11 @@ export type PathInput = {
   /** One extra turn (a click), from and to on the 0-1 clock (flipFrom). The engines are out for it and the landing burn waits for its end. */
   flip?: Flip | null;
   /**
-   * `arms` is a barge's deck, not the arms (`mast` then only sets when it turns upright): it is over the deck sooner, takes its time,
-   * comes down leaning a little and tips upright at the end.
+   * `arms` is a barge's deck, not the arms (`mast` then only sets when it turns upright): it takes its time, drifts over to the deck at one even
+   * pace through most of the fall (never a dash sideways), comes down leaning a little and tips upright at the end.
    */
   deck?: boolean;
-  /** How far its fall gathers speed, 0 (one steady speed) to 1 (slow at first, fastest as the burn lights). Left out: as the tune has it (fallLook). */
+  /** How far its fall gathers speed, 0 (one steady speed) to 1 (slow at first, fastest while it is still large, easing by the burn). Left out: as the tune has it (fallLook). */
   gather?: number;
 };
 export type Flip = { from: number; to: number };
@@ -172,7 +191,9 @@ export function createBoosterPath(i: PathInput) {
   const upAt = [Math.min(0.5, Math.max(0.3, low - 0.24)) * T, clamp(low, 0.55, 0.74) * T] as const;
   const settle = 0.8 * T;
   /** Over the arms by here: the rest of the way is straight down. */
-  const overAt = (i.deck ? 0.5 : 0.62) * T;
+  const overAt = 0.62 * T;
+  /** The way over, 0 to 1: to the arms one ease, to a deck (which is far off to the side) an even drift, so that no half second of it is faster than the rest. */
+  const across = (t: number) => (i.deck ? even((t - 0.3) / (overAt - 0.3)) : seg(t, 0.3, overAt));
 
   // ---- the turns ----
   const va = i.va ?? 0;
@@ -189,11 +210,13 @@ export function createBoosterPath(i: PathInput) {
   /** When the landing burn lights with no extra turn in the way, s. */
   const burnPlain = lerp(...upAt, 0.35);
   const burnAt = Math.max(burnPlain, turn?.[1] ?? 0), settleAt = settle;
-  // ---- the fall's pace: one steady speed, or gathering until the burn lights. The times above (upright, the burn, the catch) are the steady fall's either way. ----
+  // ---- the fall's pace: one steady speed, or gathering and easing back to it. The times above (upright, the burn, the catch) are the steady fall's either way. ----
   const gather = unit(i.gather ?? fallLook.gather);
-  // A gathering fall is fastest as the burn of a plain flight lights and brakes from there (a click's extra turn holds the burn back, not this: the path under a
-  // click must not change). Until then it is never lower than the steady fall at the same moment, so it is upright as far above the mast as before, or further.
-  const fell = (q: number) => (gather > 0 ? lerp(fallen(q, ...fallAt), gathered(q, fallAt[0], burnPlain / T), gather) : fallen(q, ...fallAt));
+  // A gathering fall is back at the steady pace as the burn of a plain flight lights, or as the steady brake starts if that is sooner (a click's extra turn holds
+  // the burn back, not this: the path under a click must not change). Until then it is never lower than the steady fall at the same moment, so it is upright as
+  // far above the mast as before, or further, and from then on it is the steady fall.
+  const shape = gather > 0 ? gatherShape(fallAt[0], Math.min(burnPlain / T, fallAt[1])) : null;
+  const fell = (q: number) => (shape ? lerp(fallen(q, ...fallAt), gathered(q, ...fallAt, shape), gather) : fallen(q, ...fallAt));
 
   // the near miss: a crooked, wobbling approach that is gone, speed and all, by the catch
   const miss = i.miss ?? 0;
@@ -201,13 +224,16 @@ export function createBoosterPath(i: PathInput) {
   const wobble = (t: number) => miss * crooked(t) * (9 + 9 * Math.sin((t / T - 0.6) * 2 * Math.PI * 5.5));
 
   /**
-   * It rides the air on its belly, as the ship does: the nose comes up and dips as it rocks, and it slides the way it leans, out to the left and
-   * back. `air` is how much of that there is, from the end of the flop until it turns upright.
+   * It rides the air on its belly, as the ship does: the nose comes up and dips as it rocks, and (on its way to the arms) it slides the way it leans, out to
+   * the left and back. `air` is how much of that there is, from the end of the flop until it turns upright.
    */
   const deep = unit((top - hm - 10) / 120), beat = (2 * Math.PI) / Math.max(1.15, (upAt[0] - flopAt[1]) / 1.6);
   const riding = (t: number) => deep * seg(t, flopAt[1] * 0.45, flopAt[1] * 1.15) * (1 - seg(t, upAt[0] - 0.1, upAt[1]));
   const rock = (t: number) => riding(t) * (9 + 11 * Math.sin(beat * (t - flopAt[1])) + 2.5 * Math.sin(2.7 * beat * t));
-  const slide = (t: number) => -riding(t) * u0 * (8 - 7 * Math.cos(beat * (t - flopAt[1])));
+  // (on its way to a deck it is drifting that way all the while: a slide out and back on top of the drift made one half second of it a dash and the next a pause)
+  // (In units of its size there and then, so that it is a small move by the time the booster is small: at its first size all the way, its way back as it
+  // turned upright was a dash of its own.)
+  const slide = (t: number) => (i.deck ? 0 : -riding(t) * (8 - 7 * Math.cos(beat * (t - flopAt[1]))));
 
   /** Toward the arms as it comes to rest; over a deck, a lean held on the way down and righted at the end. */
   const tip = (t: number) => (i.deck ? -LEAN * seg(t, ...upAt) * (1 - seg(t, 0.84 * T, 0.98 * T)) : TIP * seg(t, settleAt, 0.9 * T) * (1 - seg(t, 0.91 * T, T)));
@@ -216,15 +242,15 @@ export function createBoosterPath(i: PathInput) {
 
   const at = (p: number): BoosterState => {
     const q = unit(p), t = q * T;
-    let x = i.x + i.vx * tx * coast(unit(t / tx)) + (xa - xNat) * s5(unit(t / ta)) + (arms.x - xa) * seg(t, 0.3, overAt);
+    let x = i.x + i.vx * tx * coast(unit(t / tx)) + (xa - xNat) * s5(unit(t / ta)) + (arms.x - xa) * across(t);
     const h = H + vh * th * coast(unit(t / th)) - top * fell(q);
     let y = arms.y - h;
     const body = angleAt(t);
     const a = body + spin(t);
-    x += slide(t) - 9 * u1 * crooked(t);
     // Its size goes by its height, as the ship's does: it is as big as the ship was there, never bigger beside it.
     const size = H > 60 ? smooth(unit(1 - h / H)) : seg(t, 0.15 * T, settle);
     const u = lerp(u0, u1, size);
+    x += slide(t) * u - 9 * u1 * crooked(t);
 
     // The fences: the window's strip and the mast. Nothing in a plain flight touches them; a separation at an edge is eased inside.
     const e = extents(a, u), on = seg(t, 0, 0.3);

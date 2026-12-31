@@ -16,7 +16,8 @@
     "dev": "vite --config example/vite.config.ts",
     "build": "vite build --config example/vite.config.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.host.json",
+    "typecheck:host": "tsc --noEmit -p tsconfig.host.json"
   },
   "peerDependencies": {
     "react": "^19.3.1",

@@ -1,7 +1,8 @@
 /** Where things are: the lane, the pad and its heights, the hull's own points. Pure: all of it read from the state objects. */
+import { CENTRE_Y, HALF_LEN } from './boosterPath';
 import { padShift } from './view';
 import { clamp, smooth } from './math';
-import { CATCH_LIFT, REST, SEAT_LIFT, STACK } from './scene';
+import { BOOSTER_HELD, CATCH_LIFT, REST, SEAT_LIFT, STACK } from './scene';
 import type { Ship, Sky, World } from './state';
 
 /** A gutter at least this wide lets the dodges jink sideways inside it; narrower (or none), they stay vertical so it never leaves the edge column. */
@@ -80,14 +81,16 @@ export function createGeometry({ ship, world, sky, booster = () => false, stacke
   /** The window y of a height in the pad art's frame (core/scene.ts: the button's top is 29.56). */
   const artY = (y: number) => groundY() + (y - 28 - REST) * padUnit();
   /** The same height on the pad as it looks from up here: smaller, and farther down as it goes into the distance (world.far). */
-  const farY = (y: number) => { const foot = artY(29.56); return foot + padShift(world.far).y + (artY(y) - foot) * world.far; };
+  const farY = (y: number) => { const foot = artY(29.56); return foot + farGo().y + (artY(y) - foot) * world.far; };
   /** And the pad's axis: it goes off to the right as it goes away. */
-  const farX = () => world.dims.pad.x + padShift(world.far).x;
+  const farX = () => world.dims.pad.x + farGo().x;
+  /** Where the pad has gone, px (core/view padShift): this pad's, which keeps the bells of a booster in its arms (so far over its foot at full size) clear of the button. */
+  const farGo = () => padShift(world.far, (29.56 - CENTRE_Y - BOOSTER_HELD - HALF_LEN) * padUnit());
   /** Distance from a point to the pill's rect (0 inside it). */
   const pillDist = (mx: number, my: number) => {
     if (!world.dims.pill.ok) return Infinity;
     return Math.hypot(Math.max(world.dims.pill.l - mx, 0, mx - world.dims.pill.r), Math.max(world.dims.pill.t - my, 0, my - world.dims.pill.b));
   };
-  return { gx, bodyHalf, sPad, xBand, pillBlocks, earthOf, headVec, nozzle, groundY, shipSeatY, parkY, catchY, offPad, padCentreY, landY, artY, farY, farX, padUnit, pillDist };
+  return { gx, bodyHalf, sPad, xBand, pillBlocks, earthOf, headVec, nozzle, groundY, shipSeatY, parkY, catchY, offPad, padCentreY, landY, artY, farY, farX, farGo, padUnit, pillDist };
 }
 export type Geometry = ReturnType<typeof createGeometry>;

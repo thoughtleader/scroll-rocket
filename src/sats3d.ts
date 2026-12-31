@@ -6,12 +6,14 @@
  * hard-faceted and turning end over end, so that neither is taken for a moon (assets/rocks). Among the shards the biggest pieces show what broke:
  * a panel, a bent panel and the body of a satellite; a fin, two lengths of hull and the porthole's ring of the ship (assets/wreckage).
  * A relay's answer is a short white light on one satellite's body (assets/gear-jobs); the panel the ship goes after is drawn where the ship has it (core/state gear).
+ * None of them is drawn on the corner button: one that comes by it passes behind, smaller as it nears and gone before it is there (core/keepout).
  */
 import { BoxGeometry, BufferAttribute, BufferGeometry, CircleGeometry, DoubleSide, Group, InstancedMesh, type IUniform, Mesh, Object3D, RingGeometry, ShaderMaterial, TetrahedronGeometry, Vector2, Vector3, Vector4 } from 'three';
 import { rocks as STONES } from './assets/rocks';
 import { armKeys, clearPose, driftKeys, foldKeys, glint, hinges, orientKeys, releasePose, sample } from './assets/satellite-fold';
 import { fragmentGloss, fragments } from './assets/wreckage';
 import { relay, relayOptics } from './assets/gear-jobs';
+import { FLASH_REACH, SAT_REACH, SHARD_REACH, reachOf, shy } from './core/keepout';
 import { clamp, smooth } from './core/math';
 import { gear } from './core/state';
 import { scrollTarget } from './ScrollTarget';
@@ -69,6 +71,8 @@ const ROCK = 6.5;
 const OPENED = orientKeys[orientKeys.length - 1][0];
 /** The first strike's flash at full strength: this much bigger again, and its ring a little heavier (the inner radius of a ring of 1; the others' is 0.86). */
 const HARD_BIG = 0.45, HARD_RING = 0.82;
+/** How much wider than it starts a flash's ring has opened by its end, in the px it is modelled in. */
+const FLASH_OPENS = 13;
 
 /** A solid from loose triangles (assets): every face lit flat. */
 export function solid(positions: Float32Array) {
@@ -124,12 +128,15 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
   const bits = [new InstancedMesh(shardGeo, silverBits, PIECES / 2), new InstancedMesh(shardGeo, blackBits, PIECES / 2), new InstancedMesh(shardGeo, stoneBits, PIECES)];
   // One batch for each piece that shows what broke: as many as there are satellites, or the one ship.
   const parts = PARTS.map((name) => new InstancedMesh(solid(fragments[name].positions), partMats[fragments[name].material], SATS));
+  // How far each solid reaches from its middle (worked out once, here): what passes the corner button is drawn no bigger than the room it has there.
+  const partReach = PARTS.map((name) => reachOf(fragments[name].positions)), rockReach = STONES.map((k) => reachOf(k.positions));
   for (const b of [...bits, ...parts]) { b.frustumCulled = false; b.count = 0; group.add(b); }
 
   // The two stones, one mesh each; a rock wears the one it was thrown as (core/swarm), and turns about that stone's own axis.
   const rockGeos = STONES.map((k) => solid(k.positions)), rockAxes = STONES.map((k) => new Vector3(...k.axis).normalize());
   const rocks = Array.from({ length: ROCKS }, (_, i) => { const m = new Mesh(rockGeos[i % rockGeos.length], stone); m.visible = false; group.add(m); return m; });
 
+  // (the flash's ring is FLASH_REACH wide at its start and opens to FLASH_REACH + FLASH_OPENS: core/keepout has the first, for what passes the button)
   const coreGeo = new CircleGeometry(1, 20), ringGeo = new RingGeometry(0.86, 1, 28), hardRingGeo = new RingGeometry(HARD_RING, 1, 28);
   const flashes = Array.from({ length: 8 }, () => {
     const core = flat([1, 1, 1], 1), ring = flat(pal.muted, 1);
@@ -170,22 +177,25 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
       if (!sw || !pf) return;
       const m = (pf.Rw * view.camD) / (view.camD - pf.zp) / sw.r, gather = pf.gather ?? 0;
       // As the planet leaves it gathers them in: one after another (`at`, 0 the first to 1 the last) each swings in round behind it, smaller as it goes, and is gone.
-      // Where the last one placed is drawn, window px, and whether the planet's disc leaves it in view.
+      // Where the last one placed is drawn, window px, and whether the planet's disc leaves it in view. `reach`: how far it reaches from its middle at scale 1
+      // (0: not given). By the corner button it is drawn smaller, never bigger than the room it has, and not at all on the button (core/keepout shy).
       let sx = 0, sy = 0, front = false;
-      const place = (o: Object3D, p: Point, s: number, at = 0) => {
+      const btn = scrollTarget.button;
+      const place = (o: Object3D, p: Point, s: number, at = 0, reach = 0) => {
         const f = gather > 0 ? smooth(clamp(gather * 1.7 - 0.7 * at, 0, 1)) : 0, c = Math.cos(1.3 * f), sn = Math.sin(1.3 * f), in_ = 1 - 0.75 * f;
         const x = (p.x * c - p.y * sn) * in_, y = (p.x * sn + p.y * c) * in_, pz = p.z + (-1.4 * sw.r - p.z) * f;
         const z = pf.zp + (pz * pf.Rw) / sw.r, k = view.camD / (view.camD - z);
         sx = pf.cx + x * m; sy = pf.cy + y * m; front = pz >= 0 || Math.hypot(x, y) >= sw.r;
         o.position.set((sx - view.left - view.cx) / k, -(sy - view.cy) / k, z);
-        o.scale.setScalar((s * (1 - f) ** 0.7 * m) / k);
+        const drawn = s * (1 - f) ** 0.7 * m;
+        o.scale.setScalar(((btn.on && reach > 0 ? shy(sx, sy, drawn * reach, btn, btn.clear, btn.fade) : 1) * drawn) / k);
       };
       for (let i = 0; i < sats.length; i++) {
         const b = sw.sats[i], s = sats[i], g = s.g, seen = scrollTarget.satsSeen[i];
         g.visible = b.live;
         seen.on = false;
         if (!b.live) continue;
-        place(g, b, Math.min(1, 0.3 + b.age * 1.4), Math.min(1, i / 4));
+        place(g, b, Math.min(1, 0.3 + b.age * 1.4), Math.min(1, i / 4), SAT_REACH);
         seen.x = sx; seen.y = sy; seen.on = front && gather === 0;
         // the way it lies once it is out: turning slowly over
         const ms = b.age * 1000, lx = 0.55 + 0.35 * Math.sin(b.turn * 0.6), ly = 0.6 * Math.sin(b.turn), lz = 0.35;
@@ -217,8 +227,8 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
         const k = sw.rocks[i], g = rocks[i];
         g.visible = k.live;
         if (!k.live) continue;
-        place(g, k, ROCK * Math.min(1, 0.2 + k.age * 1.6));
         const which = k.shape % STONES.length, shape = STONES[which];
+        place(g, k, ROCK * Math.min(1, 0.2 + k.age * 1.6), 0, rockReach[which]);
         if (g.geometry !== rockGeos[which]) g.geometry = rockGeos[which];
         // end over end about an axis a little off the line of sight: the long stone always shows its length, and both show their facets turning
         g.quaternion.setFromAxisAngle(rockAxes[which], shape.phase + shape.rate * k.age);
@@ -233,14 +243,16 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
         const part = b.shape > 0 ? parts[b.shape - 1] : null, mesh = part ?? bits[b.kind ? 2 : i & 1];
         if (part && part.count >= SATS) continue;
         // no two shards the same size (a piece that shows what broke is the size it was), and each burns away at its end
-        place(dummy, b, b.size * (part ? 1 : 0.65 + 0.2 * (i % 4)) * Math.min(1, (b.life - b.age) / BURN), (i % 12) / 12);
+        place(dummy, b, b.size * (part ? 1 : 0.65 + 0.2 * (i % 4)) * Math.min(1, (b.life - b.age) / BURN), (i % 12) / 12, part ? partReach[b.shape - 1] : SHARD_REACH);
         dummy.rotation.set(b.turn, b.turn * 0.7, i);
         dummy.updateMatrix();
         mesh.setMatrixAt(mesh.count++, dummy.matrix);
       }
       if (gp.on === 2 && gather === 0 && parts[0].count < SATS) {
         const k = view.camD / (view.camD - gp.wz), panel = parts[0];
-        dummy.position.set(gp.wx, gp.wy, gp.wz); dummy.scale.setScalar((gp.size * m) / k); dummy.rotation.set(gp.turn, gp.turn * 0.7, gp.i);
+        // (in the ship's claw it is where the ship has it, and that is above the button; should it ever be beside it, it passes behind like the rest)
+        const drawn = gp.size * m, near = btn.on ? shy(view.left + view.cx + gp.wx * k, view.cy - gp.wy * k, drawn * partReach[0], btn, btn.clear, btn.fade) : 1;
+        dummy.position.set(gp.wx, gp.wy, gp.wz); dummy.scale.setScalar((near * drawn) / k); dummy.rotation.set(gp.turn, gp.turn * 0.7, gp.i);
         dummy.rotateOnWorldAxis(TOWARD, gp.roll);   // (in a claw it turns on the page with the ship that has it)
         dummy.updateMatrix();
         panel.setMatrixAt(panel.count++, dummy.matrix);
@@ -251,13 +263,13 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
         const f = sw.bursts[i], o = flashes[i], k = f.age / (FLASH * Math.sqrt(f.size));
         o.g.visible = k < 1;
         if (k >= 1) continue;
-        place(o.g, f, f.size);
         // The first strike's: bigger, its white held a moment longer, and a heavier ring near ink that opens from the two that met. As brief as the rest.
         const out = 1 - (1 - k) ** 3, hard = clamp(f.hard, 0, 2), big = 1 + HARD_BIG * hard, ring = hard > 0 ? hardRingGeo : ringGeo;
+        place(o.g, f, f.size, 0, (FLASH_REACH + FLASH_OPENS * out) * big);
         if (o.b.geometry !== ring) o.b.geometry = ring;
         (o.ring.uniforms.uCol.value as Vector3).copy(hard > 0 ? ringHard : ringSoft);
         o.a.scale.setScalar((3 + 7 * out) * big); o.core.uniforms.uOpacity.value = Math.min(1, (1 - k) * (1 + 0.6 * hard));
-        o.b.scale.setScalar((5 + 13 * out) * big); o.ring.uniforms.uOpacity.value = Math.min(1, 0.8 + 0.2 * hard) * (1 - k);
+        o.b.scale.setScalar((FLASH_REACH + FLASH_OPENS * out) * big); o.ring.uniforms.uOpacity.value = Math.min(1, 0.8 + 0.2 * hard) * (1 - k);
       }
     },
     setPalette: paint,

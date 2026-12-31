@@ -13,7 +13,7 @@ const BLUR_LAND_MS = 8000;
 export function createInput(r: Rig) {
   const { ship, world, mind, vap, cnt, loop, docEl, at, openRef, pillRef, blocked, seq, logEv, now, start } = r;
   const { rocketEl, splashEl, layerEl } = r.els;
-  const { sPad, pillDist, headVec, nozzle, catchY, padCentreY } = r.geo;
+  const { pillDist, headVec, nozzle, catchY, padCentreY } = r.geo;
   const { puffs, rcsPuff, burst } = r.fx;
   const { startFuel, killVapor } = r.vapor;
   const { measure, thumb } = r.page;

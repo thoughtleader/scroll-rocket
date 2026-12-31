@@ -1,5 +1,6 @@
 import { engineEnd } from '../assets/flames';
 import { looks } from '../assets/looks';
+import { LAP_MOST } from './arc';
 import { fallLook } from './boosterPath';
 import { clamp } from './math';
 
@@ -68,12 +69,25 @@ export const DEFAULTS = {
   gearJobs: 1, relay: 35, salvage: 50, salvageMiss: 30,
   // the two falls: how much faster than its belly-first fall the ship may be going when its landing burn lights (1: no faster, and a longer burn; the burn itself
   // only ever slows it), and how far the booster's fall gathers speed on the way down (0: one steady speed from the parting to its brake; 1: slow at first, fastest as its burn lights)
-  burnDrop: 1.6, boosterFall: 1,
+  burnDrop: 1.6, boosterFall: 0.5,
   // what a cloud of wreckage brings the ship is dealt from a deck (core/swarm dealFate), a card to a cloud: the weight of the card that ends the ship (0: it never
   // comes; 100: no deck, the first cloud of a page load goes for the ship as it did before there was one) and of the one that sends a piece by close (0: never);
   // `dodge` and `salvage` above are the weights of the other two. And the seconds of clear view a ship must have ahead before the piece that ends it with no step
   // aside sets off (0: no wait, as it was)
   loss: 50, nearPass: 50, hitView: 2.5,
+  // even frames: 1 draws the ship where it is at the frame's own time, between two of its physics steps (flight/draw `leadTo`); 0 draws it at its last whole
+  // step, as it was, so a steady ship moves a quarter more or less from one frame to the next
+  smooth: 1,
+  // quiet laps: how fast the ship rolls out from its home angle and back on a quiet lap, in clear view with nothing out and nothing due (deg/s; 0: it
+  // keeps its window toward us, as it was), how far out it rolls (deg: at 35 the window stays in sight while it waits out there; up to 50, where on part
+  // of the lap the window goes out of sight for that wait), whether it rocks its wings once a visit when the page has come to
+  // rest at its end (1/0), and how plainly the thruster puffs of that salute and of the turn out of orbit show: darker, larger and longer-lived (0: as pale
+  // and small as every other thruster puff)
+  orbitRoll: 28, orbitReach: 35, salute: 1, puffMark: 1,
+  // the turn out of orbit when it is called home, ms (on a pointer's call it takes 450/700 of this): a retro puff, the speed it came round at bent into the fall with
+  // no step, the nose turned belly first at an unhurried rate (core/physics DEORBIT.turn), and the glow of the fall coming in late and slowly (0: none of it, it drops at once
+  // as it did). The colour of that glow beside the hull is the stylesheet's (--rocket-plasma-warm)
+  deorbit: 700,
 };
 export type Tune = typeof DEFAULTS;
 
@@ -120,6 +134,9 @@ export function readTune(n: (name: string, d: number) => number, world: Tuned) {
     salvage: clamp(n('--rocket-salvage', D.salvage), 0, 100), salvageMiss: clamp(n('--rocket-salvage-miss', D.salvageMiss), 0, 100),
     burnDrop: clamp(n('--rocket-burn-drop', D.burnDrop), 1, 3), boosterFall: clamp(n('--rocket-booster-fall', D.boosterFall), 0, 1),
     loss: clamp(n('--rocket-loss', D.loss), 0, 100), nearPass: clamp(n('--rocket-near-pass', D.nearPass), 0, 100), hitView: clamp(n('--rocket-hit-view', D.hitView), 0, 5),
+    smooth: n('--rocket-smooth', D.smooth) >= 0.5 ? 1 : 0,
+    orbitRoll: clamp(n('--rocket-orbit-roll', D.orbitRoll), 0, 40), orbitReach: clamp(n('--rocket-orbit-reach', D.orbitReach), 0, LAP_MOST), salute: n('--rocket-salute', D.salute) >= 0.5 ? 1 : 0, puffMark: clamp(n('--rocket-puff-mark', D.puffMark), 0, 1.5),
+    deorbit: clamp(n('--rocket-deorbit', D.deorbit), 0, 2000),
   };
   looks.flame = world.tune.flameLooks; looks.cooling = world.tune.cooling; looks.coolHold = world.tune.coolHold; looks.coolTint = world.tune.coolTint; looks.keyline = world.tune.keyline;
   engineEnd.heart = world.tune.flameHeart; engineEnd.stern = world.tune.stern;
@@ -146,3 +163,91 @@ export function readSky(n: (name: string, d: number) => number, out: Sky) {
   out.meteor = clamp(n('--stars-meteor', SKY.meteor), 0, 100);
   return out;
 }
+
+/**
+ * A planet of its own for each page. A world is only values the one planet is already drawn from: how far its ring is opened, the ring's bands (or none),
+ * the grey belts on the body, where the one pink band sits and how wide it is, how many moons, how fast it turns at rest, and how light its greys are. No
+ * world has a colour of its own: greys, white, and the one accent band. The first is the planet as it has always been drawn, and the only one while
+ * `--target-worlds` is 0.
+ */
+export type World = {
+  name: string;
+  /** How far the ring is opened toward the reader, deg (8 to 30); null: the host's `--target-ring-tilt`. */
+  tilt: number | null;
+  /** The ring's bands, inside out: from, to (disc radii, 1.10 to 1.56; the last ends at 1.56) and density. At most 8. What lies between two is a dark gap. None: no ring. */
+  ring: readonly (readonly [number, number, number])[];
+  /** The grey belts on the body: from, to (deg of latitude) and weight (1: the heaviest of this world). At most 6. And how much ink the heaviest is (0.16 as first drawn). */
+  belts: readonly (readonly [number, number, number])[]; beltInk: number;
+  /** The one pink band: how far north of its first place it sits (deg), and how many times as wide it is. */
+  zoneLat: number; zoneWide: number;
+  /** How many moons go round it (1: the inner one alone), and its resting spin, x the host's `--target-spin` (what goes round it keeps pace). */
+  moons: 1 | 2; spin: number;
+  /** The body's grey and the ring's: 0 as the page's tokens give them, toward -1 paler (paper), toward 1 deeper (the muted grey). */
+  tone: number; ringTone: number;
+};
+/** The ring's reach (disc radii): no world's ring starts inside the one or ends outside the other, so the planet's column and the ship's lane fit every world. */
+export const RING_SPAN = [1.1, 1.56] as const;
+export const WORLDS: readonly World[] = [
+  // the planet as first drawn: a ring opened 15 degrees with one dark gap, four belts, two moons
+  {
+    name: 'home', tilt: null,
+    ring: [[1.10, 1.16, 0.38], [1.17, 1.24, 0.72], [1.25, 1.30, 0.52], /* gap 1.30 - 1.37 */ [1.37, 1.43, 0.78], [1.44, 1.47, 0.42], [1.48, 1.52, 0.66], [1.535, 1.56, 0.3]],
+    belts: [[28.7, 38.3, 1], [-1.1, 13.9, 1], [-21.1, -14.1, 1], [-53.1, -36.9, 1]], beltInk: 0.16,
+    zoneLat: 0, zoneWide: 1, moons: 2, spin: 1, tone: 0, ringTone: 0,
+  },
+  // the steepest: a ring opened wide, parted by one broad division; two broad belts, the pink band up on the equator
+  {
+    name: 'wide', tilt: 30,
+    ring: [[1.10, 1.15, 0.42], [1.16, 1.23, 0.7], /* gap 1.23 - 1.38 */ [1.38, 1.45, 0.78], [1.46, 1.51, 0.5], [1.52, 1.56, 0.66]],
+    belts: [[24, 44, 1], [-50, -28, 1]], beltInk: 0.17,
+    zoneLat: 8, zoneWide: 0.95, moons: 2, spin: 0.8, tone: -0.15, ringTone: 0,
+  },
+  // the flattest: a thin outer ring seen nearly edge on, far from the body; many fine belts, one moon, a quick spin
+  {
+    name: 'fine', tilt: 8,
+    ring: [[1.36, 1.41, 0.5], [1.42, 1.47, 0.78], [1.48, 1.52, 0.6], [1.535, 1.56, 0.3]],
+    belts: [[40, 45, 1], [27, 31, 0.9], [13, 17, 0.8], [-26, -22, 0.9], [-39, -34, 1], [-53, -47, 0.9]], beltInk: 0.15,
+    zoneLat: 0, zoneWide: 0.8, moons: 1, spin: 1.35, tone: -0.25, ringTone: 0.15,
+  },
+  // no ring at all: a deeper grey body with heavy belts and caps, two moons, the quickest spin
+  {
+    name: 'bare', tilt: 20,
+    ring: [],
+    belts: [[58, 90, 1], [26, 40, 0.75], [-36, -24, 0.75], [-90, -56, 1]], beltInk: 0.24,
+    zoneLat: -2, zoneWide: 0.9, moons: 2, spin: 1.5, tone: 0.22, ringTone: 0,
+  },
+  // a broad, dense ring with no division; a pale body, the pink band low in the south, one moon, the slowest spin
+  {
+    name: 'broad', tilt: 22,
+    ring: [[1.10, 1.21, 0.55], [1.22, 1.34, 0.8], [1.35, 1.46, 0.62], [1.47, 1.56, 0.85]],
+    belts: [[30, 52, 1], [4, 12, 0.7]], beltInk: 0.13,
+    zoneLat: -24, zoneWide: 0.9, moons: 1, spin: 0.6, tone: -0.1, ringTone: 0.3,
+  },
+];
+
+/**
+ * Which world a page has: the same page, the same planet, on every visit and in every browser (a plain hash of its path: no state, no storage). The site's
+ * front page keeps the first world; every other page gets one of the others, so leaving the front page always changes the planet. A trailing slash, the
+ * letters' case, a query and a fragment do not make another page. `n` is how many worlds there are to choose from.
+ */
+export function planetFor(pathname: string, n = WORLDS.length): number {
+  const path = (pathname.split(/[?#]/)[0] || '/').toLowerCase().replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
+  if (path === '/' || path === '' || n < 2) return 0;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < path.length; i++) h = Math.imul(h ^ path.charCodeAt(i), 0x01000193);
+  return 1 + ((h >>> 0) % (n - 1));
+}
+
+/**
+ * The worlds' two switches, each a custom property on :root: `--target-worlds` (1: a planet for each page; 0, as shipped: the first world everywhere) and
+ * `--target-world` (hold one world, by its number from 0, on every page whatever the first says; unset or below 0: none held).
+ */
+export const WORLD_SET = { on: 0, pin: -1 };
+export function readWorlds(n: (name: string, d: number) => number, out: typeof WORLD_SET) {
+  out.on = n('--target-worlds', WORLD_SET.on) >= 0.5 ? 1 : 0;
+  const pin = n('--target-world', WORLD_SET.pin);
+  out.pin = pin > -0.5 ? Math.min(WORLDS.length - 1, Math.round(pin)) : -1;
+  return out;
+}
+/** The world in force on `pathname` under those switches (its number in WORLDS). */
+export const worldOn = (pathname: string, set: typeof WORLD_SET) => (set.pin >= 0 ? set.pin : set.on ? planetFor(pathname) : 0);
