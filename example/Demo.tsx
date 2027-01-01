@@ -1,8 +1,9 @@
-import { type ComponentType, type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ComponentType, type ComponentProps, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CatchTower, ICON_BOX, PadBack, PadBooster, PadFront, PadUnder, RocketBody, RocketHalo } from '@thoughtleader/scroll-rocket/art';
 import type { Rocket, RocketEvent, RocketHandle } from '@thoughtleader/scroll-rocket/flight';
 import { type PadStage, createPadStage } from '@thoughtleader/scroll-rocket/pad';
 import { ScrollTarget } from '@thoughtleader/scroll-rocket/target';
+import hostLoop from './host-loop.webm';
 
 // The selectors the package finds the page by. Keep them module constants: `anchors` is read once.
 const PILL = { pill: '.rocket-pill' };
@@ -28,6 +29,18 @@ const SECTIONS = new URLSearchParams(location.search).has('long') ? 120 : 12;
 const ASKED = new URLSearchParams(location.search);
 if (ASKED.has('worlds')) document.documentElement.style.setProperty('--target-worlds', '1');
 if (ASKED.get('world')) document.documentElement.style.setProperty('--target-world', ASKED.get('world') as string);
+/**
+ * `?host` makes the page a busier host's: a reading bar across the top that the scroll drives, section headings that come up as they enter the window,
+ * and a short film on a loop under the heading. None of them is ever still, so it is the page to check the rocket's first paints on: the bar and the
+ * headings do not hold them up, the film does for as long as it plays. `?host=bar` leaves the film out.
+ */
+const HOST = ASKED.has('host'), FILM = HOST && ASKED.get('host') !== 'bar';
+/**
+ * `?tune` opens a dock at the left edge: a slider for every tune value, the handle's commands as buttons, and what the rocket tells (TunePanel). It is
+ * loaded only then. The planet reads its values with its layout, so with the dock it is given an event to read them again at (`resnapEvent`).
+ */
+const TunePanel = ASKED.has('tune') ? lazy(() => import('./TunePanel').then((m) => ({ default: m.TunePanel }))) : null;
+const RESNAP = 'rocket:tune';
 /** The demo's two pages. The route is the fragment (`#/notes`), so the built demo needs no server rules. */
 const routeNow = () => (location.hash === '#/notes' ? '/notes' : '/');
 
@@ -49,6 +62,7 @@ export function Demo() {
   // What the rocket tells of (`onEvent`, experimental): each flight of this visit as one line, shown in the Menu. And its ref, for the buttons at the top.
   const flight = useRef<RocketHandle>(null);
   const [flights, setFlights] = useState<string[][]>([]);
+  const [grounded, setGrounded] = useState(false); // (kept here only: a reload flies again)
   const onEvent = (e: RocketEvent) => {
     if (e.flight < 1) return; // (the first stack set down, before any flight: a countdown carries the number of the flight it starts)
     setFlights((was) => was.toSpliced(e.flight - 1, 1, [...(was[e.flight - 1] ?? []), e.name.replaceAll('-', ' ') + (e.detail ? ` (${e.detail})` : '')]));
@@ -135,7 +149,8 @@ export function Demo() {
       <nav style={{ position: 'absolute', insetBlockStart: '0.9rem', insetInline: 0, textAlign: 'center', fontSize: '0.875rem' }}>
         <a href="#/">Front page</a> · <a href="#/notes">Notes</a> <span style={{ opacity: 0.6 }}>(two pages; with <code>?worlds</code> each has a planet of its own)</span>
       </nav>
-      <main className="page">
+      {HOST && <div className="host-bar" aria-hidden="true" />}
+      <main className={HOST ? 'page host' : 'page'}>
         <h1 data-rocket-mark="Top">{route === '/' ? 'scroll-rocket' : 'Notes'}</h1>
         <p>Scroll down and the rocket on the button takes off. Stop, then move the pointer toward the button, and it comes in to land.</p>
         <p>
@@ -143,6 +158,7 @@ export function Demo() {
           <button type="button" onClick={() => flight.current?.home()}>Bring it home</button>{' '}
           {(['satellites', 'rocks', 'barge'] as const).map((cue) => <button key={cue} type="button" data-cue={cue} onClick={() => flight.current?.cue(cue)}>{cue === 'barge' ? 'Next booster to the barge' : cue === 'rocks' ? 'Rocks' : 'Satellites'}</button>)}
         </p>
+        {FILM && <video className="host-loop" src={hostLoop} width={480} height={270} autoPlay loop muted playsInline aria-hidden="true" ref={(v) => { if (v) { v.muted = true; void v.play().catch(() => {}); } }} />}
         {Array.from({ length: route === '/' ? SECTIONS : Math.max(4, SECTIONS - 4) }, (_, i) => (
           <section key={i}>
             <h2>{route === '/' ? 'Section' : 'Note'} {i + 1}</h2>
@@ -201,6 +217,7 @@ export function Demo() {
       {open && (
         <div className="panel" role="dialog" aria-label="Menu">
           <p>A panel of your own goes here. While it is open the rocket stays home.</p>
+          <label style={{ display: 'block' }}><input type="checkbox" checked={grounded} onChange={(e) => setGrounded(e.target.checked)} /> Keep the rocket on its pad</label>
           {flights.length === 0 ? <p>No flights yet this visit.</p> : <ol style={{ paddingInlineStart: '1.25rem' }}>{flights.map((f, i) => <li key={i}>{f.join(', ')}</li>)}</ol>}
           <button type="button" onClick={() => setOpen(false)}>
             Close
@@ -208,7 +225,12 @@ export function Demo() {
         </div>
       )}
 
-      <ScrollTarget pathname={route} anchors={PILL} />
+      <ScrollTarget pathname={route} anchors={PILL} resnapEvent={TunePanel ? RESNAP : undefined} />
+      {TunePanel && (
+        <Suspense fallback={null}>
+          <TunePanel flight={flight} menu={open} booster={BOOSTER} grounded={grounded} ground={setGrounded} resnap={RESNAP} />
+        </Suspense>
+      )}
       {Flight && (
         <Flight
           open={open}
@@ -219,6 +241,7 @@ export function Demo() {
           pad={stage.current?.host}
           ref={flight}
           onEvent={onEvent}
+          grounded={grounded}
         />
       )}
     </>

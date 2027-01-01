@@ -1,7 +1,9 @@
 /** The visitor: scroll, pointer, keys, links, blur and the tab, the engagement clocks they re-arm, and what each asks of the flight. */
 import { scrollTarget } from '../ScrollTarget';
 import { callsHome } from '../core/geometry';
+import { wrap } from '../core/math';
 import { goAround } from '../core/pad';
+import { swayAt } from '../core/physics';
 import { type Man, NO_FX } from '../core/state';
 import type { Rig } from './rig';
 
@@ -63,6 +65,8 @@ export function createInput(r: Rig) {
         seq.askLaunch();
       } else if (how === 'liftoff') { ship.phase = 'pad'; liftoff(t); } else {
         ship.goAround = ship.stage === 'flip'; ship.bAy.m = 0;
+        // (the sway it fell with is where its nose is seen: the nose goes on from there)
+        ship.ang = wrap(ship.ang + swayAt(ship, world.tune.deorbit, t));
         ship.phase = 'chase'; ship.rising = true; ship.inLane = false; ship.launchT = -1e9; ship.touched = false; ship.tThumbPrev = thumb(); ship.acc = 0; ship.plasmaCur = 0; mind.engageT = t; mind.stayFrom = t; mind.maxScroll = scrollY;
         logEv(t, 'relight (scrolled mid-landing)');
         seq.send({ type: 'relight' });
@@ -193,6 +197,7 @@ export function createInput(r: Rig) {
     const dir = Math.random() < 0.5 ? -1 : 1;
     ship.man = { kind, t0: t, dur: kind === 'tumble' ? 2000 : kind === 'side' ? 1300 : 1700, dir, n: 0, acc: t };
     mind.engageT = t; markEng('manoeuvre', t); ship.landWanted = false;
+    r.tell('manoeuvre'); // (it writes no line in the log, so the host is told by name)
     if (kind === 'tumble') { const h = headVec(); rcsPuff(t, 1, dir, dir * h.rx, dir * h.ry, 0); rcsPuff(t, -1, -dir, -dir * h.rx, -dir * h.ry, 0); }
     start();
   };

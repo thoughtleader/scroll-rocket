@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { rocketRollArt } from '../src/RocketArt';
-import { arcClimb, arcCruise, arcPlanet, arcRoll, arcSize, cruisePush, cruiseTime, LAP_EASE, LAP_LEAD, LAP_LEAST, LAP_MOST, lapBegins, lapHomeTime, lapOut, LEAVE_HOLD, PART_AT, PLANET_FROM, planetLeave, planetSize, planetWay, rollRate, rollStep, turnStep, turnTime } from '../src/core/arc';
+import { arcClimb, arcCruise, arcPlanet, arcRoll, arcSize, cruisePush, cruiseTime, LAP_EASE, LAP_LEAD, LAP_LEAST, LAP_MOST, LAP_SLACK, type LapCard, lapBegins, lapDeal, lapDeck, lapHomeTime, lapOut, lapShuffle, LEAVE_HOLD, LOOK_EASE, LOOK_HOLD, LOOK_QUICK, LOOK_QUICK_ACC, LOOK_RATE, lookBegins, lookSide, lullClear, PART_AT, PLANET_FROM, planetLeave, planetSize, planetWay, rollRate, rollStep, turnStep, turnTime } from '../src/core/arc';
 import { CLOUDS, CLOUD_SWEEP, cloudsLeft, farAt, seen, type View } from '../src/core/view';
 import { DEFAULTS } from '../src/core/tune';
 
@@ -216,5 +216,173 @@ describe("a quiet lap's roll", () => {
     for (; t < 10 && (s.a !== 0 || s.v !== 0); t += 1 / 60) { turnStep(s, 0, 40, 60, 1 / 60); top = Math.max(top, Math.abs(s.v)); }
     expect(s).toEqual({ a: 0, v: 0 });
     expect(t).toBeLessThan(2.5); expect(top).toBeLessThanOrEqual(40);
+  });
+});
+
+/** Quiet laps dealt from a deck of three, and the roll's wait at its reach (core/arc.ts; flight/flight `quietLap` asks it). */
+describe('quiet laps are dealt', () => {
+  /** A stream of numbers 0 to 1 that is the same every run. */
+  const stream = (seed: number) => { seed = Math.imul(seed, 2654435761) >>> 0; return () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 2 ** 32; }; };
+  const hull = (cards: (LapCard | null)[]) => cards.filter((c) => c === 'roll' || c === 'look');
+
+  it('each deck is the three moves once each, in any order, and no move comes twice running', () => {
+    const orders = new Set<string>();
+    for (let seed = 1; seed <= 200; seed++) {
+      const d = lapDeck(), rand = stream(seed), got: (LapCard | null)[] = [];
+      for (let i = 0; i < 30; i++) got.push(lapDeal(d, rand, true, true));
+      expect(got).not.toContain(null);
+      // (never the same move on two laps running, a deck's end to the next one's start included)
+      for (let i = 1; i < got.length; i++) expect(got[i]).not.toBe(got[i - 1]);
+      // (and of the two the hull is seen to make, never the same one twice, a lap of rest between or not)
+      const h = hull(got);
+      for (let i = 1; i < h.length; i++) expect(h[i]).not.toBe(h[i - 1]);
+      // (no move comes more often than every other lap, and none is kept waiting more than a deck and a half)
+      for (const c of ['roll', 'look', 'rest'] as const) {
+        const at = got.flatMap((g, i) => (g === c ? [i] : []));
+        for (let i = 1; i < at.length; i++) { expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(2); expect(at[i] - at[i - 1]).toBeLessThanOrEqual(5); }
+      }
+      orders.add(got.slice(0, 3).join(' '));
+    }
+    // the first deck is whole, and comes in more orders than one
+    for (const o of orders) expect(o.split(' ').sort()).toEqual(['look', 'rest', 'roll']);
+    expect(orders.size).toBeGreaterThan(3);
+  });
+
+  it('a move with no room on this pass stays in the deck, and the lap gets another', () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      // (a view too short for the roll: looks and laps of rest take turns, and the roll is never dealt)
+      const d = lapDeck(), rand = stream(seed), got: (LapCard | null)[] = [];
+      for (let i = 0; i < 12; i++) got.push(lapDeal(d, rand, false, true));
+      expect(got).not.toContain('roll'); expect(got).toContain('look'); expect(got).toContain('rest');
+      for (let i = 1; i < got.length; i++) if (got[i] !== null) expect(got[i]).not.toBe(got[i - 1]);
+      // (room again: the roll is next of the two, since a look was the last)
+      let next: LapCard | null = null;
+      for (let i = 0; i < 4 && next !== 'roll' && next !== 'look'; i++) next = lapDeal(d, rand, true, true);
+      expect(next).toBe('roll');
+    }
+    // (no room for either: a lap of rest, then nothing rather than a second one running, then rest again)
+    const d = lapDeck(), rand = stream(7);
+    expect([lapDeal(d, rand, false, false), lapDeal(d, rand, false, false)]).toEqual(['rest', null]);
+    // a new flight starts with no card dealt
+    lapDeal(d, rand, true, true); lapShuffle(d);
+    expect(d).toEqual({ left: [], last: null, hull: null });
+  });
+
+  it('the least rest between two moves: laps go by with nothing dealt until it has passed', () => {
+    // the flight's rule, with the numbers of the page as shipped: a lap every 19 s, a move over 7 s into its view, and no move begun sooner than `rest` s after
+    const stay = (rest: number, lap = 19, moveS = 7, seconds = 450) => {
+      const d = lapDeck(), rand = stream(11), got: { at: number; card: LapCard }[] = [];
+      let end = -Infinity;
+      for (let at = 40; at < seconds; at += lap) {
+        if (at - end < rest) continue;
+        const card = lapDeal(d, rand, true, true);
+        if (card) { got.push({ at, card }); end = card === 'rest' ? at + lap / 2 : at + moveS; }
+      }
+      return got;
+    };
+    const today = stay(0), rested = stay(DEFAULTS.lapRest);
+    for (let i = 1; i < rested.length; i++) expect(rested[i].at - rested[i - 1].at).toBeGreaterThanOrEqual(DEFAULTS.lapRest);
+    expect(rested.length).toBeLessThan(today.length);
+    // (over a long stay: no more than eight moves of the hull, and never two alike running)
+    const h = hull(rested.map((g) => g.card));
+    expect(h.length).toBeGreaterThan(3); expect(h.length).toBeLessThanOrEqual(8);
+    for (let i = 1; i < h.length; i++) expect(h[i]).not.toBe(h[i - 1]);
+  });
+
+  it('a roll with a wait begins only where the way out, the wait at its reach and the way home all fit', () => {
+    const rate = DEFAULTS.orbitRoll, reach = DEFAULTS.orbitReach, way = turnTime(reach, rate, rate / LAP_EASE);
+    // (1.5 s at the reach, or no roll: the least view is twice the way, the wait, the slack and the lead home)
+    const least = 2 * way + 1.5 + LAP_SLACK + LAP_LEAD;
+    expect(lapBegins(least - 0.05, rate, reach, 1.5)).toBe(false);
+    expect(lapBegins(least + 0.05, rate, reach, 1.5)).toBe(true);
+    // (a view that begins one today is too short for it)
+    expect(lapBegins(6.8, rate, reach)).toBe(true); expect(lapBegins(6.8, rate, reach, 1.5)).toBe(false);
+    // no wait asked for: as it was, to the number
+    for (let clear = 0; clear < 16; clear += 0.05) for (const r of [20, reach, LAP_MOST]) expect(lapBegins(clear, rate, r, 0)).toBe(lapBegins(clear, rate, r));
+    // a longer reach with a wait is all shown or not begun (without one, LAP_LEAST deg of it is enough)
+    expect(lapBegins(8.2, rate, LAP_MOST, 0)).toBe(true); expect(lapBegins(8.2, rate, LAP_MOST, 1.5)).toBe(false);
+    // and begun in the least view that lets it, the roll is at rest at its reach for the wait, and home LAP_LEAD before the view ends
+    for (const dwell of [0.5, 1.5, 3]) {
+      let clear = 0;
+      while (!lapBegins(clear, rate, reach, dwell)) clear += 0.01;
+      const s = { a: 0, v: 0 }, dt = 1 / 60;
+      let out = true, held = 0, homeAt = -1;
+      for (let t = 0; t < clear + 2; t += dt) {
+        if (out && !lapOut(s.a, s.v, clear - t, rate)) out = false;
+        turnStep(s, out ? reach : 0, rate, rate / LAP_EASE, dt);
+        if (s.a === reach && s.v === 0) held += dt;
+        if (!out && s.a === 0 && s.v === 0 && homeAt < 0) homeAt = t + dt;
+      }
+      expect(held).toBeGreaterThan(dwell - 0.1); expect(held).toBeLessThan(dwell + 0.3);
+      expect(homeAt).toBeGreaterThan(0); expect(homeAt).toBeLessThanOrEqual(clear - LAP_LEAD + 0.05);
+    }
+  });
+
+  it('a look turns the nose a little, slowly, toward the planet, and begins only where all of it fits', () => {
+    const deg = DEFAULTS.lapLook, hold = DEFAULTS.lapLookHold, way = turnTime(deg, LOOK_RATE, LOOK_RATE / LOOK_EASE), least = 2 * way + hold + LAP_SLACK + LAP_LEAD;
+    expect(lookBegins(least - 0.05, deg, hold)).toBe(false); expect(lookBegins(least + 0.05, deg, hold)).toBe(true); expect(lookBegins(60, 0, hold)).toBe(false);
+    // (as shipped it fits the shortest clear view the demo's low orbit gives, 7.4 s, so a look can come before the turn up over the poles)
+    expect(least).toBeLessThan(7.4);
+    // out, the wait, and back, by the rules the flight keeps: never over its slow rate, and home in time
+    const s = { a: 0, v: 0 }, dt = 1 / 60, clear = least + 0.05;
+    let out = true, held = 0, top = 0, homeAt = -1;
+    for (let t = 0; t < clear + 2; t += dt) {
+      if (s.a === deg && s.v === 0) held += dt;
+      if (out && (held >= hold || !lapOut(s.a, s.v, clear - t, LOOK_RATE, LOOK_EASE))) out = false;
+      turnStep(s, out ? deg : 0, LOOK_RATE, LOOK_RATE / LOOK_EASE, dt);
+      top = Math.max(top, Math.abs(s.v));
+      if (!out && s.a === 0 && s.v === 0 && homeAt < 0) homeAt = t + dt;
+    }
+    expect(held).toBeGreaterThan(hold - 0.1); expect(top).toBeLessThanOrEqual(LOOK_RATE + 1e-9);
+    expect(homeAt).toBeGreaterThan(0); expect(homeAt).toBeLessThanOrEqual(clear - LAP_LEAD + 0.05);
+    // called off from its reach it is home in under half a second, and at nothing like a twirl
+    const q = { a: 12, v: 0 };
+    let t = 0, fast = 0;
+    for (; t < 5 && (q.a !== 0 || q.v !== 0); t += dt) { turnStep(q, 0, LOOK_QUICK, LOOK_QUICK_ACC, dt); fast = Math.max(fast, Math.abs(q.v)); }
+    expect(q).toEqual({ a: 0, v: 0 }); expect(t).toBeLessThan(0.75); expect(fast).toBeLessThanOrEqual(LOOK_QUICK);
+    // (and from the widest look the tune allows, in a little over a second)
+    const w = { a: 24, v: 0 };
+    for (t = 0, fast = 0; t < 5 && (w.a !== 0 || w.v !== 0); t += dt) { turnStep(w, 0, LOOK_QUICK, LOOK_QUICK_ACC, dt); fast = Math.max(fast, Math.abs(w.v)); }
+    expect(w).toEqual({ a: 0, v: 0 }); expect(t).toBeLessThan(1.15); expect(fast).toBeLessThanOrEqual(LOOK_QUICK);
+    // which way: the nose up the window, the planet to its right, is a turn clockwise; to its left, the other way; and the same whichever way it flies
+    expect(lookSide(0, -1, 100, 0)).toBe(1); expect(lookSide(0, -1, -100, 0)).toBe(-1);
+    expect(lookSide(1, 0, 0, 100)).toBe(1); expect(lookSide(1, 0, 0, -100)).toBe(-1);
+    expect(lookSide(-1, 0, 0, 100)).toBe(-1);
+  });
+
+  it('a wider look, or one that waits longer, needs that much more clear view, turns no faster, and is still home in time', () => {
+    // (the wait where none is given is the one it always had; a wait under nothing counts as none)
+    expect(LOOK_HOLD).toBe(1.6);
+    for (const clear of [5, 6.1, 6.3, 8, 12]) { expect(lookBegins(clear, 8)).toBe(lookBegins(clear, 8, LOOK_HOLD)); expect(lookBegins(clear, 8, -3)).toBe(lookBegins(clear, 8, 0)); }
+    let before = 0;
+    for (const deg of [8, 14, 18, 22, 24]) for (const hold of [0, 1.6, 2.4, 4]) {
+      const least = 2 * turnTime(deg, LOOK_RATE, LOOK_RATE / LOOK_EASE) + hold + LAP_SLACK + LAP_LEAD;
+      expect(lookBegins(least - 0.05, deg, hold)).toBe(false); expect(lookBegins(least + 0.05, deg, hold)).toBe(true);
+      if (hold === 0) { expect(least).toBeGreaterThan(before); before = least; }
+      // out, the wait, and back by the flight's rules, in the shortest view it may begin in
+      const s = { a: 0, v: 0 }, dt = 1 / 60, clear = least + 0.05;
+      let out = true, held = 0, top = 0, homeAt = -1, reach = 0;
+      for (let t = 0; t < clear + 2; t += dt) {
+        if (s.a === deg && s.v === 0) held += dt;
+        if (out && ((held > 0 && held >= hold) || !lapOut(s.a, s.v, clear - t, LOOK_RATE, LOOK_EASE))) out = false;
+        turnStep(s, out ? deg : 0, LOOK_RATE, LOOK_RATE / LOOK_EASE, dt);
+        top = Math.max(top, Math.abs(s.v)); reach = Math.max(reach, s.a);
+        if (!out && s.a === 0 && s.v === 0 && homeAt < 0) homeAt = t + dt;
+      }
+      // (all the way out whatever the wait: with none it turns back the step after it is there)
+      expect(reach).toBe(deg);
+      expect(held).toBeGreaterThan(hold - 0.1); expect(held).toBeLessThan(hold + 0.1);
+      expect(top).toBeLessThanOrEqual(LOOK_RATE + 1e-9);
+      expect(homeAt).toBeGreaterThan(0); expect(homeAt).toBeLessThanOrEqual(clear - LAP_LEAD + 0.05);
+    }
+    // (the views the demo has: 7.2 s on the first orbit takes a look of 8 deg with its wait and not one of 18; 9.5 s after the turn takes 22)
+    expect(lookBegins(7.2, 8, 1.6)).toBe(true); expect(lookBegins(7.2, 18, 1.6)).toBe(false); expect(lookBegins(9.5, 22, 1.6)).toBe(true);
+  });
+
+  it('the far meteor is let off only with nothing going on for a while, before and after', () => {
+    expect(lullClear(10, 10, 10)).toBe(true);
+    expect(lullClear(9.9, 60, 10)).toBe(false);
+    expect(lullClear(60, 9.9, 10)).toBe(false);
+    expect(lullClear(60, Infinity, 10)).toBe(true);
   });
 });

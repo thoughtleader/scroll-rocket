@@ -8,7 +8,8 @@
  * Two-tone: the hull is a satin ink, the fins a graphite with a crisp, glossier glint. At rest (RocketFrame.shade 0, the pad) every highlight is off and
  * the colours are the flat drawing's, so the hand-off from the SVG looks the same.
  *
- * Parked: after the rocket has sat in orbit for DWELL seconds it picks one deployable from a rotating set (antenna dish, probe, jointed arm; a tuned
+ * Parked: after the rocket has sat in orbit for DWELL seconds (on a flight's first turn with its gear: for as long as the flight was dealt, core/orbit
+ * `gearFirst`) it picks one deployable from a rotating set (antenna dish, probe, jointed arm; a tuned
  * `--rocket-deploy` forces one), opens the hatch (iris wide), deploys, works, retracts and closes. The hatch is one rounded cap hinged on the cut rim, it swings back to one side (away from the planet) like a fairing door. Things appear only out of the hatch, from behind the
  * hull's near wall, and retract the way they came. A probe detaches into the planet's scene and roams on its own (gentle spring and drag toward a wandering
  * point, kept inside the strip's planet side and above the pad), then is recalled and docks; if the rocket leaves first it is left behind and fades. The arm
@@ -31,8 +32,10 @@ import { cloudShade, declarations, openPause, planetEcho, scarMask, smallSurface
 import { type Point, type Swarm, ahead, lastTurn } from './core/swarm';
 import { tumbleAngle } from './assets/wreckage';
 import { gear } from './core/state';
+import { gearFirst } from './core/orbit';
 import { flinch, flinchAt } from './assets/dodge';
 import { engineEnd } from './assets/flames';
+import { orGrounded } from './grounded';
 import { dish, gearAt, gearEase, inspection, inspectionAz, probe as trip, probeFraction, probeOffset, relay, relayDark, relayOptics, relayWhite } from './assets/gear-jobs';
 import { abandon, canGrip, debrisAt, debrisEase, deliveryDepth, gripLink, salvage } from './assets/salvage';
 
@@ -650,7 +653,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   /** The porthole's start at an alarm: ms since the alarm began (-1: none running), and the alarm as it was a frame ago. */
   let startT = -1, alarmWas = 0;
   let reduced = false, mq: MediaQueryList | null = null;
-  try { mq = window.matchMedia('(prefers-reduced-motion: reduce)'); reduced = mq.matches; } catch { /* no matchMedia */ }
+  try { mq = orGrounded(window.matchMedia('(prefers-reduced-motion: reduce)')); reduced = mq.matches; } catch { /* no matchMedia */ }
   const onMq = () => { reduced = !!mq?.matches; };
   mq?.addEventListener?.('change', onMq);
   let lastCtx: PartsCtx | null = null;
@@ -1342,7 +1345,9 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
       // What the flight asks for (a relay, the salvage: `wanted`) starts on the same terms as the ship's own turn with its gear, and need not wait for that turn.
       if (stage === 0 && !bay && !c.cargo && !reduced && !c.stowReq && parkT > DWELL && debug.force !== -1 && (rf?.show ?? true) && glanceDue < 0 && glanceT < 0) {
         const asked = wanted(c, now);
-        if ((asked || gear.force > 0 || !doneThisPark || idleT > REPEAT) && readDeploy() < 4) {
+        // (the ship's own first turn with its gear waits as long as this flight was dealt, core/orbit `gearFirst`: no shorter than DWELL, and DWELL where none was)
+        if ((asked || gear.force > 0 || (!doneThisPark && parkT > gearFirst.s) || idleT > REPEAT) && readDeploy() < 4) {
+          gearFirst.s = 0;
           kind = asked === 1 ? 1 : asked === 2 ? 3 : pick(); stage = 1; setKindVisible(); fast = false; idleT = 0; workT = 0; aimK = 0; holdT = 0; probe = 'cradle'; pylonK = 0; wingK = 0;
           cradle.grp.visible = true; aimSm.set(0, 1, 0);
           aimAt(c, -1, aimDir); setCapSide(aimDir.x > 0 ? -1 : 1);   // the door swings away from the planet
@@ -1547,7 +1552,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
         if (p.recall !== undefined) { probe = 'recall'; recallT = p.recall * 3.2; pStart.copy(pP); stepProbe(lastCtx, 1 / 60); }
       }
     },
-    rearm() { doneThisPark = false; idleT = 0; parkT = Math.max(parkT, DWELL + 0.1); },
+    rearm() { doneThisPark = false; idleT = 0; parkT = Math.max(parkT, DWELL + 0.1); gearFirst.s = 0; },
     state: () => ({ kind, stage, hatchK, depK, aimK, workT, probe, parkT, doneThisPark, reduced, ap: shared.uAp.value, pylonK, wingK, armMode, p: pP.toArray(), freeVisible: free.visible, kickPx, kicks: kick.n, glanceT, holdT, sun: sun.ms, sunDim: sun.dim, catchFin,
       job, look, lookK, dishSat, slewT, goneT, homeK, relayJob, relayT0, relayA, relayB, lampWhite, pulse: shared.uPulse.value, tripOn, tripSeek, tripMoon, tripMs, tripWait, armSat, scar,
       salvage: { side: sv.side, miss: sv.miss, t: sv.t, quit: sv.quit, held: sv.held, head: sv.head, at: sv.at.toArray(), speed: sv.vel.length() }, did: gear.did, panel: gear.panel.on }),

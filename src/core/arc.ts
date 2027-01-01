@@ -59,15 +59,77 @@ export const turnTime = (d: number, max: number, acc: number) => (Math.abs(d) * 
  * of the lap (where the hull comes nose up through the view), though not at every place on it.
  */
 export const LAP_EASE = 1.1, LAP_LEAD = 1.5, LAP_SLACK = 0.3, LAP_LEAST = 35, LAP_MOST = 50;
-/** Seconds the way home takes from `a` deg off the home angle, turning at `v` deg/s, at no more than `rate`: still going out, it stops first, and that takes it farther. */
-export function lapHomeTime(a: number, v: number, rate: number) {
-  const acc = rate / LAP_EASE, out = Math.max(0, v * (Math.sign(a) || Math.sign(v)));
+/** Seconds the way home takes from `a` deg off the home angle, turning at `v` deg/s, at no more than `rate` (come up to in `ease` s): still going out, it stops first, and that takes it farther. */
+export function lapHomeTime(a: number, v: number, rate: number, ease = LAP_EASE) {
+  const acc = rate / ease, out = Math.max(0, v * (Math.sign(a) || Math.sign(v)));
   return out / acc + turnTime(Math.abs(a) + (out * out) / (2 * acc), rate, acc);
 }
 /** The ease-home rule: `a` deg out and turning at `v`, with `clear` s to the next thing that needs a side, it may go on outward only while the way home from here still ends LAP_LEAD s before that. */
-export const lapOut = (a: number, v: number, clear: number, rate: number) => rate > 0 && lapHomeTime(a, v, rate) + LAP_SLACK < clear - LAP_LEAD;
-/** Whether one is worth beginning with `clear` s ahead: there is time to show LAP_LEAST deg of it (or all of its `reach`, where that is less) and be home. */
-export const lapBegins = (clear: number, rate: number, reach = LAP_MOST) => rate > 0 && reach > 0 && 2 * turnTime(Math.min(LAP_LEAST, reach), rate, rate / LAP_EASE) + LAP_SLACK < clear - LAP_LEAD;
+export const lapOut = (a: number, v: number, clear: number, rate: number, ease = LAP_EASE) => rate > 0 && lapHomeTime(a, v, rate, ease) + LAP_SLACK < clear - LAP_LEAD;
+/**
+ * Whether one is worth beginning with `clear` s ahead: there is time to show LAP_LEAST deg of it (or all of its `reach`, where that is less) and be home. With a
+ * wait tuned in (`dwell` s, `--rocket-orbit-dwell`) it is all of it or none: the way out to its reach, that long at rest there and the way home must fit, so a
+ * roll that would turn back the moment it arrived does not begin.
+ */
+export const lapBegins = (clear: number, rate: number, reach = LAP_MOST, dwell = 0) =>
+  rate > 0 && reach > 0 && 2 * turnTime(dwell > 0 ? reach : Math.min(LAP_LEAST, reach), rate, rate / LAP_EASE) + Math.max(0, dwell) + LAP_SLACK < clear - LAP_LEAD;
+
+/**
+ * A look at the planet, the second thing a quiet lap may do: the nose turns a little toward the planet and the porthole opens wide (the pose the ship has when a
+ * piece of wreckage goes by close), it waits so, and turns back. The hull keeps its side: window and black tiles stay toward us. Deg a second the nose turns at
+ * and seconds it takes to come up to that; seconds it waits at the end of the turn where the tune does not say (`--rocket-lap-look-hold`); called off by
+ * something it could not see coming, it is back at up to this many deg/s, gathered at this many deg/s2.
+ */
+export const LOOK_RATE = 10, LOOK_EASE = 0.6, LOOK_HOLD = 1.6, LOOK_QUICK = 30, LOOK_QUICK_ACC = 120;
+/** Whether a look of `deg` with a wait of `hold` s may begin with `clear` s ahead: the turn, the wait and the turn back all fit, and it is home LAP_LEAD s before the next thing that needs the hull. */
+export const lookBegins = (clear: number, deg: number, hold = LOOK_HOLD) => deg > 0 && 2 * turnTime(deg, LOOK_RATE, LOOK_RATE / LOOK_EASE) + Math.max(0, hold) + LAP_SLACK < clear - LAP_LEAD;
+/** Which way the nose turns to come toward the planet: 1 clockwise in the window, -1 the other way. (`nx`, `ny`): where the nose points; (`dx`, `dy`): from the ship to the planet's middle. */
+export const lookSide = (nx: number, ny: number, dx: number, dy: number) => (nx * dy - ny * dx >= 0 ? 1 : -1);
+
+/**
+ * Quiet laps are dealt (`--rocket-lap-deck`): each takes one card of three, the roll out, the look at the planet, or a lap of rest on which the ship does
+ * nothing, and no card comes again until the three are used up. Two things hold across decks: no card twice running, and of the two a reader sees the hull
+ * make (the roll, the look) never the same one twice running, a lap of rest between or not. `left`: the cards of this deck still to come; `last`: the card
+ * dealt last; `hull`: the roll or the look, whichever was dealt last.
+ */
+export type LapCard = 'roll' | 'look' | 'rest';
+export type LapDeck = { left: LapCard[]; last: LapCard | null; hull: LapCard | null };
+const LAP_CARDS: readonly LapCard[] = ['roll', 'look', 'rest'];
+export const lapDeck = (): LapDeck => ({ left: [], last: null, hull: null });
+/** Back to no cards dealt (a new flight). */
+export function lapShuffle(d: LapDeck) { d.left.length = 0; d.last = d.hull = null; }
+/**
+ * The next card (`rand`: 0 to 1), or null where none may be played now. `roll`, `look`: whether there is room for each on this pass (a view too short for the
+ * roll and its wait; the look tuned off). A card with no room stays in the deck; when nothing that is left may be played the deck is laid aside and a new one
+ * begun, and only then, with no room for the other of the two, may the roll follow a roll or the look a look.
+ */
+export function lapDeal(d: LapDeck, rand: () => number, roll: boolean, look: boolean): LapCard | null {
+  const may = (c: LapCard) => c !== d.last && (c === 'rest' || ((c === 'roll' ? roll : look) && (c !== d.hull || !(c === 'roll' ? look : roll))));
+  for (let go = 0; go < 2; go++) {
+    if (go === 1 || d.left.length === 0) { d.left.length = 0; d.left.push(...LAP_CARDS); }
+    let n = 0;
+    for (const c of d.left) if (may(c)) n++;
+    if (n === 0) continue;
+    let k = Math.min(n - 1, Math.floor(clamp(rand(), 0, 1) * n));
+    for (let i = 0; i < d.left.length; i++) {
+      const c = d.left[i];
+      if (!may(c) || k-- > 0) continue;
+      d.left.splice(i, 1); d.last = c;
+      if (c !== 'rest') d.hull = c;
+      return c;
+    }
+  }
+  return null;
+}
+
+/**
+ * What the sky is told of the quiet (flight/flight writes it each frame of an orbit; the star field waits on it for its far meteor): seconds since the ship or
+ * anything round its planet last did something (an act, the salute), and seconds to the next act that can be told ahead (the idle's call home, satellites
+ * coming due, the bay's next opening, the turn up over the poles, a salute that is due; 0 while a quiet lap's own roll or look is under way).
+ */
+export const lull = { since: 0, ahead: 0 };
+/** Whether a far meteor may run: nothing has been going on for `need` s, and nothing is known to be due for as long. */
+export const lullClear = (since: number, ahead: number, need: number) => since >= need && ahead >= need;
 
 /**
  * The salute at the page's end (flight/flight `quietLap`): once a visit the ship rocks its wings, SALUTE_DEG one way, as far the other, and level. It turns no

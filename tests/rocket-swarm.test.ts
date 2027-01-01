@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ASIDE, NEAR, PIECES, QUIET, SALVAGE, SATS, SHIP, STRUCK, ahead, blow, createFates, createSwarm, dealFate, hunt, launch, returnFate, stepSwarm, swarmBusy, throwRock, type Swarm } from '../src/core/swarm';
+import { ASIDE, HIT_WAIT, HUNT, NEAR, PIECES, QUIET, SALVAGE, SATS, SHIP, STRUCK, ahead, blow, createFates, createSwarm, dealFate, hunt, launch, letGo, returnFate, stepSwarm, strikeLead, swarmBusy, throwRock, type Swarm } from '../src/core/swarm';
 import { orbitPoint } from '../src/core/orbit';
 
 const R = 46, H = 1 / 60, LIE = { far: 3, inc: 24, ax: 17, th: 3.4 }, FROM = { x: -110, y: -20, z: 30 };
@@ -158,3 +158,153 @@ describe('the deck a cloud of wreckage is dealt from', () => {
   });
 });
 
+
+describe('a second batch on a long stay', () => {
+  it('goes out into an orbit the first has left empty, is one batch and no more, and its cloud takes the deck\'s next card', () => {
+    let ends = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const sw = train(4, seed), deck = createFates(), rnd = seeded(seed);
+      // the first batch and its cloud: the first card of a page load, never the ship's end
+      for (let i = 0; i < SATS; i++) blow(sw, i);
+      const first = dealFate(deck, rnd, 50, 50, 60, 50);
+      expect(first).not.toBe(STRUCK);
+      // nothing is let out while any of it is still round the planet (core/orbit mayEncore is asked with what is out); it is all gone within a minute
+      expect(swarmBusy(sw)).toBe(true);
+      run(sw, 61);
+      expect(swarmBusy(sw)).toBe(false);
+      // the second batch: as many as were let out, and none of the first among them
+      for (let i = 0; i < 3; i++) { expect(launch(sw, { ...LIE, th: LIE.th + i * 0.2 }, FROM, R)).toBeGreaterThanOrEqual(0); run(sw, 0.5); }
+      expect(live(sw.sats)).toBe(3); expect(live(sw.pieces)).toBe(0);
+      // its cloud: the next card of the same deck, not the first one's again, and it may be the one that ends the ship
+      for (let i = 0; i < SATS; i++) blow(sw, i);
+      const second = dealFate(deck, rnd, 50, 50, 60, 50);
+      expect(second).not.toBe(first); expect([NEAR, SALVAGE, ASIDE, STRUCK]).toContain(second);
+      if (second === STRUCK) ends++;
+    }
+    expect(ends).toBeGreaterThan(5);
+  });
+});
+
+describe('the piece that ends the ship is seen coming', () => {
+  const RAD = 9.8, LEAD = 2.5;
+  /** A satellite blown apart `secs` ago: its pieces going round, with no ship for them to strike yet. */
+  const cloud = (seed: number, secs = 3) => {
+    const sw = createSwarm(seeded(seed));
+    launch(sw, { far: 3.2, inc: 0, ax: 0, th: 0 }, { x: 150, y: -60, z: 0 }, R);
+    run(sw, 1);
+    blow(sw, 0);
+    run(sw, secs);
+    return sw;
+  };
+  const gap = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+  it('as it was, with no time to be seen in: a piece inside the ship\'s reach when one is sent strikes in that very step', () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const sw = cloud(seed), stray = sw.pieces.find((b) => b.live)!, mark = { x: stray.x + 3, y: stray.y, z: stray.z, r: RAD };
+      // (while the piece that is to end it waits for the view the ship is one that nothing strikes, so pieces drift into it)
+      expect(stepSwarm(sw, H, R, [], [], { ...mark, r: 0 }) & SHIP).toBe(0);
+      expect(hunt(sw, mark)).toBe(true);
+      // the nearest piece is the one inside the reach: it is sent, and strikes with no way flown at all
+      expect(sw.pieces[sw.hunter]).toBe(stray);
+      expect(stepSwarm(sw, H, R, [], [], mark) & SHIP).toBe(SHIP);
+      expect(sw.hunt).toBeLessThan(2 * H);
+    }
+    // and where the piece inside the reach cannot be the one sent (it will not last the way), another is sent and the stray strikes all the same
+    const sw = cloud(3), stray = sw.pieces.find((b) => b.live)!, mark = { x: stray.x + 3, y: stray.y, z: stray.z, r: RAD };
+    stray.life = stray.age + 2;
+    expect(hunt(sw, mark)).toBe(true);
+    const sent = sw.pieces[sw.hunter];
+    expect(sent).not.toBe(stray);
+    expect(gap(sent, mark)).toBeGreaterThan(RAD);
+    expect(stepSwarm(sw, H, R, [], [], mark) & SHIP).toBe(SHIP);
+    expect(sent.live).toBe(true);
+    expect(stray.live).toBe(false);
+  });
+
+  it('with a time to be seen in: taken from far off, it flies in for the whole of that time and strikes then, and no stray strikes before it', () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const sw = cloud(seed, 6), stray = sw.pieces.find((b) => b.live)!, mark = { x: stray.x + 3, y: stray.y, z: stray.z, r: RAD };
+      expect(hunt(sw, mark, LEAD, RAD)).toBe(true);
+      const sent = sw.pieces[sw.hunter], from = gap(sent, mark);
+      expect(sent).not.toBe(stray);
+      expect(from).toBeGreaterThanOrEqual(40);
+      expect(from).toBeLessThanOrEqual((170 * LEAD) / 1.4);
+      // the ship goes on with the stray inside its reach all the while
+      let t = 0, struck = 0, last = from, fastest = 0;
+      for (; t < 6 && !(struck & SHIP); t += H) {
+        if (stray.live) { mark.x = stray.x + 3; mark.y = stray.y; mark.z = stray.z; }
+        struck = stepSwarm(sw, H, R, [], [], mark);
+        if (struck & SHIP) break;
+        expect(stray.live).toBe(true);
+        const d = gap(sent, mark);
+        fastest = Math.max(fastest, (last - d) / H);
+        last = d;
+      }
+      // (the step it was sent in does not count: `t` is the time since)
+      expect(t).toBeGreaterThanOrEqual(LEAD - 1e-9);
+      expect(t).toBeLessThan(LEAD + 2 * H);
+      expect(sent.live).toBe(false);
+      expect(stray.live).toBe(true);
+      // it ends on the hull, on the side it came in on, and never went faster than a rock does (the ship's own pace under it aside)
+      expect(Math.hypot(sw.hx, sw.hy)).toBeLessThanOrEqual(RAD);
+      expect(last).toBeLessThan(RAD + 3);
+      expect(fastest).toBeLessThan(230);
+      expect(sw.hunter).toBe(-1);
+      expect(sw.eta).toBe(0);
+    }
+  });
+
+  it('is only a piece that is far enough off, in view and will last the way; with none, none is sent', () => {
+    const sw = cloud(5, 6), stray = sw.pieces.find((b) => b.live)!, mark = { x: stray.x + 3, y: stray.y, z: stray.z, r: RAD };
+    expect(hunt(sw, mark, LEAD, RAD, () => false)).toBe(false);
+    expect(sw.hunter).toBe(-1);
+    expect(sw.eta).toBe(0);
+    expect(hunt(sw, mark, LEAD, RAD)).toBe(true);
+    const first = sw.pieces[sw.hunter];
+    expect(hunt(sw, mark, LEAD, RAD, (at) => at !== first)).toBe(true);
+    expect(sw.pieces[sw.hunter]).not.toBe(first);
+    expect(gap(sw.pieces[sw.hunter], mark)).toBeGreaterThanOrEqual(gap(first, mark));
+    // none lasts the way: none is sent
+    for (const b of sw.pieces) if (b.live) b.life = b.age + LEAD + 0.5;
+    expect(hunt(sw, mark, LEAD, RAD)).toBe(false);
+    // and a ship that nothing strikes is not struck by it either, though its time is up
+    const sw2 = cloud(5, 6), ghost = { x: mark.x, y: mark.y, z: mark.z, r: 0 };
+    expect(hunt(sw2, ghost, LEAD, RAD)).toBe(true);
+    let struck = 0;
+    for (let t = 0; t < LEAD + 1; t += H) struck |= stepSwarm(sw2, H, R, [], [], ghost);
+    expect(struck & SHIP).toBe(0);
+  });
+
+  it('let go of on its way in, it keeps its place and falls back with no jump; and the ship is still ended, the old way, once that has been waited for long enough', () => {
+    const sw = cloud(7, 6), stray = sw.pieces.find((b) => b.live)!, mark = { x: stray.x + 3, y: stray.y, z: stray.z, r: RAD };
+    expect(hunt(sw, mark, LEAD, RAD)).toBe(true);
+    const sent = sw.pieces[sw.hunter];
+    let struck = 0;
+    for (let t = 0; t < 1.5; t += H) struck |= stepSwarm(sw, H, R, [], [], mark);
+    expect(struck & SHIP).toBe(0);
+    // the ship goes out of sight: no ship is given, and the piece is let go of where it is
+    const x = sent.x, y = sent.y, z = sent.z;
+    expect(stepSwarm(sw, H, R) & SHIP).toBe(0);
+    expect(sw.hunter).toBe(-1);
+    expect(sw.eta).toBe(0);
+    expect(sent.live).toBe(true);
+    expect(gap(sent, { x, y, z })).toBeLessThan(3);
+    // (and let go of by hand it is the same)
+    expect(hunt(sw, mark, LEAD, RAD)).toBe(true);
+    stepSwarm(sw, H, R, [], [], mark);
+    letGo(sw);
+    expect(sw.hunter).toBe(-1);
+    // how long it is to be seen coming: as asked, until the wait is up; then not at all, and the nearest piece strikes as it always did
+    expect(strikeLead(LEAD, 0)).toBe(LEAD);
+    expect(strikeLead(LEAD, HIT_WAIT - 0.01)).toBe(LEAD);
+    expect(strikeLead(LEAD, HIT_WAIT)).toBe(0);
+    expect(strikeLead(0, 0)).toBe(0);
+    expect(strikeLead(-1, 0)).toBe(0);
+    expect(hunt(sw, mark, strikeLead(LEAD, HIT_WAIT), RAD)).toBe(true);
+    expect(sw.eta).toBe(0);
+    let t = 0;
+    for (struck = 0; t < HUNT + 1 && !(struck & SHIP); t += H) struck = stepSwarm(sw, H, R, [], [], mark);
+    expect(struck & SHIP).toBe(SHIP);
+    expect(t).toBeLessThan(HUNT);
+  });
+});

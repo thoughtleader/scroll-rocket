@@ -10,6 +10,7 @@
     "./target": "./src/ScrollTarget.tsx",
     "./pad": "./src/stage/padStage.ts",
     "./flight": "./src/Rocket.tsx",
+    "./names": "./src/names.ts",
     "./styles.css": "./styles.css"
   },
   "scripts": {

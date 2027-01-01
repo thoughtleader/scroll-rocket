@@ -54,6 +54,17 @@ const fallen = (s: number, a: number, b: number) => {
  * (PathInput.gather).
  */
 export const fallLook = { gather: 0.5 };
+/**
+ * How fast the booster may turn, as core/tune last read it (--rocket-booster-turn), degrees a second: the fastest moment of its turn onto its belly and of its
+ * turn back upright. Each is given the time that takes, as far as the fall has it to give; 0 is no limit, the two turns as they were timed before there was one.
+ * A path may be given its own (PathInput.turn).
+ */
+export const turnLook = { rate: 150 };
+/**
+ * What the fall has to give: the turn onto its belly is over by the first of these (s) or the second (a share of the whole), whichever is sooner, and the turn
+ * upright may begin `early` s sooner than it did. It always ends when it did: upright before the bells reach the mast's top.
+ */
+const TURN = { flopBy: [1.3, 0.4], early: 0.45 } as const;
 /** The gathering fall: its speed just after the parting, as a share of the steady fall's, and how far from then to the steady pace it is at its fastest. */
 const GATHER_FROM = 0.35, GATHER_PEAK = 0.5;
 /**
@@ -143,6 +154,8 @@ export type PathInput = {
   deck?: boolean;
   /** How far its fall gathers speed, 0 (one steady speed) to 1 (slow at first, fastest while it is still large, easing by the burn). Left out: as the tune has it (fallLook). */
   gather?: number;
+  /** The fastest it may turn onto its belly and back upright, deg/s (0: no limit). Left out: as the tune has it (turnLook). */
+  turn?: number;
 };
 export type Flip = { from: number; to: number };
 /** The extra turn: when it may start and must be over (shares of the whole), and how long it takes, s. */
@@ -188,7 +201,8 @@ export function createBoosterPath(i: PathInput) {
   const hm = arms.y - (mast.top - HALF_LEN * u1 - 2);
   let low = 0; // the share of the fall done when it gets there
   while (low < 1 && top * (1 - fallen(low, ...fallAt)) > hm) low += 0.01;
-  const upAt = [Math.min(0.5, Math.max(0.3, low - 0.24)) * T, clamp(low, 0.55, 0.74) * T] as const;
+  /** The turn upright with no limit on its rate. The landing burn lights by this one whatever the limit, so the burn and the fall's pace do not move with it. */
+  const upPlain = [Math.min(0.5, Math.max(0.3, low - 0.24)) * T, clamp(low, 0.55, 0.74) * T] as const;
   const settle = 0.8 * T;
   /** Over the arms by here: the rest of the way is straight down. */
   const overAt = 0.62 * T;
@@ -203,12 +217,16 @@ export function createBoosterPath(i: PathInput) {
   const flop = dir * lerp(10, 90, unit((top - hm - 10) / 120));
   const roll0 = i.roll ?? 0, roll1 = 180 * Math.round(roll0 / 180);
 
-  const flopAt = [0.04, Math.min(0.9, 0.26 * T)] as const;
+  // ---- the pace of the two turns: each takes as long as its fastest moment allows (an eased turn's fastest is 1.875 times its mean), within what the fall can give ----
+  const pace = Math.max(0, i.turn ?? turnLook.rate), takes = (deg: number) => (1.875 * Math.abs(deg)) / pace;
+  const flopPlain = Math.min(0.9, 0.26 * T);
+  const flopAt = [0.04, pace > 0 ? clamp(0.04 + takes(flop - a1), flopPlain, Math.min(TURN.flopBy[0], TURN.flopBy[1] * T)) : flopPlain] as const;
+  const upAt = pace > 0 ? ([clamp(upPlain[1] - takes(flop), upPlain[0] - TURN.early, upPlain[0]), upPlain[1]] as const) : upPlain;
   // the extra turn, where there is one; its end pose is the start's, so once over it is left out
   const turn = i.flip ? ([i.flip.from * T, i.flip.to * T] as const) : null;
   const spin = (t: number) => (turn && t < turn[1] ? dir * 360 * seg(t, ...turn) : 0);
   /** When the landing burn lights with no extra turn in the way, s. */
-  const burnPlain = lerp(...upAt, 0.35);
+  const burnPlain = lerp(...upPlain, 0.35);
   const burnAt = Math.max(burnPlain, turn?.[1] ?? 0), settleAt = settle;
   // ---- the fall's pace: one steady speed, or gathering and easing back to it. The times above (upright, the burn, the catch) are the steady fall's either way. ----
   const gather = unit(i.gather ?? fallLook.gather);
@@ -228,7 +246,10 @@ export function createBoosterPath(i: PathInput) {
    * the left and back. `air` is how much of that there is, from the end of the flop until it turns upright.
    */
   const deep = unit((top - hm - 10) / 120), beat = (2 * Math.PI) / Math.max(1.15, (upAt[0] - flopAt[1]) / 1.6);
-  const riding = (t: number) => deep * seg(t, flopAt[1] * 0.45, flopAt[1] * 1.15) * (1 - seg(t, upAt[0] - 0.1, upAt[1]));
+  // (With a limit on the turns the rocking gives way to them: it comes on from the middle of the turn onto its belly and is gone by the middle of the turn upright,
+  // so at the fastest moment of each there is nothing on top of it.)
+  const rideOn = pace > 0 ? (flopAt[0] + flopAt[1]) / 2 : flopAt[1] * 0.45, rideOff = pace > 0 ? (upAt[0] + upAt[1]) / 2 : upAt[1];
+  const riding = (t: number) => deep * seg(t, rideOn, flopAt[1] * 1.15) * (1 - seg(t, upAt[0] - 0.1, rideOff));
   const rock = (t: number) => riding(t) * (9 + 11 * Math.sin(beat * (t - flopAt[1])) + 2.5 * Math.sin(2.7 * beat * t));
   // (on its way to a deck it is drifting that way all the while: a slide out and back on top of the drift made one half second of it a dash and the next a pause)
   // (In units of its size there and then, so that it is a small move by the time the booster is small: at its first size all the way, its way back as it

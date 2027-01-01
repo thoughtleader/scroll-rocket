@@ -141,6 +141,77 @@ describe.each(SEPARATIONS)('the booster home from %s', (_, input) => {
   });
 });
 
+describe('the booster is not in a hurry to turn', () => {
+  // Three falls a reader sees: to the tower from mid-page height and from a little lower (the shortest that still goes onto its belly), and to a barge.
+  const DECK = { x: 1260, y: 900 - 17 - 9.5 - 22.5 * PAD_U, u: PAD_U };
+  const toDeck: PathInput = { ...from(240, 0), arms: DECK, mast: { x: 1840, top: DECK.y - 70 }, bounds: { left: 1080, right: 1440, top: 0, bottom: 900 }, deck: true };
+  const FALLS: [string, PathInput][] = [['the tower, 240 px up', from(240, -10)], ['the tower, 170 px up', from(170, -10)], ['a barge', toDeck]];
+  /** The fastest the drawn attitude turns either way over the whole fall, deg/s. */
+  const fastest = (path: ReturnType<typeof createBoosterPath>) => {
+    const T = path.duration, dt = 1 / 240;
+    let most = 0;
+    for (let t = 0; t + dt <= T; t += dt) most = Math.max(most, Math.abs(path.at((t + dt) / T).a - path.at(t / T).a) / dt);
+    return most;
+  };
+
+  it.each(FALLS)('to %s it turns at 150 degrees a second at most, onto its belly and back upright, where it turned at over 160', (_, input) => {
+    expect(DEFAULTS.boosterTurn).toBe(150);
+    expect(fastest(createBoosterPath(input))).toBeLessThanOrEqual(150);
+    expect(fastest(createBoosterPath({ ...input, turn: 0 }))).toBeGreaterThan(160);
+  });
+
+  it.each(FALLS)('to %s the slower turns cost no time: the same duration, burn and cues for the engines and the arms, the same height and size all the way down', (_, input) => {
+    const now = createBoosterPath(input), was = createBoosterPath({ ...input, turn: 0 }), T = now.duration;
+    expect(now.duration).toBe(was.duration);
+    expect(now.burnAt).toBe(was.burnAt);
+    const cues = (path: typeof now) => path.cues.filter((c) => ['stage', 'burn', 'settle', 'catch'].includes(c.kind)).map((c) => [c.kind, c.p]);
+    expect(cues(now)).toEqual(cues(was));
+    // the two thruster puffs that belong to the turns go with them: the one that stops the flop later, the one that starts the turn upright sooner or as it was
+    const at = (path: typeof now, kind: string) => path.cues.find((c) => c.kind === kind)!.p * T;
+    expect(at(now, 'flipStop')).toBeGreaterThan(at(was, 'flipStop'));
+    expect(at(now, 'right')).toBeLessThanOrEqual(at(was, 'right'));
+    for (let t = 0; t <= T; t += 1 / 60) {
+      const a = now.at(t / T), b = was.at(t / T);
+      expect(a.y, `height at ${t.toFixed(2)} s`).toBe(b.y);
+      expect(a.u).toBe(b.u);
+      expect([a.throttle, a.spread, a.shade, a.z, a.roll]).toEqual([b.throttle, b.spread, b.shade, b.z, b.roll]);
+    }
+    // it is upright when it was: from the end of the turn on the two are the same booster
+    for (let t = 0.75 * T; t <= T; t += 1 / 60) { expect(now.at(t / T).a).toBeCloseTo(was.at(t / T).a, 9); expect(now.at(t / T).x).toBeCloseTo(was.at(t / T).x, 9); }
+  });
+
+  it.each(FALLS)('to %s it still goes right onto its belly and rides there', (_, input) => {
+    const path = createBoosterPath(input), T = path.duration;
+    let least = 0, belly = 0;
+    for (let t = 0; t <= T; t += 1 / 120) { const a = path.at(t / T).a; least = Math.min(least, a); if (a < -70) belly += 1 / 120; }
+    expect(least).toBeLessThan(-85);
+    expect(belly).toBeGreaterThan(0.6);
+  });
+
+  it('with no limit (0) the turns are timed as they were, and a limit no turn reaches changes nothing', () => {
+    for (const [, input] of FALLS) {
+      const was = createBoosterPath({ ...input, turn: 0 }), T = was.duration, at = (kind: string) => was.cues.find((c) => c.kind === kind)!.p * T;
+      expect(at('flipStop')).toBeCloseTo(Math.min(0.9, 0.26 * T), 9);
+      expect(at('right')).toBeLessThan(was.burnAt);
+      // (a limit above the fastest it ever turned asks for no more time than the turns had: the rocking on top of them is all that gives way)
+      const loose = createBoosterPath({ ...input, turn: 300 });
+      expect(loose.cues.map((c) => [c.kind, c.p])).toEqual(was.cues.map((c) => [c.kind, c.p]));
+    }
+  });
+
+  it('where the fall has no time to give, it turns as slowly as it can and is still upright in time', () => {
+    // a limit far under what a 3 s fall can keep: both turns take all the room they may have, no more
+    const input = from(170, -10), slow = createBoosterPath({ ...input, turn: 40 }), was = createBoosterPath({ ...input, turn: 0 }), T = slow.duration;
+    expect(fastest(slow)).toBeLessThan(fastest(createBoosterPath(input)) + 1e-6);
+    expect(fastest(slow)).toBeLessThan(0.7 * fastest(was));
+    for (let t = 0.75 * T; t <= T; t += 1 / 60) expect(slow.at(t / T).a).toBeCloseTo(was.at(t / T).a, 9);
+    for (let t = 0.3; t <= T; t += 1 / 240) {
+      const c = corners(slow.at(t / T));
+      if (c.bottom > mast.top) expect(c.right, `mast at ${t.toFixed(2)} s`).toBeLessThan(mast.x + 0.01);
+    }
+  });
+});
+
 describe('the booster’s phases and clock', () => {
   const path = createBoosterPath(from(520, -40));
 

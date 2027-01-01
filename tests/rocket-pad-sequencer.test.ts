@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  HURRY, type PadEvent, type PadState, goAround, initialPad, mayLand, mayLaunch, mustStage, padStep, preDue, stagingY,
+  HURRY, type PadEvent, type PadState, goAround, initialPad, mayLand, mayLaunch, mustStage, padStep, preDue, stagingY, workSpeed,
 } from '../src/core/pad';
+import { WORK, restackAt, workSpan } from '../src/core/scene';
+import { DEFAULTS } from '../src/core/tune';
 
 /** The pad sequencer (packages/scroll-rocket/src/core/pad.ts): today's tower (booster off), then every row of the booster's "Fast paths" table. */
 const run = (s: PadState, ...events: PadEvent[]) => events.reduce(padStep, s);
@@ -105,6 +107,31 @@ describe('booster fast paths', () => {
     expect(mayLaunch(run(s, { type: 'workDone' }))).toBe(true);
     const quiet = run(cleared(), { type: 'landBegin' }, { type: 'touchdown' }, { type: 'home', stowMs: 600 }, { type: 'handover' }, { type: 'workDone' });
     expect(quiet.tower).toBe('off');
+  });
+
+  it('an unhurried truck never holds a launch up: with a launch waiting the restack takes 472 ms at any pace', () => {
+    /** How long the restack still takes, wall ms, when a launch comes to wait `at` ms (as written) into it at this pace. */
+    const left = (pace: number, at = 0) => (workSpan('restack', pace).ms - at) / workSpeed(HURRY, pace);
+    // the ship always launches on a booster, so this wait is the launch's: 1180 ms of work at 2.5 times its speed, as it was before the truck had a pace
+    expect(WORK.restack.ms / HURRY).toBe(472);
+    for (const pace of [1, 1.5, DEFAULTS.truckPace, 3]) {
+      expect(left(pace), `pace ${pace}`).toBeCloseTo(472, 9);
+      // asked for part way through an unhurried visit, what is left of it is shorter still
+      for (const at of [200, 900, 0.5 * restackAt(pace).ms, restackAt(pace).ms - 1]) expect(left(pace, at)).toBeLessThan(472);
+      // and each moment of the hurried visit comes when it did or sooner: the load changes hands no later than at pace 1
+      expect(restackAt(pace).hand / workSpeed(HURRY, pace)).toBeLessThanOrEqual(WORK.restack.hand / HURRY + 1e-9);
+    }
+    // the sequencer asks for that hurry whenever a launch waits on the restack: held since the catch, or wanted during the work
+    const home = run(cleared(), { type: 'landBegin' }, { type: 'touchdown' });
+    expect(run(home, { type: 'home', stowMs: 600 }, { type: 'launchWanted' }).rate).toBe(HURRY);
+    expect(run(cleared(), { type: 'landBegin' }, { type: 'launchWanted' }, { type: 'touchdown' }, { type: 'home', stowMs: 600 }).rate).toBe(HURRY);
+    // with nobody waiting the work plays as written: 2360 ms as shipped, 1180 ms more than the short visit before the stack is ready again
+    expect(run(home, { type: 'home', stowMs: 600 }).rate).toBe(1);
+    expect(workSpeed(1, DEFAULTS.truckPace)).toBe(1);
+    expect(restackAt(DEFAULTS.truckPace).ms - WORK.restack.ms).toBe(1180);
+    // the pace is the restack's alone: the delivery and the booster's own hurry run at the pad's rate as they did
+    expect(workSpeed(HURRY)).toBe(HURRY);
+    expect(workSpan('delivery', 3).ms / workSpeed(HURRY)).toBe(WORK.delivery.ms / HURRY);
   });
 
   it('ship homing while the booster is in the air, in the arms or being lowered: hurry it, and wait for the arms', () => {

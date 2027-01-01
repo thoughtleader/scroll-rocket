@@ -6,6 +6,7 @@
 import { PAD_BOX } from '../RocketArt';
 import { createCrewPlan } from '../core/extras';
 import { mayLaunch } from '../core/pad';
+import { orGrounded } from '../grounded';
 import type { Rig } from './rig';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -171,7 +172,7 @@ export function createCrew(r: Rig, rand: () => number = Math.random) {
   /** The tab is seen again, or motion is allowed again: the wait for the next visit starts over. In a hidden tab the visit goes and no timer is kept. */
   const seen = () => { if (!off && !visit && !document.hidden && !blocked() && standing()) arm(); };
   const hidden = () => { if (document.hidden) { remove(); clearTimeout(timer); timer = 0; } else seen(); };
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const reduced = orGrounded(matchMedia('(prefers-reduced-motion: reduce)'));
   const still = () => { remove(); seen(); };
   document.addEventListener('visibilitychange', hidden);
   reduced.addEventListener('change', still);

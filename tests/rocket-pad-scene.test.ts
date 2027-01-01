@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { type PadEvent, type PadState, initialPad, padStep } from '../src/core/pad';
 import {
-  BOOSTER_HELD, FEED, GROUND, MAST_FULL, type Pose, SHIP_CATCH, SHIP_SEAT, STACK, TOWER_KEYS, VEHICLE_KEYS, WORK, giveFor, restPose, towerTween, workPose,
+  BOOSTER_HELD, FEED, GROUND, MAST_FULL, type Pose, SHIP_CATCH, SHIP_SEAT, STACK, TOWER_KEYS, TYRES, VEHICLE_KEYS, WORK, giveFor, restPose, restackAt, towerTween, workPose, workSpan,
 } from '../src/core/scene';
+import { DEFAULTS } from '../src/core/tune';
 
 /** The pad's choreography (core/scene.ts): each piece of work starts and ends where the sequencer's state rests, and nothing is left unheld. */
 const run = (s: PadState, ...events: PadEvent[]) => events.reduce(padStep, s);
@@ -103,6 +104,67 @@ describe('the pad at work', () => {
         was = p;
       }
     }
+  });
+
+  describe('the truck that brings the next booster is not in a hurry', () => {
+    // The pad at its own size in a 1440 px window: the truck comes 58 px in from the window's edge, and the ship parts from its booster at 160 to 175 px/s.
+    const PX = 58, PARTING = 160, PACE = DEFAULTS.truckPace, give = giveFor(0.589, 1);
+    const pose = (t: number, pace: number) => workPose('restack', t, OFF, give, pace);
+    /** The truck's fastest on its way in and on its way out, px/s as written, and how long it stands between the two, ms. */
+    const visit = (pace: number) => {
+      const T = restackAt(pace), dt = 4;
+      let inn = 0, out = 0, stops = -1, goes = -1;
+      for (let t = 0; t + dt <= T.ms; t += dt) {
+        const v = (Math.abs(pose(t + dt, pace).truckX - pose(t, pace).truckX) / OFF) * PX / (dt / 1000);
+        if (t < T.hand) inn = Math.max(inn, v); else out = Math.max(out, v);
+        if (v === 0 && stops < 0 && pose(t, pace).truckX === 0) stops = t;
+        if (v > 0 && stops >= 0 && goes < 0) goes = t;
+      }
+      return { inn, out, stood: goes - stops, ms: T.ms };
+    };
+
+    it('as shipped the visit takes twice as long, and the truck is slower than the ship is at its parting, in and out', () => {
+      expect(PACE).toBe(2);
+      const T = restackAt(PACE), now = visit(PACE), was = visit(1);
+      expect([T.ms, T.drive[1] - T.drive[0], T.leave[0] - T.drive[1], T.leave[1] - T.leave[0]]).toEqual([2360, 900, 450, 800]);
+      expect(now.inn).toBeLessThan(PARTING); expect(now.out).toBeLessThan(PARTING);
+      expect(now.stood).toBeGreaterThan(430);
+      // (as it was: about 200 px/s in and 300 out, standing for under a tenth of a second)
+      expect(was.inn).toBeGreaterThan(190); expect(was.out).toBeGreaterThan(290); expect(was.stood).toBeLessThan(100);
+    });
+
+    it('at a pace of 1 it is the visit as it was, pose for pose', () => {
+      expect(restackAt(1)).toBe(WORK.restack);
+      expect(workSpan('restack')).toBe(WORK.restack);
+      for (const t of steps(WORK.restack.ms)) expect(pose(t, 1)).toEqual(workPose('restack', t, OFF, give));
+      // and no pace touches the other two pieces of work
+      for (const work of ['delivery', 'clear'] as const) { expect(workSpan(work, 3)).toBe(WORK[work]); expect(workPose(work, 400, OFF, give, 3)).toEqual(workPose(work, 400, OFF, give)); }
+    });
+
+    it.each([1.5, 2, 3])('at a pace of %d it starts and ends where the short visit does, nothing moves up or down and nothing jumps', (pace) => {
+      const T = restackAt(pace), s = parked();
+      expect(T.ms).toBeCloseTo(WORK.restack.ms * pace, 6);
+      expect(pose(0, pace)).toEqual(pose(0, 1));
+      close(visible(restPose(run(s, { type: 'handover' }, { type: 'workDone' }))), visible(pose(T.ms, pace)));
+      let was = pose(0, pace);
+      for (const t of steps(T.ms).slice(1)) {
+        const p = pose(t, pace);
+        expect([p.ship, p.booster, p.mount], `at ${t}`).toEqual([SHIP_SEAT, GROUND, 0]);
+        // (8 ms a step: the truck and the road never cover a twentieth of their way in one, the arms never a tenth of their swing)
+        for (const k of ['truckX', 'boosterX'] as const) expect(Math.abs(p[k] - was[k]), `${k} at ${t}`).toBeLessThan(OFF / 20);
+        expect(Math.abs(p.deck - was.deck), `road at ${t}`).toBeLessThan(0.08);
+        expect(Math.abs(p.swing - was.swing), `arms at ${t}`).toBeLessThan(0.1);
+        // the arms let the ship go only once the truck stands under it, and the truck pulls away only once the load has changed hands
+        if (p.swing < 0.999) expect(p.boosterX, `load at ${t}`).toBe(0);
+        if (t < T.hand) expect(p.shipHeld).toBe(1); else expect(p.truckX === 0 || t >= T.leave[0]).toBe(true);
+        was = p;
+      }
+      // the road is out under the truck all the way: it comes out ahead of it and goes back in behind it
+      for (const t of steps(T.ms)) { const p = pose(t, pace); if (p.truckShown) expect(1 - p.deck, `road under the truck at ${t}`).toBeLessThanOrEqual(p.truckX / OFF + 1e-9); }
+      // its tyres stand spread until the load changes hands and are round again before it is gone
+      expect(pose(T.hand, pace).tyres).toBe(TYRES.booster);
+      expect(pose(T.leave[1] - 100 * pace, pace).tyres).toBe(0);
+    });
   });
 
   it('at launch the arms stay at the booster, the feed lets go as it moves, and they rise only once the stack is clear', () => {

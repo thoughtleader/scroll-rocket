@@ -11,14 +11,24 @@
  * built costs the same however small the copy is, so the only way to a shorter still is fewer kinds of paint in one copy: see `primeCopies`), and
  * never in the page's opening seconds, which are full of the page's own first work. A host can turn it off or hold it: `--rocket-prime`,
  * `--rocket-busy` (README, "Host switches").
+ *
+ * A video playing in view is waited for as long as it plays: each paint stops it for a moment (a tenth of a second, three on a busy machine), and ten
+ * such catches in a host's video are worse than the first flight's few long frames. So a page with a loop at its head gets no paints ahead of its first
+ * flight, unless its host says the loop may be caught (`--rocket-prime-wait`, ms): then it is waited for that long and the paints are made under it, further
+ * apart (`SPREAD`), so that what the video shows of each is one short catch with most of a second of smooth play on either side, never a run of them.
+ * (Nothing a page can do builds these off the frame: they are the browser's own, made when it first paints a kind of thing, not programs of the 3D
+ * renderer, which are all built and linked before the first of them.)
  */
 import { FROST } from './particles';
 import { VAPOR } from './vapor';
+import { orGrounded } from '../grounded';
 
 /** How long nothing must have been done by the reader before a paint is made (ms). */
 const QUIET = 800;
 /** The least time from one paint to the next (ms): the one before has been sent and its copy is out again (`STAY`). */
 const GAP = 450;
+/** The same under a video that plays on in view, where the host lets them be made there (ms): twice as far apart, so each paint's still is a catch on its own in the video's play. */
+const SPREAD = 900;
 /** How long after the page has loaded the first paint may be made (ms): the opening seconds are the page's own. */
 const SETTLE = 3000;
 /** How long the wait for the page's 3D lasts at most (ms of quiet waiting): a page without it has its paints made then. */
@@ -33,6 +43,27 @@ const ORBIT = 3000;
 const INPUTS = ['scroll', 'wheel', 'pointerdown', 'pointermove', 'keydown', 'touchstart', 'touchmove'];
 /** A copy shows although its layer is hidden, and at a strength too low for any screen to show. */
 const UNSEEN = 'visibility:visible;opacity:0.002;pointer-events:none;';
+
+/** What is asked of an animation and of a video: the browser's own, or anything with as much to tell. */
+type Anim = { playState: string; timeline?: unknown; effect: { target?: Element | null; getComputedTiming(): { endTime?: unknown } } | null };
+type Video = Element & { paused: boolean; ended: boolean };
+/**
+ * Is the page moving, and by what? 'page': an animation the clock drives is running, one that ends anywhere in the page or one that never ends in view;
+ * 'video': nothing but a video playing in view; null: it is still. Not counted: the package's own pieces (`own`), and an animation driven by a scroll's
+ * place or by an element's place in view instead of the clock (a reading-progress bar, a rail that fills as a section passes). Such a one is "running" for as
+ * long as the page stands and never ends, yet it stands still whenever the page does, and the scroll that moves it puts a paint off by itself.
+ */
+export function pageMoves(anims: Iterable<Anim>, videos: Iterable<Video>, own: (el: Element) => boolean, seen: (el: Element) => boolean): 'page' | 'video' | null {
+  for (const a of anims) {
+    const tl = a.timeline;
+    // (a scroll's timeline and a view's have an axis; the document's clock has none)
+    if (a.playState !== 'running' || (typeof tl === 'object' && tl !== null && 'axis' in tl)) continue;
+    const e = a.effect?.target;
+    if (e && !own(e) && (Number.isFinite(Number(a.effect?.getComputedTiming().endTime)) || seen(e))) return 'page';
+  }
+  for (const v of videos) if (!v.paused && !v.ended && seen(v)) return 'video';
+  return null;
+}
 
 /** What the page tells it, and what it asks the flight (`primePaints`). */
 export type PrimeHost = {
@@ -123,10 +154,16 @@ type Step = { els?: HTMLElement[]; run?: () => void; late?: boolean; sea?: boole
  * which the first flight never meets.
  *
  * A quiet moment, on the pad: the page has loaded and `SETTLE` ms have gone by, the tab is seen, the reader has done nothing for `QUIET` ms (no
- * scroll, wheel, pointer, key or touch), the page's 3D is up, the rocket stands still on its pad and may fly from it (`rest`), and the page is still:
- * no animation or transition that ends is running anywhere in it, none that loops for ever is in view, and no video is playing in view. The package's
- * own pieces are not counted (the crew that walks out to the pad a few seconds after the stack stands kept the last paints waiting until a launch,
- * measured in 4 loads of 10). Whatever the reader does puts the next paint off by a whole quiet stretch; the one being made is finished.
+ * scroll, wheel, pointer, key or touch), the page's 3D is up, the rocket stands still on its pad and may fly from it (`rest`), and the page is still
+ * (`pageMoves`): no animation or transition that ends is running anywhere in it, none that loops for ever is in view, and no video is playing in view. The
+ * package's own pieces are not counted (the crew that walks out to the pad a few seconds after the stack stands kept the last paints waiting until a
+ * launch, measured in 4 loads of 10), nor is an animation that goes by the scroll and not by the clock. Whatever the reader does puts the next paint off
+ * by a whole quiet stretch; the one being made is finished.
+ *
+ * A video playing in view, with the page still but for it, is waited for as long as it plays (`--rocket-prime-wait` 0, the shipped value): a loop then
+ * keeps every paint for the flight to make. Where the host sets a wait above 0, the video is waited for that many ms from the look that first found the
+ * page so (the wait starts over once the video has stopped), and after that the paints are made while it plays, one at a time as ever, `SPREAD` ms apart
+ * instead of `GAP`, in the same order and all else as it is: the reader idle, the 3D up, the rocket at rest.
  *
  * In a flight nothing is made on the way up or the way home. What a flight meets on its way home and still lacks is made while it is in its slow,
  * steady orbit (`steady` for `ORBIT` ms, the reader idle and the page still, as on the pad), so the re-entry finds it made. The rest waits for the
@@ -134,7 +171,8 @@ type Step = { els?: HTMLElement[]; run?: () => void; late?: boolean; sea?: boole
  *
  * The host's say (read from the page's root each time, never kept): `--rocket-prime` 0 ends it for good, 2 makes the paints whatever moves on the
  * page (the reader idle is enough); `--rocket-busy` above 0 holds it while the host's own page is busy in a way it cannot see (a frame-driven
- * animation). Waiting on the pad for a page that is never still ends after `PATIENCE` ms of it: the first flight then makes its own.
+ * animation); `--rocket-prime-wait` is how long a video playing in view is waited for. Waiting on the pad for a page that is never still ends after
+ * `PATIENCE` ms of it: the first flight then makes its own.
  *
  * In a hidden tab, and once the reader asks for less motion, it holds no timer at all; it starts a new quiet stretch when the tab is seen again or
  * motion is allowed again. Once it has ended it listens to nothing and holds nothing.
@@ -151,37 +189,30 @@ export function primePaints(layerEl: HTMLElement, plasmaEl: Element, host: Prime
   ];
   const all = [...c.puffs, c.deck, ...c.flat, ...c.heat, c.fan, ...c.sea];
   let timer: ReturnType<typeof setTimeout> | undefined, gone: ReturnType<typeof setTimeout> | undefined;
-  let last = 0, made = -GAP, waited = 0, steadyAt = 0, loaded = false;
+  let last = 0, made = -GAP, gap = GAP, waited = 0, steadyAt = 0, videoAt = 0, loaded = false;
   const out = () => { for (const e of all) e.remove(); };
   const arm = (ms: number) => { clearTimeout(timer); timer = setTimeout(check, ms); };
   const touched = () => { last = Math.max(last, performance.now()); };
-  const calm = win.matchMedia?.('(prefers-reduced-motion: reduce)');
-  /** Nothing is made, and no timer is held: the tab is hidden, or the reader has asked for less motion (no flight, so nothing to make paints for). */
-  const away = () => doc.visibilityState !== 'visible' || !!calm?.matches;
+  const calm = orGrounded(win.matchMedia?.('(prefers-reduced-motion: reduce)'), doc.documentElement);
+  /** Nothing is made, and no timer is held: the tab is hidden, or the reader has asked for less motion or grounded the rocket (no flight, so nothing to make paints for). */
+  const away = () => doc.visibilityState !== 'visible' || calm.matches;
   const onLoad = () => { loaded = true; last = performance.now() + SETTLE - QUIET; if (!away()) arm(SETTLE); };
   const onSeen = () => { if (away()) clearTimeout(timer); else if (loaded) { touched(); arm(QUIET); } };
   const end = () => {
     clearTimeout(timer);
     for (const e of INPUTS) win.removeEventListener(e, touched, true);
-    win.removeEventListener('load', onLoad); doc.removeEventListener('visibilitychange', onSeen); calm?.removeEventListener('change', onSeen);
+    win.removeEventListener('load', onLoad); doc.removeEventListener('visibilitychange', onSeen); calm.removeEventListener('change', onSeen);
   };
   const seen = (e: Element) => {
     const b = e.getBoundingClientRect();
     return b.width > 0 && b.height > 0 && b.bottom > 0 && b.right > 0 && b.top < win.innerHeight && b.left < win.innerWidth;
   };
-  /** The page is not still: an animation that ends is running, one that never ends is running in view, or a video is playing in view. Not the package's own. */
-  const moving = () => {
-    for (const a of doc.getAnimations?.() ?? []) {
-      const e = a.playState === 'running' ? (a.effect as KeyframeEffect | null)?.target : null;
-      if (e && !host.own(e) && (Number.isFinite(Number(a.effect?.getComputedTiming().endTime)) || seen(e))) return true;
-    }
-    for (const v of doc.querySelectorAll('video')) if (!v.paused && !v.ended && seen(v)) return true;
-    return false;
-  };
+  /** The page is not still, and what moves it (`pageMoves`). */
+  const moving = () => pageMoves((doc.getAnimations?.() ?? []) as Iterable<Anim>, doc.querySelectorAll('video'), host.own, seen);
   function check() {
     if (!todo.length) { end(); return; }
     if (away()) return;
-    const now = performance.now(), wait = Math.max(QUIET - (now - last), made + GAP - now);
+    const now = performance.now(), wait = Math.max(QUIET - (now - last), made + gap - now);
     if (wait > 0) { arm(wait); return; }
     const fly = host.flying(), i = fly ? todo.findIndex((s) => s.late) : 0;
     // (up there: only what the way home needs, and only once the orbit has been steady a while; the climb and the way home are left alone)
@@ -190,7 +221,11 @@ export function primePaints(layerEl: HTMLElement, plasmaEl: Element, host: Prime
     if (fly && now - steadyAt < ORBIT) { arm(QUIET); return; }
     const say = tune('--rocket-prime', 1);
     if (say <= 0) { end(); return; }
-    if ((!fly && ((!host.up() && waited < LATEST) || !host.rest())) || tune('--rocket-busy', 0) > 0 || (say < 2 && moving())) {
+    const moves = say < 2 ? moving() : null;
+    // (a video playing on in view: its wait runs from the first look that found the page still but for it, and starts over once it has stopped)
+    if (moves === 'video') videoAt ||= now; else if (!moves) videoAt = 0;
+    const patience = tune('--rocket-prime-wait', 0), under = moves === 'video' && patience > 0 && now - videoAt >= patience;
+    if ((!fly && ((!host.up() && waited < LATEST) || !host.rest())) || tune('--rocket-busy', 0) > 0 || (moves && !under)) {
       if (!fly && (waited += QUIET) > PATIENCE) end(); else arm(QUIET);
       return;
     }
@@ -198,12 +233,12 @@ export function primePaints(layerEl: HTMLElement, plasmaEl: Element, host: Prime
     if (!step.sea || host.sea()) {
       clearTimeout(gone); out();
       if (step.els) { layerEl.append(...step.els); gone = setTimeout(out, STAY); } else step.run?.();
-      made = performance.now();
+      made = performance.now(); gap = under ? SPREAD : GAP;
     }
-    if (todo.length) arm(step.sea && made < now ? 0 : GAP); else end();
+    if (todo.length) arm(step.sea && made < now ? 0 : gap); else end();
   }
   for (const e of INPUTS) win.addEventListener(e, touched, { capture: true, passive: true });
-  doc.addEventListener('visibilitychange', onSeen); calm?.addEventListener('change', onSeen);
+  doc.addEventListener('visibilitychange', onSeen); calm.addEventListener('change', onSeen);
   if (doc.readyState === 'complete') onLoad(); else win.addEventListener('load', onLoad, { once: true });
   return () => { end(); clearTimeout(gone); out(); };
 }

@@ -134,6 +134,8 @@ html[data-rocket-flying] .rocket-pill__icon { visibility: hidden; }
 @keyframes rocket-tank { 0%, 100% { transform: none; } 17% { transform: translate(0.3px, 0); } 31% { transform: translate(-0.2px, 0.1px); } 52% { transform: translate(0.25px, -0.1px); } 70% { transform: translate(-0.3px, 0); } 86% { transform: translate(0.1px, 0.1px); } }
 .rocket__puff { position: absolute; left: 0; top: 0; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; opacity: 0; will-change: transform, opacity; }
 @media (prefers-reduced-motion: reduce), (hover: none) { .rocket-layer { display: none; } }
+/* Grounded (the flight marks <html> once its ship is home and the pad is quiet): the same, by the reader's own switch. */
+html[data-rocket-grounded] .rocket-layer { display: none; }
 /* The pad rocket sits smaller than its flight size (--rocket-pad-scale), scaled about its nozzle line (y 28 of the 29.2 box), so it reads
    shorter than the catch tower's mast; the flight lands the flier at the same scale and place. The translate lifts the hull's mass centre
    onto the word's centre; padDy() in src/core/geometry.ts uses the same numbers. */
@@ -252,6 +254,12 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
   /* The way back: set data-rocket-failed on <html> when the rocket does not come up (its chunk fails, or it never mounts), so the
      scrollbar returns. The planet marks <html> itself (data-rocket-gone) when it is taken off the page, and takes the mark off when it is put back. */
   html[data-rocket-failed], html[data-rocket-gone] { scrollbar-width: auto; }
+  /* Grounded: the scrollbar is back, and the planet, its marks and label, its WebGL host and the star field are off the page. The flight sets
+     the mark; a host that keeps its reader's choice may set it on <html> before the flight is up, and the page is so from its first paint. */
+  html[data-rocket-grounded] { scrollbar-width: auto; }
+  html[data-rocket-grounded] :is(.scroll-target, .scroll-target__label, .scroll-target__glhost, .starfield) { display: none !important; }
+  /* The flight did not come up: the scrollbar is back (above), so the section marks at rest and their tick are not drawn beside it, as for grounded. */
+  html[data-rocket-failed] .scroll-target__marks { display: none !important; }
   .scroll-target {
     display: block; position: fixed; z-index: 899; inset-block: 0; inset-inline-end: 0; width: 0; overflow: hidden;
     pointer-events: none; visibility: hidden; user-select: none;
@@ -268,12 +276,26 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
   .scroll-target__marks { position: absolute; inset: 0; opacity: 0; transition: opacity 250ms ease-in; }
   .scroll-target__marks[data-marks="0"] { display: none; }
   .scroll-target[data-grab="1"] .scroll-target__marks { opacity: 1; transition: opacity 400ms ease-out; }
+  /* At rest (--target-marks-rest; data-rest is 1 while the page is scrolled off its top, 0 at the top, and absent with the switch off): with the ship
+     home and no planet out the dashes stay, though the planet's column is hidden, and a short ink tick stands where the planet would. The tick is
+     there only without the planet: it goes as the planet takes its place and comes back as the planet leaves, over 180 ms. */
+  .scroll-target__marks[data-rest="0"] { transition: opacity 250ms ease-in, visibility 0s linear 250ms; }
+  .scroll-target__marks[data-rest="1"] { opacity: 1; visibility: visible; transition: opacity 400ms ease-out; }
+  .scroll-target__tick {
+    position: absolute; z-index: 1; right: 0; top: 0; width: calc(var(--mark-len, 10px) * 0.6); height: 3px; margin-top: -2px; border-radius: 1.5px 0 0 1.5px;
+    background: var(--ink); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 180ms ease-in, visibility 0s linear 180ms;
+  }
+  .scroll-target:not([data-grab="1"]) .scroll-target__marks[data-rest="1"] .scroll-target__tick { opacity: 1; visibility: visible; transition: opacity 180ms ease-out; }
+  /* The dashes stand in one of two layers (src/ScrollTarget.tsx). When the track changes under marks at rest the new places come up in the other
+     layer while the old ones go, over the same 180 ms: quick in and slow out, so a dash that has not moved does not dip. */
+  .scroll-target__face { position: absolute; inset: 0; transition: opacity 180ms ease-out; }
+  .scroll-target__face:not([data-on]) { opacity: 0; visibility: hidden; transition: opacity 180ms ease-in, visibility 0s linear 180ms; }
   .scroll-target__mark {
     position: absolute; right: 0; width: var(--mark-len, 10px); height: 1.5px; margin-top: -1px; border-radius: 1px 0 0 1px;
     background: var(--muted); transform-origin: 100% 50%; transition: transform 150ms ease-out, background-color 150ms ease-out;
   }
   .scroll-target__mark::before { content: ""; position: absolute; inset: -6px 0 -6px -8px; }
-  .scroll-target[data-grab="1"] .scroll-target__mark { pointer-events: auto; cursor: pointer; }
+  .scroll-target[data-grab="1"] .scroll-target__mark, .scroll-target__marks[data-rest="1"] .scroll-target__mark { pointer-events: auto; cursor: pointer; }
   .scroll-target__mark[data-now], .scroll-target__mark:hover { background: var(--ink); }
   .scroll-target__mark[data-now] { transform: scaleX(1.5); }
   /* The label beside the planet while it is held (html[data-target-drag], --target-marks 2): the name of the section the reader would land in,
@@ -372,3 +394,9 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
 .rocket-sea__lamp { fill: var(--accent); }
 .rocket-sea__lamp--halo { fill-opacity: 0.22; }
 .rocket-sea__spray { fill: var(--ink); }
+
+/* On paper: the button with its pad, the flier's layer, the sea, the planet with its label and its WebGL host, and the star field are not
+   printed. The way back is html[data-rocket-print], set by the host: the page then prints as it always did. */
+@media print {
+  html:not([data-rocket-print]) :is(.rocket-pill, .rocket-layer, .rocket-sea, .scroll-target, .scroll-target__label, .scroll-target__glhost, .starfield) { display: none !important; }
+}

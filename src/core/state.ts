@@ -46,8 +46,8 @@ export const createWorld = (vh: number, cw: number, sh: number): World => ({
 export const createShip = () => ({
   phase: 'pad' as 'pad' | 'chase' | 'land', stage: 'flop' as 'flop' | 'flip' | 'bounce',
   x: 0, y: 0, vx: 0, vy: 0, ang: 0, angV: 0, sCur: 1, liftT: -1, launchT: -1e9, acc: 0, rising: false, goAround: false, inLane: false, thrNow: 0, plasmaCur: 0, scorch: 0, scorchTo: 0, visited: false, lostT: -1, poise: 0 as 0 | 1, poiseK: 0,
-  // coming home
-  landWanted: false, landWhy: 'idle', landQuick: false, homing: false, holdY: -1, x0: 0, y0: 0, yFlip: 0, vTerm: 600, landT: 0, anchorY: 0, bounceT: 0, touched: false, stowWaitT: -1,
+  // coming home (`landRound`: it was called out of an orbit, so the fall begins with the turn's beat; the flight sets it at every call)
+  landWanted: false, landWhy: 'idle', landQuick: false, landRound: true, homing: false, holdY: -1, x0: 0, y0: 0, yFlip: 0, vTerm: 600, landT: 0, anchorY: 0, bounceT: 0, touched: false, stowWaitT: -1,
   man: null as Man | null, manCount: 0, fxNow: NO_FX, jinkT: -1e9, near: 0,
   // The shy sidestep: the home point shifts (eased) away from a resting cursor and stays there; one sidestep per cooldown.
   shyOff: 0, shyTgt: 0, shyCool: -1e9, Tact: 0, Rx: 0, Ry: 0, rcsT: { r: -1e9 }, trailT: -1e9, homeAskT: -1e9,
@@ -107,7 +107,7 @@ export type Ship = ReturnType<typeof createShip>;
 export const createMind = () => ({
   navT: -1e9, userT: -1e9, jumpOkT: -1e9, prevScrollY: 0, pointerHeld: false, engT: -1e9, stayFrom: -1e9, maxScroll: 0, prevPillD: Infinity,
   lastScroll: -1e9, engageT: -1e9,
-  // Which source last re-armed the idle timer, readable on window.__planet3d.lastEng (that object is exposed in prod too), so a slow landing says why.
+  // Which source last re-armed the idle timer, readable on window.__planet3d.lastEng (that object is there in a dev build only), so a slow landing says why.
   lastEng: { src: 'none', t: -1e9 } as { src: string; t: number },
   lastMv: null as { x: number; y: number } | null, // the last pointer position that counted as engagement
   mouse: null as { x: number; y: number } | null, padInside: false, hoverPill: false, hoverHold: false,

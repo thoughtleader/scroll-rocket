@@ -32,10 +32,12 @@ export const starPass = {
 } as const;
 
 /** A single far diagonal, CSS px/s right and down. Point zero is the head.
- * Columns are elapsed ms, peak opacity and trail length in CSS px. */
+ * Columns are elapsed ms, peak opacity and trail length in CSS px.
+ * One chance a flight; a flight that wins it may see `perFlight`, `againMs` apart,
+ * each on a quiet lap with no act for `actClearMs` before it or due after it. */
 export const farMeteor = {
   layer: 0, vx: -108, vy: 48, count: 18, headPx: 2.15, endPx: 1.14,
-  quietMs: 45000, rollChance: .2, perFlight: 1, clearancePx: 36,
+  quietMs: 45000, rollChance: .2, perFlight: 2, againMs: 180000, actClearMs: 10000, clearancePx: 36,
   track: [[0, 0, 0], [85, .33, 6], [195, .44, 12], [350, .38, 12], [470, .15, 8], [540, 0, 3]],
 } as const;
 

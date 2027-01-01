@@ -2,19 +2,21 @@
 'use client';
 
 import { LEAVE_GATHER, planetLeave, planetSize, planetWay } from './core/arc';
+import { askAgain, shipFrames } from './core/frames';
 import type { Seen } from './core/geometry';
 import { type Keepout, shy } from './core/keepout';
 import { CAP1, DRAWN, IN_MAX, IN_MIN, MOONS, type MoonView, OUT_MAX, OUT_MIN, moonEase, moonSpot } from './core/moons';
 import { useEffect, useRef } from 'react';
-import { HEADROOM, MARKS_SEL, type MarkDash, type MarkTrack, markAppr, markHeights, markLead, markNow, markY } from './core/marks';
+import { HEADROOM, MARKS_SEL, type MarkDash, type MarkTrack, markAppr, markHeights, markLead, markNow, markRests, markTick, markY } from './core/marks';
 import { readMarks } from './marksRead';
 import { TargetMoon, TargetPlanet } from './RocketArt';
 import type { Space3D, FrameMoon } from './planet3d';
 import { DAY_DAWN, DAY_FLOOR, DAY_LIFT, DAY_PALE, DAY_SOFT, dayEase, dayLift, dayLight, dayPale, dayShade, lightDir } from './assets/planet-day';
-import { readSky, readWorlds, SKY, WORLD_SET, WORLDS, worldOn } from './core/tune';
+import { farPadPlace, PAGE_END, readPageEnd, readSky, readWorlds, SKY, WORLD_SET, WORLDS, worldOn } from './core/tune';
 import { BLAST, DUST_STRIDE, SHARD_STRIDE, cloudAt, createBlast, createFx, dustAlpha, dustLoose, dustOff, eulerXYZ, flashAt, moonGone, moonLife, shardAt, type Blast, type ShardNow } from './moonBlast';
 import { createMoonCursor } from './MoonCursor';
 import { quietTicker } from './flight/atmos';
+import { notGrounded } from './grounded';
 import type { RocketAnchors } from './anchors';
 
 /**
@@ -143,6 +145,10 @@ const FAR_OP = 0.62;
  * the top of the window, so the planet's lane reads as a ruler of the page: the planet passes a dash as its heading passes the top. Held in the hand
  * (a drag), the planet also gets a small label beside it with the name of the section the reader would land in. Plain DOM, written when the page is
  * measured again (never in the frame) and when the reader crosses into another section (the scroll event). Where a dash stands is core/marks.
+ *
+ * With the ship home on a scrolled page there is no planet to say where the reader is, so the dashes stay (--target-marks-rest), and one short tick stands
+ * at the height the planet would have. The tick is written on the scroll event; the stylesheet takes it away when the planet is in and brings it back when
+ * the planet goes. Nothing of it at the top of the page, on a page that cannot scroll, with the marks off, or while the rocket is grounded.
  */
 /** The room between the label and the moons' reach, and the room it keeps from the window's left edge (px). */
 const LABEL_GAP = 10, LABEL_EDGE = 12;
@@ -204,7 +210,8 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
     const moonEls = node ? Array.from(node.querySelectorAll<HTMLDivElement>('.scroll-target__moon')) : [];
     if (!node || !art || !glHost || !hit || !spinEl || !glint || !zoneA || !zoneB) return;
     const docEl = document.documentElement;
-    const mq = matchMedia(TARGET_MQ);
+    // (where the planet flies, and not while the rocket is grounded: the mark on <html> counts as reduced motion does)
+    const mq = notGrounded(matchMedia(TARGET_MQ));
     let raf = 0, last = 0, grabDy = 0;
     // Motion state: the drawn centre and its speed; the slide (0 out, 1 in) and where it started; the spin.
     let nearK = 1;
@@ -247,6 +254,9 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
     // straight to those of the place the reader is now at, so a jump is a small turn of the light, never a pop and never a sweep through the whole day.
     // `dayPin`, `dayFloor`, `dayDawn`, `dayLiftK` and `daySoftK` are the dev hook's (window.__day): a held progress, and the limits that keep the planet light beside the text.
     const sky = { ...SKY };
+    // (the planet where its night is widest, and the far pad's place over the corner button, which the moons keep clear of with the button)
+    const pageEnd = { ...PAGE_END }, padBox = { l: 0, t: 0, r: 0, b: 0 };
+    let padOn = false, padFar = 0.55;
     // The planet's line work (planet3d): the ink line round its edge and how solid the near ring is over the disc, each 0 to 1 (0: as it was drawn without).
     const lineWork = { line: 0.6, ringSolid: 0.7 };
     // A planet of its own for each page (core/tune WORLDS, planetFor). `world` is the one drawn; `worldTo` the one the page now asks for (read with the layout).
@@ -284,6 +294,8 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
       cfg.gl = num('--target-3d', 1) >= 0.5 ? 1 : 0;
       cfg.light = clamp(num('--target-light', 35), 0, 90);
       readSky(num, sky);
+      readPageEnd(num, pageEnd);
+      padFar = clamp(num('--rocket-pad-far', 0.55), 0.4, 1);
       cfg.ringTilt = world.tilt ?? clamp(num('--target-ring-tilt', 15), 3, 45);
       cfg.ringContrast = clamp(num('--target-ring-contrast', 1), 0, 1.5);
       cfg.toon = clamp(Math.round(num('--target-toon', 3)), 2, 8);
@@ -307,12 +319,16 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
       let bottom = vh - MARGIN, floor = Infinity;
       const pill = document.querySelector(host.current.pill), btn = scrollTarget.button;
       btn.on = false; btn.clear = cfg.btnClear; btn.fade = cfg.btnFade; btn.lead = cfg.btnLead;
+      padOn = false;
       if (pill) {
         const p = pill.getBoundingClientRect();
         // What goes round the planet keeps out of the button's box (core/keepout): measured here with the rest, read in the frame.
         if (p.width > 0 && p.height > 0) { btn.l = p.left; btn.t = p.top; btn.r = p.right; btn.b = p.bottom; btn.on = true; }
         // The rocket and its tower stand on the pill's top edge (--rocket-stand-room, set by the stylesheet: the room above the pill they take) and are kept clear too.
         const room = parseFloat(getComputedStyle(pill).getPropertyValue('--rocket-stand-room')) || 0;
+        // The far pad stands in part of that room, over the button's right half, and comes and goes: the moons keep clear of its place as they do of the button.
+        padOn = btn.on && room > 0 && pageEnd.padKeep > 0;
+        if (padOn) farPadPlace(btn, room, padFar, pageEnd.padKeep, padBox);
         if (p.width > 0 && p.right > left - 8) {
           bottom = Math.min(bottom, p.top - 8 - room);
           // The ship's orbits come lower than the planet does (the one up over the poles nearly a radius lower): the track also ends where the lowest of them, on
@@ -550,15 +566,26 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
     // Measured and written with the layout (resize, page change, the body's size, the pill, the host's event): the headings' places are read first, then the
     // dashes are written, and only where one has moved. The scroll event keeps the current one and, in the hand, the label; the frame does neither.
     const marksEl = marksRef.current, labelEl = labelRef.current;
+    // The dashes stand in one of two layers, each with a tick of its own. Only one is on show. When the track changes under marks standing at rest, the new
+    // places are written into the other layer and the stylesheet fades the two across, so no dash jumps; until then the second layer is empty.
+    const faces = [0, 1].map((i) => {
+      const el = document.createElement('div'), tick = document.createElement('div');
+      el.className = 'scroll-target__face'; tick.className = 'scroll-target__tick';
+      if (!i) el.setAttribute('data-on', '');
+      el.appendChild(tick); marksEl?.appendChild(el);
+      return { el, tick, els: [] as HTMLElement[] };
+    });
     const mk = {
       /** 0 none, 1 dashes, 2 dashes and the label in the hand; the dash's length, px; how far below the window's top a heading counts as reached, px. */
       mode: 0, len: 10, lead: 0,
       /** The headings read, where each reaches the window's top (px of scroll), and how far the page scrolls. */
       heads: [] as Element[], at: [] as number[], max: 1,
       /** The dashes: the heading each stands for, its height and its element; `dashOf[i]` is the dash heading i falls under. */
-      dash: [] as MarkDash[], els: [] as HTMLElement[], dashOf: [] as number[],
+      dash: [] as MarkDash[], els: faces[0].els, dashOf: [] as number[],
       /** The heading and the dash the reader is at (-1: above the first), and what was last written. */
       now: -1, lit: -1, key: '', room: -1,
+      /** At rest: the switch (--target-marks-rest, where there are marks at all), what data-rest says now ('' for no attribute), the tick's height as written, and the layer in use. */
+      rest: false, said: '', tickY: NaN, face: 0,
       /** How often the marks have been measured (the dev hook reports it: it must stay a handful a page, never a count of frames). */
       lays: 0,
       track: { r: 46, bottom: 0, rest: Infinity, appr: true, far: 1, near: 1.7, curve: 0.5, cap: 1.7 } as MarkTrack,
@@ -574,10 +601,23 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
       if (room !== mk.room) { mk.room = room; labelEl.style.maxWidth = `${room}px`; }
       labelEl.style.transform = `translate3d(${x.toFixed(1)}px, ${markY(p, mk.track).toFixed(1)}px, 0) translate(-100%, -50%)`;
     };
+    /**
+     * The ship home on a scrolled page: the marks stay (data-rest: the stylesheet shows them with no planet out) and the tick stands where the planet's
+     * centre would, by the planet's own progress-to-height rule. Written on the scroll event and with the layout, and only when it changes.
+     */
+    const markRest = () => {
+      if (!marksEl) return;
+      const on = markRests(mk.rest, scrollY), say = !mk.rest ? '' : on ? '1' : '0';
+      if (say !== mk.said) { mk.said = say; if (say) marksEl.dataset.rest = say; else marksEl.removeAttribute('data-rest'); }
+      if (!on) return;
+      const y = Math.round(markTick(scrollY, mk.max, mk.track)); // (whole px, as the dashes are)
+      if (y !== mk.tickY) { mk.tickY = y; faces[mk.face].tick.style.transform = `translateY(${y}px)`; }
+    };
     /** The section the reader is in: its dash is the dark one, and the label names it. Writes only when it changes. */
     const markScroll = () => {
-      if (!mk.at.length) return;
-      // (where the planet's track ends can change with no layout: the rocket comes in late with its orbit's measure, or leaves. The dashes are laid again then.)
+      if (!mk.at.length && !mk.rest) return;
+      // (where the planet's track ends can change with no layout: the rocket comes in late with its orbit's measure, or leaves. The dashes are laid again
+      // then, and marks standing at rest cross over to their new places.)
       if (restsAt() !== mk.track.rest) { layMarks(); return; }
       const now = markNow(mk.at, scrollY, mk.max, mk.lead);
       if (now !== mk.now) {
@@ -592,15 +632,19 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
         }
       }
       if (scrollTarget.dragging) placeLabel();
+      markRest();
     };
     const layMarks = () => {
       if (!marksEl || !labelEl) return;
       mk.lays++;
+      const was = mk.track.rest;
       // Reads first: the tuned values, how far the page scrolls, and each heading's place on it.
       const cs = getComputedStyle(docEl);
       const m = parseFloat(cs.getPropertyValue('--target-marks')), l = parseFloat(cs.getPropertyValue('--target-mark-len')), ld = parseFloat(cs.getPropertyValue('--target-mark-lead'));
+      const rs = parseFloat(cs.getPropertyValue('--target-marks-rest'));
       const sel = marksSel.current, max = docEl.scrollHeight - innerHeight;
       mk.mode = !sel || !mq.matches || max <= 4 ? 0 : Number.isFinite(m) ? clamp(Math.round(m), 0, 2) : 2;
+      mk.rest = mk.mode > 0 && (Number.isFinite(rs) ? rs >= 0.5 : true);
       mk.len = Number.isFinite(l) ? clamp(l, 2, 40) : 10;
       mk.max = Math.max(1, max);
       const heads: Element[] = [], at: number[] = [];
@@ -618,13 +662,19 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
       // Writes: only when a dash has moved, come or gone.
       let key = `${mk.mode}|${mk.len}`;
       for (const d of mk.dash) key += `|${d.i}:${Math.round(d.y)}`;
+      // (the track ends somewhere else under marks on show at rest: the other layer takes the new places, tick and all, and comes up as this one goes)
+      if (mk.said === '1' && mk.track.rest !== was) {
+        faces[mk.face].el.removeAttribute('data-on');
+        mk.face ^= 1; mk.els = faces[mk.face].els; mk.tickY = NaN; mk.key = '';
+        faces[mk.face].el.setAttribute('data-on', '');
+      }
       if (key !== mk.key) {
         mk.key = key;
         marksEl.dataset.marks = String(mk.mode);
         marksEl.style.setProperty('--mark-len', `${mk.len}px`);
         for (let k = 0; k < mk.dash.length; k++) {
           let el = mk.els[k];
-          if (!el) { el = mk.els[k] = document.createElement('div'); el.className = 'scroll-target__mark'; marksEl.appendChild(el); }
+          if (!el) { el = mk.els[k] = document.createElement('div'); el.className = 'scroll-target__mark'; faces[mk.face].el.appendChild(el); }
           el.hidden = false;
           el.style.top = `${Math.round(mk.dash[k].y)}px`; // (whole px: every dash is drawn alike)
           el.removeAttribute('data-now');
@@ -638,7 +688,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
       for (let i = 0, k = -1; i < at.length; i++) { while (k + 1 < mk.dash.length && mk.dash[k + 1].from <= i) k++; mk.dashOf.push(k); }
       mk.now = -2; // (looked up again against the new places)
       if (mk.mode < 2) { labelEl.dataset.on = '0'; labelEl.dataset.name = ''; }
-      if (at.length) markScroll(); else { mk.now = -1; labelEl.dataset.on = '0'; }
+      if (at.length) markScroll(); else { mk.now = -1; labelEl.dataset.on = '0'; markRest(); }
     };
     /**
      * A click on a dash takes the reader to its heading: to the place the dash was measured for (the heading's own scroll-margin is in it), less the page's own
@@ -650,16 +700,19 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
     };
     /** The planet has just been taken in the hand: the label comes up where the planet is. */
     const onMarkGrab = () => { if (scrollTarget.dragging) placeLabel(); };
-    // Dev hook for checks: the dashes as laid out, the section the reader is in, and where the planet is drawn.
+    // Dev hook for checks: the dashes as laid out, the section the reader is in, where the planet is drawn, and the marks at rest (the switch, what
+    // data-rest says, the tick's height and the layer in use).
     if (process.env.NODE_ENV !== 'production') (window as unknown as { __marks?: unknown }).__marks = () => ({
       mode: mk.mode, len: mk.len, lead: mk.lead, lays: mk.lays, heads: mk.at.length, now: mk.now, lit: mk.lit, name: markName(mk.now), scrollMax: mk.max,
+      rest: mk.rest, said: mk.said, tick: mk.tickY, face: mk.face, trackRest: mk.track.rest,
       dashes: mk.dash.map((d) => ({ i: d.i, from: d.from, p: d.p, y: d.y, at: mk.at[d.i], name: markName(d.i) })), planetY: scrollTarget.pos.cy,
     });
 
     // Its own clock, slowed with the rocket's by the debug time scale (window.__rocketTimeScale), so frames can be held for captures.
-    let clock = 0;
+    let clock = 0, ranAt = 0; // (ranAt: the time of the last frame this loop had, core/frames)
     const tick = (frameT: number) => {
       raf = 0;
+      ranAt = frameT;
       const k = (window as unknown as { __rocketTimeScale?: number }).__rocketTimeScale;
       clock += Math.max(0, frameT - last) * (typeof k === 'number' && k > 0 ? k : 1);
       const now = clock;
@@ -793,7 +846,11 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
       // follows the planet's place evenly, and next to nothing is worked out while the planet is far above the button, which is nearly always.
       const btn = scrollTarget.button, fits = shown && btn.on && moonK >= 0.002;
       if (fits) { moonsNow(); moonsAtRest(); }
-      for (let i = 0; i < MOONS.length; i++) mv.fit[i] = fits && i < world.moons ? moonEase(i, mv, mvRest, btn, btn.clear, btn.lead) : 1; // (a world with one moon has one orbit to fit)
+      for (let i = 0; i < MOONS.length; i++) {
+        let f = fits && i < world.moons ? moonEase(i, mv, mvRest, btn, btn.clear, btn.lead) : 1; // (a world with one moon has one orbit to fit)
+        if (padOn && fits && i < world.moons) f = Math.min(f, moonEase(i, mv, mvRest, padBox, btn.clear, btn.lead));
+        mv.fit[i] = f;
+      }
       scrollTarget.moonN = shown && moonK > 0.35 ? MOONS.length * 2 : 0;
       if (shown) {
         const x = (1 - slide) * geo.slideD + dx + farX;
@@ -823,7 +880,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
             tiltOn: !!cfg.tiltOn, termOn: !!cfg.termOn, shadowOn: !!cfg.shadowOn, limbOn: !!cfg.limbOn, glintOn: !!cfg.glintOn, t: glT,
             fx: broken ? fx : undefined,
             dayLight: dayDeg, ringShade: dayRing, pale: DAY_PALE * dayMorn, soft: daySoftK * dayMorn, lift: dayLiftK * dayLift(dayDeg, sky.day, dayFloor),
-            moonCast: sky.moonShadow, echo: sky.echo,
+            moonCast: sky.moonShadow, echo: sky.echo, dayEdge: pageEnd.dayEdge, moonNight: pageEnd.moonNight,
             line: lineWork.line, ringSolid: lineWork.ringSolid,
             world,
           });
@@ -854,6 +911,8 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
       if (shown || slide !== slideTo || vy !== 0 || cy !== target) raf = requestAnimationFrame(tick);
     };
     const schedule = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); } };
+    // (in a frame the rocket's loop shares, this one comes after it, whichever of the two a scroll woke first: core/frames)
+    const unfollow = shipFrames.follow(() => { raf = askAgain(raf, tick); }, () => ranAt);
     const relayout = () => { layout(); schedule(); };
     update.current = relayout;
     const onScroll = () => { scrolled += Math.abs(scrollY - lastY); lastY = scrollY; schedule(); };
@@ -938,10 +997,14 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
     if (resnap) addEventListener(resnap, relayout);
     // (no timer at all in a hidden tab or with motion reduced: nothing lifts off then; a change of the motion setting looks once itself)
     const liftCheck = () => { if ((scrollTarget.flying ? 1 : 0) !== slideTo) schedule(); };
-    const quick = quietTicker(liftCheck, 100, document, matchMedia('(prefers-reduced-motion: reduce)'), liftCheck);
+    // (nor where the planet does not fly at all: the timer is there only while it does)
+    let quick = () => {};
+    const liftWatch = () => { quick(); quick = mq.matches ? quietTicker(liftCheck, 100, document, matchMedia('(prefers-reduced-motion: reduce)'), liftCheck) : () => {}; };
+    liftWatch();
     addEventListener('scroll', onScroll, { passive: true });
     addEventListener('resize', relayout);
     mq.addEventListener('change', relayout);
+    mq.addEventListener('change', liftWatch);
     hit.addEventListener('pointerdown', onDown);
     hit.addEventListener('pointermove', onMove);
     hit.addEventListener('pointerup', onUp);
@@ -970,10 +1033,11 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
     return () => {
       update.current = null;
       dead = true;
+      unfollow();
       removeEventListener('scroll', markScroll);
       hit.removeEventListener('pointerdown', onMarkGrab);
       marksEl?.removeEventListener('click', onMarkClick);
-      marksEl?.replaceChildren();
+      marksEl?.replaceChildren(); marksEl?.removeAttribute('data-rest');
       if (labelEl) { labelEl.dataset.name = ''; labelEl.dataset.on = '0'; }
       delete (window as unknown as { __marks?: unknown }).__marks;
       removeEventListener('pointermove', onPtrMove, true);
@@ -997,6 +1061,7 @@ export function ScrollTarget({ pathname, anchors, resnapEvent, ignore, marks = M
       removeEventListener('scroll', onScroll);
       removeEventListener('resize', relayout);
       mq.removeEventListener('change', relayout);
+      mq.removeEventListener('change', liftWatch);
       mq.removeEventListener('change', wantStars);
       hit.removeEventListener('pointerdown', onDown);
       hit.removeEventListener('pointermove', onMove);

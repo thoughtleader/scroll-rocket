@@ -123,8 +123,8 @@ export const giveFor = (u: number, far: number) => Math.min(GIVE_PX / far, GIVE_
 export const TYRES = { share: tyreLoad.weight, slow: 1.75, lead: 80, stack: 0.31, booster: 0.24, ease: 220 } as const;
 /** How far the tyres are spread `ms` after the weight came on (under 0: not yet). */
 export const tyreSpread = (ms: number) => detailAt(tyreLoad.track, ms / TYRES.slow);
-/** The tyres of a truck that came loaded by `load`, `ms` into its work: spread until the load changes hands at `hand`, then round again. */
-export const tyreCarry = (ms: number, hand: number, load: number) => load * (1 - ease(ms, [hand, hand + TYRES.ease]));
+/** The tyres of a truck that came loaded by `load`, `ms` into its work: spread until the load changes hands at `hand`, then round again over `over` ms. */
+export const tyreCarry = (ms: number, hand: number, load: number, over: number = TYRES.ease) => load * (1 - ease(ms, [hand, hand + over]));
 
 /** The one table. Each piece of work: its whole length, when the load changes hands, and the windows of its moves (ms). */
 export const WORK = {
@@ -135,8 +135,37 @@ export const WORK = {
   restack: { ms: 1180, hand: 700, roadOut: [80, 260], drive: [100, 640], leave: [720, 1080], roadIn: [980, 1180], release: [700, 940] },
 } as const satisfies Record<PadWork, { ms: number; hand: number } & Record<string, number | Span>>;
 
-/** The pose `ms` into a piece of work; `off` is how far right of the pad the truck is out of sight, `give` the arms' under a caught booster. */
-export function workPose(work: PadWork, ms: number, off: number, give = giveFor(1 / px(1), 1)): Pose {
+/**
+ * The restack with nobody waiting on it, at a pace of 2 (the --rocket-truck-pace tune; WORK.restack above is pace 1, the visit as short as a waiting launch needs
+ * it): twice as long in all. The truck drives in over 900 ms, stands 450 ms while the arms set the ship down on its load, and drives off over 800 ms, so that at
+ * the pad's own size it is never as fast as the ship is when it parts from its booster; the road has the time to come out ahead of it and go back in behind it.
+ */
+const RESTACK_CALM = { ms: 2360, hand: 1235, roadOut: [0, 520], drive: [110, 1010], leave: [1460, 2260], roadIn: [1840, 2360], release: [1235, 1675] } as const;
+type Restack = { ms: number; hand: number; roadOut: Span; drive: Span; leave: Span; roadIn: Span; release: Span };
+const between = (a: Span, b: Span, k: number): Span => [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
+let paced: { pace: number; T: Restack } = { pace: 1, T: WORK.restack };
+/**
+ * The restack as written for a `pace`: every moment of it that far from the short visit (1) toward the unhurried one (2) and on past it, so its whole length is
+ * `pace` times the short visit's. With a launch waiting it is played HURRY times `pace` as fast (core/pad workSpeed), which is the short visit's own hurried
+ * length whatever the pace: the truck's manners never hold a launch up.
+ */
+export function restackAt(pace: number): Restack {
+  if (pace === 1) return WORK.restack;
+  if (paced.pace !== pace) {
+    const A = WORK.restack, B = RESTACK_CALM, k = pace - 1, roadOut = between(A.roadOut, B.roadOut, k);
+    // (past the unhurried visit the road would be on its way before the work began: it starts with the work)
+    paced = { pace, T: { ms: lerp(A.ms, B.ms, k), hand: lerp(A.hand, B.hand, k), roadOut: [Math.max(0, roadOut[0]), roadOut[1]], drive: between(A.drive, B.drive, k), leave: between(A.leave, B.leave, k), roadIn: between(A.roadIn, B.roadIn, k), release: between(A.release, B.release, k) } };
+  }
+  return paced.T;
+}
+/** A piece of work's whole length and the moment its load changes hands, ms as written: the restack's at its `pace`, the other two as the table has them. */
+export const workSpan = (work: PadWork, pace = 1): { ms: number; hand: number } => (work === 'restack' ? restackAt(pace) : WORK[work]);
+
+/**
+ * The pose `ms` into a piece of work; `off` is how far right of the pad the truck is out of sight, `give` the arms' under a caught booster, `pace` the
+ * restack's (restackAt; 1 is the table's own).
+ */
+export function workPose(work: PadWork, ms: number, off: number, give = giveFor(1 / px(1), 1), pace = 1): Pose {
   if (work === 'delivery') {
     const T = WORK.delivery, truckX = visit(ms, off, T.drive, T.leave);
     const x = ms < T.drive[1] ? truckX : 0;
@@ -153,11 +182,11 @@ export function workPose(work: PadWork, ms: number, off: number, give = giveFor(
       mast: MAST_FULL, arms: armsOnBooster(GROUND - (held ? h : BED)), swing: lerp(1, OPEN, ease(ms, T.release)), boosterHeld: 1 - ease(ms, [T.release[0], T.release[0] + 110]),
     };
   }
-  const T = WORK.restack, truckX = visit(ms, off, T.drive, T.leave);
+  const T = restackAt(pace), truckX = visit(ms, off, T.drive, T.leave);
   const held = ms < T.release[0];
   return {
     ...EMPTY, truckX, truckShown: ms > T.drive[0] && ms < T.leave[1] ? 1 : 0, deck: road(ms, T.roadOut, T.roadIn),
-    booster: GROUND, boosterX: ms < T.drive[1] ? truckX : 0, boosterShown: ms > T.drive[0] ? 1 : 0, ship: SHIP_SEAT, tyres: tyreCarry(ms, T.hand, TYRES.booster),
+    booster: GROUND, boosterX: ms < T.drive[1] ? truckX : 0, boosterShown: ms > T.drive[0] ? 1 : 0, ship: SHIP_SEAT, tyres: tyreCarry(ms, T.hand, TYRES.booster, TYRES.ease * pace),
     mast: MAST_FULL, arms: armsOnShip(SHIP_SEAT), swing: lerp(1, FEED, ease(ms, T.release)), shipHeld: held ? 1 : 0,
   };
 }

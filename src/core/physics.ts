@@ -2,7 +2,7 @@
 import { PART_AT, arcClimb, arcCruise, arcLean, arcWay, bow, bowOut, bowRate, bowRoom, cruisePush } from './arc';
 import type { Geometry } from './geometry';
 import { clamp, lerp, smooth, wrap } from './math';
-import { orbitJoin, orbitMove, orbitStart } from './orbit';
+import { orbitJoin, orbitMove, orbitRejoin, orbitStart } from './orbit';
 import type { PadEvent, PadState } from './pad';
 import { type Ax, type Mind, type Ship, type Sky, type World } from './state';
 
@@ -25,8 +25,36 @@ export const BELLY = -90;
  * a second to the full rate, so the turn still starts briskly).
  */
 export const DEORBIT = { quick: 450 / 700, puff: 250 / 700, bend: 600 / 700, glow: 400 / 700, glowUp: 900 / 700, turn: 170, spin: 1200 } as const;
-/** How long that beat is for this call home, ms (0: none). */
-export const deorbitMs = (deorbit: number, quick: boolean) => Math.max(0, deorbit) * (quick ? DEORBIT.quick : 1);
+/**
+ * How long that beat is for this call home, ms (0: none). `round`: the ship was going round the planet when it was called. Called home anywhere else (on its way
+ * up, on its way to the planet, hovering on a page with no planet) there is no beat: it has no orbit's speed to bend into the fall, and the beat cost a climbing
+ * ship about a second to the flip (it climbed on through it and then fell that much further, slowly). Such a call goes over to the fall at once, and what it
+ * was doing is carried into it (COAST): it coasts on, slows, and falls. Of the turn it keeps how the nose comes round (`stepLand`: eased in, at the same top
+ * rate), and the drawing's sway still comes on over a beat's length and gives way to the swing (flight/draw asks for the length as for an orbit's call).
+ */
+export const deorbitMs = (deorbit: number, quick: boolean, round = true) => (round ? Math.max(0, deorbit) * (quick ? DEORBIT.quick : 1) : 0);
+/**
+ * Called home with no orbit to turn out of, the ship keeps the speed it has and the fall takes it over: nothing changes that speed faster than gravity and the
+ * thrusters together can (`coastMost`, px/s²: the most the chase itself can push it down with), and that push comes on over `in` s. So a ship on its way up
+ * coasts up a little further, slows, tips over and falls; its speed has no step anywhere. The coast costs the fall no time: where the ship stops rising the
+ * fall's speed is set again (`coastFall`), to be at the flip when a fall begun at the call would have been.
+ */
+export const COAST = { in: 0.12 } as const;
+export const coastMost = (grav: number, rcs: number) => Math.max(0, grav) + Math.max(0, rcs);
+/** The speed a fall settles at, px/s, for `dist` px of it to take about `secs` s under `grav`: a short gathering, then a steady plummet. */
+export const fallSpeed = (dist: number, secs: number, grav: number) => {
+  const a = 0.8 * grav;
+  return clamp(a * (secs - Math.sqrt(Math.max(0, secs * secs - (2 * dist) / a))), 60, 2600);
+};
+/** And the other way: how long `dist` px of a fall take that settles at `v` px/s, s. */
+export const fallTime = (dist: number, v: number, grav: number) => dist / v + v / (1.6 * grav);
+/**
+ * The fall's speed from where a coast ends, px/s: `dist` px are left to the flip and `left` s of the time the fall was given at the call. Never slower than the
+ * speed it was given then (`planned`), and never faster than a quarter over that or than the ship was going up (`rose`, px/s), whichever is more: a short
+ * coast changes next to nothing, and a long one cannot make the fall rush.
+ */
+export const coastFall = (dist: number, left: number, planned: number, rose: number, grav: number) =>
+  Math.max(planned, Math.min(fallSpeed(dist, Math.max(0.25, left), grav), Math.max(rose, 1.25 * planned)));
 /**
  * The sway the drawing adds to the nose in the belly-first fall, deg: a slow one that grows with the fall's speed (`fall`, 0 to 1 of its top speed) and a small quick
  * one, both on the frame's time `t`, ms. It comes on evenly from nothing over the turn out of orbit (`since`: ms since the call home, `turnMs`: deorbitMs), so the
@@ -38,6 +66,12 @@ const SWAY_YIELD = [0.4, 0.9] as const;
 export const flopSway = (t: number, since: number, turnMs: number, fall: number, rate = 0) =>
   (Math.sin(t / 210) * 5 * fall + Math.sin(t / 95) * 1.6)
   * (turnMs > 0 ? smooth(clamp(since / turnMs, 0, 1)) * (1 - smooth(clamp((Math.abs(rate) / DEORBIT.turn - SWAY_YIELD[0]) / (SWAY_YIELD[1] - SWAY_YIELD[0]), 0, 1))) : 1);
+/**
+ * The sway a ship falling belly first is drawn with at `t`, deg (flight/draw adds it to the nose as drawn, and only while it falls so). A fall that is called
+ * off hands it to the nose itself, which goes on from where it is seen: let drop, the nose as drawn stepped by up to 6 degrees in the frame the fall ended.
+ */
+export const swayAt = (ship: Ship, deorbit: number, t: number) =>
+  ship.phase === 'land' && ship.stage === 'flop' ? flopSway(t, t - ship.landT, deorbitMs(deorbit, ship.landQuick), clamp(ship.vy / Math.max(1, ship.vTerm), 0, 1), ship.angV) : 0;
 /** A bend this short is still no step, s: what is left of one that has little room (a low start, or the window's edge ahead); and how near an edge it may drift, px. */
 const BEND_LEAST = 0.15, EDGE = 24;
 
@@ -62,6 +96,28 @@ const PACED_FROM = 0.8;
  * that it bends over, with no corner, and comes ever nearer `top` without reaching it.
  */
 export const paced = (v: number, top: number) => { const from = PACED_FROM * top, room = top - from; return v <= from ? v : from + room * Math.tanh((v - from) / room); };
+/**
+ * The nose on the way to the planet (--rocket-nose-lead). It is turned on a spring (stiffness NOSE_K, damping NOSE_C) that trails a steadily turning path by
+ * NOSE_C / NOSE_K s of that turning, so it is aimed at where the way has the ship heading NOSE_AHEAD s on: a little more than the spring trails, since the tightest
+ * turn of a way is also where the nose may turn no faster than it does out of orbit. And the sideways bow comes in over the first BOW_IN s after the parting: laid
+ * on at once it swung the path 40 degrees aside in a sixth of a second, more than a nose turned at an unhurried rate could follow.
+ */
+const NOSE_K = 40, NOSE_C = 11, NOSE_AHEAD = (1.2 * NOSE_C) / NOSE_K, BOW_IN = 0.35;
+/**
+ * Into an orbit (--rocket-join-keep). The steered way never plans on less than JOIN_SLOW s to go, which over its last third of a second brakes it: it came to
+ * its orbit some 20 px short and at about 0.4 of its parting speed, and the orbit was thrown back and pulled in again. With the speed kept, the least time to go
+ * is JOIN_ON (where the way ends anyway), from a keep of JOIN_FULL up: the way then reaches the join itself, at the speed it was steered to.
+ */
+const JOIN_SLOW = 0.35, JOIN_ON = 0.12, JOIN_FULL = 0.75;
+/**
+ * The sideways bow (core/arc bowOut) with its start eased: over the first `ease` of the way it comes in from nothing, and from there on it is the bow as it was.
+ * Never wider than that bow, so the room it was given (bowRoom) still holds.
+ */
+export function bowIn(q: number, early: number, ease: number) {
+  const o = bowOut(q, early);
+  if (ease > 0 && q < ease) { const u = q / ease, e = u * u * (3 - 2 * u); o.rate = o.rate * e + (o.at * 6 * u * (1 - u)) / ease; o.at *= e; }
+  return o;
+}
 
 export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, burst }: {
   ship: Ship; world: World; mind: Mind; sky: Sky; geo: Geometry;
@@ -79,9 +135,20 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
   const went = { vx: 0, vy: 0 };
   /**
    * The turn out of orbit (DEORBIT): the landing it belongs to (its start, ms) and the seconds stepped since; the speed the ship had at the call; the fall's own
-   * speed, worked under the air's law beside it; and how long the one is bent into the other, s (0: not at all).
+   * speed, worked under the air's law beside it; and how long the one is bent into the other, s (0: not at all). `up`: called home with no orbit, it is still on
+   * what it was doing (rising; or, too low for a belly-first fall, on an engine that is going out); `due`: how long the fall was to take from that call, s.
    */
-  const bend = { t0: -1, at: 0, vx: 0, vy: 0, fx: 0, fy: 0, len: 0 };
+  const bend = { t0: -1, at: 0, vx: 0, vy: 0, fx: 0, fy: 0, len: 0, up: false, due: 0 };
+  /** The landing burn: the landing it was lit in (its start, ms; a go-around's next landing fixes its own) and the rate it sheds its speed at from that light, px/s^2. */
+  const burn = { t0: -1, a: DOWN.a as number };
+  /** The way to the planet this parting began (its start, ms): the speed the ship parted at, px/s, and the share of the way over which the sideways bow comes in. */
+  const wayUp = { t0: -1, part: 0, ease: 0 };
+  /**
+   * Back in orbit from a way home that a scroll called off, the nose has still to come round to its way: from belly first, or from wherever the turn out of
+   * orbit had got it to. It comes round as it turns out of orbit: never faster than DEORBIT.turn, and its rate changed no faster than DEORBIT.spin (`on`, until
+   * it is on its way again).
+   */
+  const back = { on: false };
 
   const orbAt = (th: number, k: number) => {
     const Ax = 24 * world.tune.orbit, Ay = 12 * world.tune.orbit, w = world.tune.orbSpd;
@@ -103,8 +170,9 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
   const aim = (want: number, h: number, k = 90, c = 12, most = Infinity, spin = Infinity) => {
     const turn = wrap(want - ship.ang), was = Math.abs(ship.angV);
     ship.angV += (turn * k - ship.angV * c) * h;
-    // (a turn with a top rate never swings faster than `most` deg/s, and gathers that rate no faster than `spin` deg/s²; one that came in faster only slows)
-    if (most < Infinity) { const top = Math.min(Math.max(most, was), was + spin * h); ship.angV = clamp(ship.angV, -top, top); }
+    // (a turn with a top rate never swings faster than `most` deg/s, and gathers that rate no faster than `spin` deg/s²; one that came in faster comes down to
+    // `most` at that same `spin`: kept as it came, a call home begun inside the first lap's flip swung the nose on at up to 281 deg/s for 0.6 s)
+    if (most < Infinity) { const top = Math.min(Math.max(most, was - spin * h), was + spin * h); ship.angV = clamp(ship.angV, -top, top); }
     ship.ang = wrap(ship.ang + ship.angV * h);
     return turn;
   };
@@ -289,8 +357,13 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     const t = time.clock, round = planet();
     // In orbit the planet has it: it goes round, nose first, and the engine is lit only to change the orbit or to catch the planet up.
     if (!round) ship.orbit.on = false;
-    else if (!ship.orbit.on && !seq.s.stacked && ship.arc.s >= 1 && ship.y < catchY() - 40) { orbitStart(ship.orbit, ship, round.r, topSpeed()); ship.goAround = false; }
-    if (!ship.orbit.on) ship.poise = ship.poiseK = 0;
+    else if (!ship.orbit.on && !seq.s.stacked && ship.arc.s >= 1 && ship.y < catchY() - 40) {
+      // (a way home that a scroll called off has no launch behind it: that ship goes back to its orbit at the slow pace. The quick first lap is the arrival from the climb.)
+      back.on = ship.launchT < -1e8;
+      if (back.on) orbitRejoin(ship.orbit, ship, round.cx, round.cy, round.r, topSpeed(), ship.landRound); else orbitStart(ship.orbit, ship, round.r, topSpeed());
+      ship.goAround = false;
+    }
+    if (!ship.orbit.on) { ship.poise = ship.poiseK = 0; back.on = false; }
     if (ship.orbit.on && round) {
       const o = ship.orbit;
       // (where home is: the orbit keeps count of the room it has to go down from where it is, core/orbit orbitLeaves)
@@ -307,11 +380,20 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
       ship.fuel.dv += ship.Tact * h; ship.out.T += ship.Tact * h; ship.out.h += h;
       // it points along its way (tail first while it brakes), and what is left of the attitude it came in with dies away. Asked to stand (to let its
       // satellites out of the nose) it turns upright on its thrusters, holds, and turns back to its way when it is let go.
-      const was = ship.ang;
+      const was = ship.ang, rate = ship.angV;
       ship.poiseK = clamp(ship.poiseK + (ship.poise ? h : -h) / POISE_S, 0, 1);
       const up = S5(ship.poiseK), want = wrap(p.a + wrap(-p.a) * up);
       ship.ang = wrap(ship.ang + p.turn * (1 - up)); ship.ang = wrap(ship.ang + wrap(want - ship.ang) * (1 - Math.exp(-h / 0.16)));
       ship.angV = wrap(ship.ang - was) / h;
+      if (back.on) {
+        // Back from a way home called off: that law would swing the nose half round in a sixth of a second (over 1000 deg/s, its rate changed by 800 in one
+        // frame). Held to the turn's own top rate and gather, it is the same law once the nose is on its way; a rate it came in with above that only slows.
+        const most = Math.max(DEORBIT.turn, Math.abs(rate) - DEORBIT.spin * h), to = clamp(clamp(ship.angV, rate - DEORBIT.spin * h, rate + DEORBIT.spin * h), -most, most);
+        if (to !== ship.angV) { ship.angV = to; ship.ang = wrap(was + to * h); }
+        // (on its way, and the orbit about its planet again: from here on it is any orbit's nose. Until then the orbit is still coming in, and where the two
+        // speeds cancel the ship's way swings round faster than the nose may follow)
+        else if (o.lag === 0 && Math.abs(wrap(want - ship.ang)) < 1 && Math.hypot(round.cx - o.cx, round.cy - o.cy) < 2) back.on = false;
+      }
       return;
     }
     const e = earthOf(ship.y, ship.ctl.thumb);
@@ -338,15 +420,21 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
     // Then on its own engine, which is far weaker for its weight than the whole stack's was: it keeps about the speed it had, builds a little and eases onto its post.
     if (ship.arc.s < 1) {
       const arc = ship.arc, to3 = round && orbitJoin(round.r), goal = round && to3 ? round.cy + to3.y : ship.ctl.ty0, goalX = round && to3 ? round.cx + to3.x : ship.ctl.tx;
+      if (arc.t0 < 0 || wayUp.t0 !== arc.t0) { wayUp.part = Math.hypot(ship.vx, ship.vy); wayUp.ease = 0; }
+      // Into its orbit it comes with speed (--rocket-join-keep): the way ends going the orbit's way there, but no slower than that share of the speed it parted
+      // at. The orbit starts from whatever speed the ship brings (core/orbit orbitStart) and takes what is over off itself, on its braking passes.
+      const keep = to3 ? Math.max(1, (world.tune.joinKeep * wayUp.part) / Math.max(1e-6, Math.hypot(to3.vx, to3.vy))) : 1, toX = to3 ? to3.vx * keep : 0, toY = to3 ? to3.vy * keep : 0;
       if (arc.t0 < 0) { // (into an orbit it goes at speed, so it is there sooner)
         const way = arcWay(ship.y, -ship.vy, goal, catchY(), world.dims.vh);
         arc.t0 = t; arc.q = 0; arc.pace = 1; arc.T = way.T * (to3 ? 0.88 : 1); arc.up = way.up; arc.low = way.low; arc.out = world.tune.bow * (1 + 0.4 * way.low);
+        wayUp.ease = clamp((world.tune.noseLead * BOW_IN) / arc.T, 0, 0.4);
         // Parted well short of the usual height (a window too short for the whole climb): the rest of the way starts from where it is, so its size does not jump.
         arc.from = arc.s < PART_AT - PART_SLACK ? arc.s : PART_AT; arc.s = Math.max(arc.s, arc.from);
         // The bow is no wider than the canvas has room for (its edge would hold the ship, clampChase), on the way as it is planned here: as long as a far planet takes.
         const long = Math.max(arc.T, ((to3 ? 1.3 : 1.5) * Math.hypot(goal - ship.y, goalX - ship.x)) / topSpeed());
-        arc.out = Math.min(arc.out, bowRoom(ship.x, ship.vx, goalX, to3 ? to3.vx : 0, long, arc.low, Math.min(gx(), scrollTarget.glLeft + 50) + BOW_CLEAR));
+        arc.out = Math.min(arc.out, bowRoom(ship.x, ship.vx, goalX, toX, long, arc.low, Math.min(gx(), scrollTarget.glLeft + 50) + BOW_CLEAR));
       }
+      wayUp.t0 = arc.t0;
       // A scroll that moves the planet away makes the trip longer, not faster.
       const far = Math.hypot(goal - ship.y, goalX - ship.x), was = arc.T, need = ((to3 ? 1.3 : 1.5) * far) / topSpeed();
       if ((1 - arc.q) * arc.T < need && arc.q < 0.97) arc.T = Math.min(need / (1 - arc.q), arc.T + 6 * h);
@@ -355,11 +443,11 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
         // The way there without the bow is steered; the bow, out toward the middle of the window and (the planet low) up over the top, is laid over it.
         // All of it is planned on the way's own clock, which this step takes `pace` of (below): `hk` of that clock goes by, and the speeds planned are the ship's over `pace`.
         const k = arc.pace, hk = h * k, wasY = ship.vy / k, wasX = ship.vx / k;
-        const to = Math.max(left, 0.35), q = arc.q, b = bow(q), r = bowRate(q) / was, n = q + hk / arc.T, dr = (bowRate(Math.min(1, n)) / arc.T - r), db = bow(Math.min(1, n)) - b;
-        const o = bowOut(q, arc.low), o1 = bowOut(Math.min(1, n), arc.low);
+        const to = Math.max(left, to3 ? lerp(JOIN_SLOW, JOIN_ON, clamp(world.tune.joinKeep / JOIN_FULL, 0, 1)) : JOIN_SLOW), q = arc.q, b = bow(q), r = bowRate(q) / was, n = q + hk / arc.T, dr = (bowRate(Math.min(1, n)) / arc.T - r), db = bow(Math.min(1, n)) - b;
+        const o = bowIn(q, arc.low, wayUp.ease), o1 = bowIn(Math.min(1, n), arc.low, wayUp.ease);
         ship.ctl.legacy = false; ship.xf.ph = 0;
         const vy = wasY + arc.up * r, vx = wasX + (arc.out * o.rate) / was, y = ship.y + arc.up * b, x = ship.x + arc.out * o.at;
-        const ay = cruisePush(goal - y, vy, to, to3 ? to3.vy : 0) * hk, ax = cruisePush(goalX - x, vx, to, to3 ? to3.vx : 0) * hk;
+        const ay = cruisePush(goal - y, vy, to, toY) * hk, ax = cruisePush(goalX - x, vx, to, toX) * hk;
         // A planet that is moved away late (a jump down the page) is followed at the ship's own speed, however far it went: it joins its orbit from where that leaves it.
         const vyN = vy + ay, vxN = vx + ax, fast = Math.hypot(vxN, vyN), hold = fast > 1.1 * topSpeed() ? (1.1 * topSpeed()) / fast : 1;
         const nowY = vyN * hold - arc.up * (r + dr), nowX = vxN * hold - arc.out * (o1.rate / arc.T);
@@ -370,7 +458,7 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
         ship.y += dy; ship.x += dx;
         // The governor. The steered speed and the bow's own rate add up, and on a short way with a full bow the sum was over twice the speed at the parting. The way is
         // kept and the clock is slowed instead: the next step takes the share of it that brings the planned speed there (this step's, carried on half a step) down
-        // to `paced`. Below the parting speed nothing changes, so it still leaves the booster and comes to its orbit at the speeds it did.
+        // to `paced`. Below the parting speed nothing changes, so it still leaves the booster at the speed it did.
         const plan = Math.hypot(1.5 * nowX - 0.5 * wasX, 1.5 * nowY - 0.5 * wasY);
         arc.pace = plan > 1e-6 ? paced(plan, topSpeed()) / plan : 1;
         ship.vy = nowY * arc.pace; ship.vx = nowX * arc.pace;
@@ -379,7 +467,18 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
         arc.q = n; arc.s = Math.min(0.9999, cruiseFrom(q, arc.from));
         // It points the way it goes, over the top too, and stands up again as it slows.
         const way = Math.atan2(ship.vx, lerp(Math.max(70, -ship.vy), -ship.vy, to3 ? smooth(q) : arc.low)) * lerp(1, to3 ? 1 : smooth(clamp((Math.hypot(ship.vx, ship.vy) - 25) / 60, 0, 1)), to3 ? 1 : arc.low);
-        aim((way * 180) / Math.PI, h, 40, 11);
+        // (--rocket-nose-lead) Aimed at the path alone the nose trails it wherever it turns. Aimed at where the way has the ship heading a little further on it is
+        // on its path: the steered way's own push and how that push changes, the bow's rate carried on as it is changing. It turns no faster than in the turn
+        // out of orbit, and gathers that rate as gently. (With no planet the way ends at rest on a post, where there is no heading to aim at: over its last second
+        // the nose is aimed at the path again.)
+        const lead = world.tune.noseLead;
+        if (lead > 0) {
+          const sX = vxN * hold, sY = vyN * hold, L = Math.max(to - hk, 0.05), on = Math.min(lead * NOSE_AHEAD * arc.pace * (to3 ? 1 : smooth(clamp((left - JOIN_SLOW) / 0.6, 0, 1))), L), dX = goalX - (x + sX * hk), dY = goal - (y + sY * hk);
+          const pX = (nowX + (cruisePush(dX, sX, L, toX) - (arc.out * (o1.rate / arc.T - o.rate / was)) / hk) * on + (((-6 * dX) / L + 3 * (sX + toX)) / (L * L)) * on * on) * arc.pace;
+          const pY = (nowY + (cruisePush(dY, sY, L, toY) - (arc.up * dr) / hk) * on + (((-6 * dY) / L + 3 * (sY + toY)) / (L * L)) * on * on) * arc.pace;
+          const then = Math.atan2(pX, lerp(Math.max(70, -pY), -pY, to3 ? smooth(q) : arc.low)) * lerp(1, to3 ? 1 : smooth(clamp((Math.hypot(pX, pY) - 25) / 60, 0, 1)), to3 ? 1 : arc.low);
+          aim((then * 180) / Math.PI, h, NOSE_K, NOSE_C, DEORBIT.turn / lead, DEORBIT.spin / lead);
+        } else aim((way * 180) / Math.PI, h, NOSE_K, NOSE_C);
         return;
       }
       ship.arc.s = 1; ship.xf.endT = t;
@@ -444,46 +543,72 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
       // The turn out of orbit (DEORBIT; tuned to 0 there is none and it falls at once, as it did): the fall below is worked on a speed of its own, and what the ship
       // does is the speed it was called home with bent into that, eased at both ends, so nothing steps at the call. The bend is over before the flip (from low
       // down there is little time for it), and sooner where the ship was heading for the window's right edge or its top (it may drift no nearer than it may leave from).
-      const D = deorbitMs(world.tune.deorbit, ship.landQuick) / 1000;
+      // Only a call out of an orbit has that turn (`deorbitMs`). Any other call (`coast`) is the fall's from its first step, and comes to it with the speed it
+      // had: the fall's law would stop a climbing ship dead (the belly's drag is set for the slow fall, and at a climb's speed it is many times gravity), so
+      // what the law may do to the speed in one step is held to what gravity and the thrusters can (COAST), eased on. It coasts up, slows and falls; where it
+      // stops rising the fall's speed is set again, for the way down there is from there and what is left of the fall's time. It is not turned upright while it rises.
+      const D = deorbitMs(world.tune.deorbit, ship.landQuick, ship.landRound) / 1000, coast = !ship.landRound && world.tune.deorbit > 0;
       if (bend.t0 !== ship.landT) {
         bend.t0 = ship.landT; bend.at = 0; bend.vx = bend.fx = ship.vx; bend.vy = bend.fy = ship.vy;
         const reach = (ship.yFlip - ship.y) / Math.max(ship.vTerm, ship.vy, 1);
         const edge = ship.vx > 0 ? (2 * (world.dims.cw - EDGE - ship.x)) / ship.vx : Infinity, top = ship.vy < 0 ? (2 * (ship.y - EDGE)) / -ship.vy : Infinity;
         bend.len = D > 0 ? Math.min(DEORBIT.bend * D, Math.max(BEND_LEAST, Math.min(0.8 * reach, edge, top))) : 0;
+        bend.up = coast && ship.vy < 0; bend.due = fallTime(Math.max(1, ship.yFlip - ship.y), ship.vTerm, world.tune.grav);
       }
       const bent = bend.at >= bend.len, s = bent ? 1 : S5(bend.at / bend.len);
       let fx = bent ? ship.vx : bend.fx, fy = bent ? ship.vy : bend.fy;
+      const wasX = fx, wasY = fy;
       // Belly-first, horizontal: gravity against the belly's drag, to the terminal speed the fall time sets; drifting across to the pad.
       fy += (g - kd * fy - cq * e * Math.abs(fy) * fy) * h;
       const p = clamp((ship.y - ship.y0) / Math.max(1, (ship.yFlip - ship.y0) * 0.6), 0, 1); // over the pad well before the flip: the rest is straight down
       fx += (40 * (lerp(ship.x0, pad.x, smooth(p)) - ship.x) - 9 * fx) * h;
+      if (coast) {
+        const most = coastMost(world.tune.grav, world.tune.rcs) * smooth(clamp(bend.at / COAST.in, 0, 1)) * h, dv = Math.hypot(fx - wasX, fy - wasY);
+        if (dv > most) { fx = wasX + ((fx - wasX) * most) / dv; fy = wasY + ((fy - wasY) * most) / dv; }
+        if (bend.up && fy >= 0) { bend.up = false; ship.vTerm = coastFall(Math.max(1, ship.yFlip - ship.y), bend.due - bend.at, ship.vTerm, -bend.vy, world.tune.grav); }
+      }
       if (bent) { ship.vx = fx; ship.vy = fy; } else {
         bend.fx = fx; bend.fy = fy; ship.vx = lerp(bend.vx, fx, s); ship.vy = lerp(bend.vy, fy, s);
         // (the place it falls from goes along with what is left of the speed it came with, so the fall has nothing to pull it back from)
         ship.x0 += (1 - s) * bend.vx * h;
       }
       // The nose comes round to belly first on its thrusters: the turn comes on over the retro puff's stretch (till then it swings on as it did in orbit), is
-      // never faster than the landing flip's and gathers its rate, never steps to it.
-      const on = D > 0 ? smooth(clamp(bend.at / (DEORBIT.puff * D), 0, 1)) : 1;
-      aim(BELLY, h, 90 * on, 12 * on, D > 0 ? DEORBIT.turn : Infinity, DEORBIT.spin);
+      // never faster than the landing flip's and gathers its rate, never steps to it. A call on the way up has no puff, and its nose comes round the same way,
+      // over the stretch an orbit's call would have had: begun at once it could change the nose's rate by 60 deg/s in one step and swing it at 400 and more.
+      const into = (DEORBIT.puff * deorbitMs(world.tune.deorbit, ship.landQuick)) / 1000, on = into > 0 ? smooth(clamp(bend.at / into, 0, 1)) : 1;
+      aim(BELLY, h, 90 * on, 12 * on, into > 0 ? DEORBIT.turn : Infinity, DEORBIT.spin);
       ship.Tact = Math.max(0, ship.Tact - (world.tune.main / Math.max(0.2, world.tune.ramp)) * 2.5 * h);
       ship.x += ship.vx * h; ship.y += ship.vy * h;
       bend.at += h;
-      if (ship.y >= ship.yFlip && bend.at >= bend.len) ship.stage = 'flip';
+      if (ship.y >= ship.yFlip && bend.at >= bend.len && !bend.up) ship.stage = 'flip';
       ship.out.T += ship.Tact * h; ship.out.h += h;
     } else if (ship.stage === 'flip') {
       // Turn upright with the engine out: the belly lets go of the air as it comes round, so the fall gathers a little, gently. At that peak the engine lights, and
-      // from the light on the fall only slows: held, then eased to a soft touch, from right above; close in it tips a little toward the arms.
-      ship.vx += (60 * (pad.x - ship.x) - 12 * ship.vx) * h;
+      // from the light on the fall only slows, eased to a soft touch, from right above; close in it tips a little toward the arms.
+      // (called home with no orbit and too low for a belly-first fall, it comes straight here with the speed it had: see `hop` below; and a ship that comes
+      // here off to one side of the pad is drawn over it no harder than the thrusters push)
+      const coast = !ship.landRound && world.tune.deorbit > 0, side = coast ? coastMost(0, world.tune.rcs) : Infinity;
+      if (bend.t0 !== ship.landT) { bend.t0 = ship.landT; bend.at = 0; bend.len = 0; bend.up = coast; }
+      ship.vx += clamp(60 * (pad.x - ship.x) - 12 * ship.vx, -side, side) * h;
       const hd = Math.max(0, pad.y - ship.y), turn = aim(DOWN.tip * smooth(clamp((36 - hd) / 26, 0, 1)), h, 50, 13);
-      const ease = Math.sqrt(2 * DOWN.a * hd); // the fastest it may be going at this height and still ease to the touch
+      const gentle = Math.sqrt(2 * DOWN.a * hd); // the fastest it may be going at this height and still shed it gently by the touch
       // What the drop may build to: the fall's own speed times the tuned share, never past the burn's fastest nor past what the height left can shed gently.
-      const peak = Math.min(ship.vTerm * world.tune.burnDrop, DOWN.v, ease);
+      const peak = Math.min(ship.vTerm * world.tune.burnDrop, DOWN.v, gentle);
       // Lit once it is upright and the drop is at its peak; a burn that is on stays on (and one still on from the flight before the landing counts as lit).
-      const lit = ship.Tact > 0 || (Math.abs(turn) < 40 && ship.vy >= peak - 0.5);
+      // Not the climb's own burn, though, of a ship called home on its way up (`hop`): that one goes out, and the ship rises on what speed it has until
+      // gravity has it; a landing burn held from there would let it down at a crawl. Then it drops and lights as any other.
+      const hop = bend.up, lit = !hop && (ship.Tact > 0 || (Math.abs(turn) < 40 && ship.vy >= peak - 0.5));
       let Tc = 0;
       if (lit) {
-        const vdes = Math.max(DOWN.touch, Math.min(ship.vy, DOWN.v, ease)); // never faster than it is going now: a steady descent that eases to a soft touch
+        // The rate it sheds its speed at is fixed at the light (--rocket-burn-even): the gentle one (0: the speed is kept until that rate must begin), or toward
+        // the even one that takes all the height there is from here to bring this speed down to the touch (1: the brake begins with the flame; between, the
+        // speed is kept a shorter while). Never harder than the gentle one, so a ship that lights low or fast is braked as it was.
+        if (burn.t0 !== ship.landT) {
+          burn.t0 = ship.landT;
+          burn.a = world.tune.burnEven > 0 ? lerp(DOWN.a, Math.min(DOWN.a, Math.max(0, ship.vy * ship.vy - DOWN.touch * DOWN.touch) / (2 * Math.max(1, hd))), world.tune.burnEven) : DOWN.a;
+        }
+        const ease = Math.sqrt(2 * burn.a * hd); // the fastest it may be going at this height and still ease to the touch at that rate
+        const vdes = Math.max(DOWN.touch, Math.min(ship.vy, DOWN.v, ease)); // never faster than it is going now: a descent that eases to a soft touch
         Tc = clamp(g - kd * ship.vy - (vdes - ship.vy) * 10, 0, world.tune.main);
       }
       const up = (world.tune.main / Math.max(0.2, world.tune.ramp)) * h;
@@ -493,6 +618,11 @@ export function createPhysics({ ship, world, mind, sky, geo, time, now, seq, bur
         // While the engine spools up the air still carries what it does not yet: under a flame the fall never gains (below the touch speed it may, so it cannot hang).
         const a = g - T - kd * ship.vy;
         ship.vy += (ship.vy > DOWN.touch ? Math.min(0, a) : a) * h;
+      } else if (hop) {
+        // (what is left of the engine still carries it, so its speed has no step; on its way down already, it gathers no faster than the drop does)
+        const a = g - T - kd * ship.vy;
+        ship.vy += (ship.vy < 0 ? a : Math.min(DOWN.drop, a)) * h;
+        if (ship.vy >= 0 && T <= 0) bend.up = false;
       } else {
         // The air's hold, as in the flop, with a steady speed that has risen to the peak; the gain is capped, so the drop builds over a quarter of a second or so.
         const fast = Math.max(ship.vTerm, peak), cf = Math.max(0, world.tune.grav - world.tune.drag * fast) / (fast * fast);

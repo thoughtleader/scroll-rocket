@@ -88,6 +88,31 @@ describe('from the parting to the planet', () => {
   });
 });
 
+describe('the nose on the way to a post with no planet', () => {
+  /** The furthest the nose is off the way the ship goes while it is going at over 60 px/s, from 0.3 s after the parting, deg; and the fastest the nose turns, deg/s. */
+  const fly = (place: number, lead: number) => {
+    const { ship, world, fly, seq, time, phys } = launch();
+    world.tune.noseLead = lead; ship.ctl.ty0 = place; ship.ctl.ty = place; ship.ctl.tx = 1395;
+    fly(4); seq.s.stacked = false;
+    let off = 0, turn = 0;
+    for (let sec = 0; ship.arc.s < 1 && sec < 9; sec += 1 / 240) {
+      time.clock += 1000 / 240; phys.stepChase(1 / 240);
+      if (ship.arc.s >= 1) break;
+      let d = ship.ang - (Math.atan2(ship.vx, -ship.vy) * 180) / Math.PI; while (d > 180) d -= 360; while (d < -180) d += 360;
+      if (sec > 0.3 && Math.hypot(ship.vx, ship.vy) > 60) off = Math.max(off, Math.abs(d));
+      turn = Math.max(turn, Math.abs(ship.angV));
+    }
+    return { off, turn };
+  };
+  it('is far nearer its path through the turn over the top, and turns no faster than out of orbit', () => {
+    // (a post half way down the window: the way goes over the top and down onto it; the nose was 82 degrees behind it there, turning at up to 200 deg/s)
+    const now = fly(480, 1), was = fly(480, 0);
+    expect(now.off).toBeLessThan(35); expect(was.off).toBeGreaterThan(70);
+    expect(now.turn).toBeLessThanOrEqual(170.5); expect(was.turn).toBeGreaterThan(190);
+    expect(fly(150, 1).off).toBeLessThan(18);
+  });
+});
+
 describe('the page scrolled while it is up there', () => {
   it.each([['on the way up, to far down', 1.5, 150, 640], ['on the way up, to the top', 2.5, 600, 120], ['once there, down', 9, 150, 640], ['once there, up', 9, 640, 150]])('%s: it goes there at about the pace it went up at, no faster', (_, at, from, to) => {
     const { ship, seq, fly, time, phys } = launch();

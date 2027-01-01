@@ -1,149 +1,571 @@
 import { engineEnd } from '../assets/flames';
 import { looks } from '../assets/looks';
 import { LAP_MOST } from './arc';
-import { fallLook } from './boosterPath';
+import { fallLook, turnLook } from './boosterPath';
 import { clamp } from './math';
 
-/** The tunable values, each read from a --rocket-* custom property on :root (a host may set them); these are the shipped ones. Accelerations are px/s^2. */
-export const DEFAULTS = {
-  size: 24, minW: 768, stiff: 12, damp: 4.5, flame: 1, cough: 1, smoke: 1,
-  grav: 1400, drag: 0.4, rcs: 1500, main: 6500, fallT: 5, flipH: 240, bounce: 0,
-  idle: 30000, stay: 15000, home: 150, bottom: 150, shy: 90, dart: 1, vmax: 380, ramp: 1.1, spool: 3,
-  moonClear: 22, towerDelay: 600, towerDur: 520, stowDelay: 600, padScale: 0.86, growT: 1100,
-  roll: 1, rollT: 800, rollDelay: 1400, vapor: 1, vaporRate: 3, vaporFade: 1000, dwell: 2500, countT: 800, grace: 1000, towerPre: 450,
-  band: 22, burnGap: 2.5, orbit: 1, hop: 80, brkRatio: 1.6,
-  elegance: 0.7, flipT: 850, thrRamp: 200, flameDecay: 550, orbSpd: 0.9,
-  flameFlick: 1, flameCore: 0.62, flameParts: 1,
-  // the booster: when it parts after liftoff (ms) and how high the stack has climbed by then (px; it creeps off the pad and gathers speed all the way), the throttle-down before (ms), and its flight home (% of the scripted time)
-  stageAt: 4000, stageUp: 225,
-  // how small the pad gets as the ship climbs away from it (its share of full size; 1: it never recedes)
-  padFar: 0.55,
-  // how much bigger the rocket gets as it swings toward you on the way up (px per drawing unit; it is about 0.6 on the pad), and the clouds, smoke and shock rings of the launch (0: none)
-  swell: 0.7, lean: 5, bow: 75, atmos: 1, stageLead: 300, homePace: 100,
-  // over how many px a cloud comes in at the window's right edge, from nothing as its own edge crosses it (0: it is cut by the window, as it was)
-  cloudEdge: 24,
-  // the booster's extras: catches until a clean one (0: never marked), how many flights in 100 nearly miss, and the extra turn on a click (1/0)
-  reuse: 5, nearMiss: 20, barge: 35, boosterFlip: 1, launchZoom: 1,
-  // the turn up over the poles (core/orbit): how much of its roll the ship shows as it makes it (1: the drawn 68 degrees; 0: the change comes unannounced), and 1 to bring its first pass in close, in front of the ring
-  polarTurn: 1, polarClose: 0,
-  // the porthole beside the falling booster (flight/boosterCam): 1 opens on the pointer, 0 off (off for now: the fall leaves little time to watch it)
-  cam: 0,
-  // the extras: the pad crew's chance of a visit per parked spell and the saucer's per flight (%, 0 = off)
-  crew: 50, alien: 0,
-  // the water that floods the pad from just before the engines light until the stack has left (0: none; the steam of the launch is thinner without it)
-  deluge: 1,
-  // the frost a stack sheds as it leaves the pad (0: none; under 1 fewer flakes, over 1 bigger ones)
-  frost: 1,
-  // the light on the ship's hull: the heat of a flight home that cools into its mark, the hull coming out of the planet's shadow a surface at a time, and the two
-  // faint passing things (0: none of it, the ship lit and marked as it was without; under 1 fainter, up to 2 a hotter glow)
-  hullLight: 1,
-  // the satellites: how much harder the first rock's strike flashes than the rest (0: as the rest), and one satellite in this many catches the light as its panels open (0: none)
-  strike: 1, glint: 5,
-  // how often the ship tries to step aside from the piece of wreckage that comes for it, in percent (0: never, it is always struck; one try in five pushes too little and is struck all the same)
-  dodge: 60,
-  // the 3D looks: how far the booster's grid fins swing to steer (x: at 4 they go from flat squares to thin dark bars as it turns, which is the least a reader can tell at
-  // the page's size), the white light in the staging ring, the flame's shape by setting and the engines' glow after cutoff (0: off)
-  finSteer: 4, stageLight: 1, flameLooks: 1, cooling: 1,
-  // what makes those looks readable at a reader's size: the steel's glint under the staging light (0: none, over 1 a darker edge), how many times longer the bells' glow
-  // lasts than its recorded two thirds of a second and how much of the flame's colour it starts in before it pales to white (0: white throughout), and how far the
-  // porthole's iris shuts for a moment as a dodge's alarm begins before it opens wide (0: it only opens)
-  stageGlint: 1, coolHold: 2.4, coolTint: 0.8, dodgeFlinch: 1,
+/**
+ * The tune: every value a host may set, each a custom property on :root. A row here is what the code needs of one: its shipped value (`def`), the range a
+ * value is held to (`min`, `max`), how it is held (`hold`), and the group it is tuned with. What only a slider needs (its step, one plain line saying what
+ * the value is, the stylesheet's unit) is in `tuneDock`, under the same names: the demo's dock (`?tune`) makes its sliders from the two, the README's table
+ * is checked against them (tests/tune-table), and nothing that ships imports `tuneDock`.
+ *
+ * `hold`: RANGE holds a value to min..max; FLOOR to min only (max is then the slider's end, not a limit); FREE takes it as it is (both ends are the
+ * slider's); SWITCH reads 1 from 0.5 up and 0 below. A row with min 0, max 1 and step 1 is an on/off value whatever its `hold`.
+ *
+ * The rows are in three tables, by who reads them, so that a page carries only the rows of the code it has loaded: the flight's (`readTune`); the sky's,
+ * the page end's and the worlds' (`readSky`, `readPageEnd`, `readWorlds`); and those the planet, the star field, the primer and the stylesheet read
+ * where they are used (ScrollTarget, starfield3d, flight/prime): for those the row says what that code does, and the test holds the two together.
+ *
+ * Every table and every shipped value in this file is written as plain numbers, with no call and no lookup at the top level: a bundler leaves out of a
+ * page what nothing there reads only when it is written so. The test holds the shipped values to their rows.
+ */
+export const TUNE_GROUPS = ['pad', 'climb', 'orbit', 'home', 'sky', 'planet', 'host'] as const;
+export type TuneGroup = (typeof TUNE_GROUPS)[number];
+const HOLDS = ['range', 'floor', 'free', 'switch'] as const;
+export type TuneHold = (typeof HOLDS)[number];
+/** A row as it is read: by its property's name. */
+export type TuneLimits = { name: string; def: number; min: number; max: number; hold: TuneHold; group: TuneGroup };
+/** A row as it is written: the shipped value, min, max, the hold (its place in HOLDS) and the group (its place in TUNE_GROUPS). */
+type Cells = readonly [def: number, min: number, max: number, hold: 0 | 1 | 2 | 3, group: 0 | 1 | 2 | 3 | 4 | 5 | 6];
+const RANGE = 0, FLOOR = 1, FREE = 2, SWITCH = 3;
+const inPad = 0, inClimb = 1, inOrbit = 2, inHome = 3, inSky = 4, inPlanet = 5, inHost = 6;
+
+// Accelerations are px/s^2. A chance is a percent; "times" is a multiple of what was drawn or recorded.
+/** The flight's rows: what `readTune` reads. */
+const FLIGHT_ROWS = {
+  /* ---- pad: the rocket standing on the button ---- */
+  '--rocket-size': [24, 12, 48, FREE, inPad],
+  '--rocket-pad-scale': [0.86, 0.3, 1, RANGE, inPad],
+  '--rocket-hover-dwell': [2500, 0, 8000, FREE, inPad],
+  '--rocket-count-t': [800, 100, 2000, FLOOR, inPad],
+  '--rocket-leave-grace': [1000, 0, 4000, FREE, inPad],
+  '--rocket-tower-pre': [450, 0, 2000, FLOOR, inPad],
+  '--rocket-tower-dur': [520, 100, 2000, FREE, inPad],
+  '--rocket-tower-delay': [600, 0, 3000, FREE, inPad],
+  '--rocket-stow-delay': [600, 0, 3000, FREE, inPad],
+  '--rocket-vapor': [1, 0, 3, FREE, inPad],
+  '--rocket-vapor-rate': [3, 0.2, 10, FREE, inPad],
+  '--rocket-vapor-fade': [1000, 100, 4000, FREE, inPad],
+  // the extras: the pad crew's chance of a visit per parked spell (%, 0 = off)
+  '--rocket-crew': [50, 0, 100, RANGE, inPad],
+  // how far the truck's tyres spread under the booster it collects (0: not at all)
+  '--rocket-truck-load': [1, 0, 1.2, RANGE, inPad],
+  // how unhurried the truck is that brings the next booster in under a caught ship while no launch waits: its visit takes this many times 1.18 s (1: as it was).
+  // With a launch waiting the visit takes 0.47 s at any pace, as it always did. (The pad's stage reads it itself when a visit starts, stage/padStage)
+  '--rocket-truck-pace': [2, 1, 3, RANGE, inPad],
+  // the booster's extras: catches until a clean one (0: never marked)
+  '--rocket-reuse': [5, 0, 8, RANGE, inPad],
+  // how firm the edge of the launch smoke is drawn: the shade of its puffs stays solid further out, their pale tops are no longer all alike, and what still
+  // hangs there once the stack has gone thins as the pad falls away (0, as shipped: the soft puff the clouds wear, as it was; the clouds are the same at every value)
+  '--rocket-smoke-edge': [0, 0, 1, RANGE, inPad],
+
+  /* ---- climb: liftoff, the parting, the booster's way down ---- */
+  '--rocket-flame': [1, 0, 3, FREE, inClimb],
+  '--rocket-flame-flick': [1, 0, 4, RANGE, inClimb],
+  '--rocket-flame-core': [0.62, 0.15, 0.95, RANGE, inClimb],
+  '--rocket-flame-parts': [1, 0, 3, RANGE, inClimb],
+  '--rocket-flame-decay': [550, 0, 1500, RANGE, inClimb],
+  // the 3D looks: the flame's shape by setting and the engines' glow after cutoff (0: off)
+  '--rocket-flame-looks': [1, 0, 1, RANGE, inClimb],
   // the engine end: how much of the pale accent the flame's hot middle keeps where it used to burn out to paper white, a hole on a pale page (0: as it was; 1: the
   // full pale accent, a deeper line down the axis and a firm edge in vacuum), the fan the lit bells spread along the button (0: none, 1: a soft mound that fades out
   // short of the tower, 2: the flat bar it was; read by the stylesheet), and the three engine mouths in the ship's stern seen from behind (0: a plain disc)
-  flameHeart: 0.7, fan: 1, stern: 1,
-  // the two birds that now and then cross the low sky while the rocket stands parked: their chance per parked spell (%, 0 = off)
-  birds: 15,
-  // how large those birds are drawn (x; 1 is the size they were recorded at), and how many times longer each light of a relay stays on than recorded (1: as recorded)
-  birdSize: 1.5, relayHold: 4,
-  // how strongly the sea answers a landing on the barge, the mast's lamp with it, and how far the truck's tyres spread under the booster it collects (0: not at all)
-  seaReact: 1, truckLoad: 1,
-  // how large the mast's lamp is lit (x its drawn size)
-  seaLamp: 1.5,
+  '--rocket-flame-heart': [0.7, 0, 1, RANGE, inClimb],
+  '--rocket-fan': [1, 0, 2, RANGE, inClimb],
+  '--rocket-stern': [1, 0, 1, RANGE, inClimb],
+  // what makes the glow readable at a reader's size: how many times longer the bells' glow lasts than its recorded two thirds of a second and how much of the
+  // flame's colour it starts in before it pales to white (0: white throughout)
+  '--rocket-cooling': [1, 0, 1.5, RANGE, inClimb],
+  '--rocket-cooling-hold': [2.4, 0.5, 5, RANGE, inClimb],
+  '--rocket-cooling-tint': [0.8, 0, 1, RANGE, inClimb],
+  '--rocket-smoke': [1, 0, 3, FREE, inClimb],
+  // the water that floods the pad from just before the engines light until the stack has left (0: none; the steam of the launch is thinner without it)
+  '--rocket-deluge': [1, 0, 2, RANGE, inClimb],
+  // the frost a stack sheds as it leaves the pad (0: none; under 1 fewer flakes, over 1 bigger ones)
+  '--rocket-frost': [1, 0, 2, RANGE, inClimb],
+  '--rocket-spool': [3, 0.2, 8, FREE, inClimb],
+  '--rocket-grow': [1100, 0, 4000, FREE, inClimb],
+  '--rocket-roll': [1, -2, 2, FREE, inClimb],
+  '--rocket-roll-t': [800, 100, 3000, FREE, inClimb],
+  '--rocket-roll-delay': [1400, 0, 5000, FREE, inClimb],
+  '--rocket-launch-zoom': [1, 1, 3, RANGE, inClimb],
+  // the booster: when it parts after liftoff (ms) and how high the stack has climbed by then (px; it creeps off the pad and gathers speed all the way), and the
+  // throttle-down before (ms)
+  '--rocket-stage-at': [4000, 400, 8000, RANGE, inClimb],
+  '--rocket-stage-up': [225, 60, 600, RANGE, inClimb],
+  '--rocket-stage-lead': [300, 0, 600, RANGE, inClimb],
+  // the white light in the staging ring, and the steel's glint under it (0: none, over 1 a darker edge)
+  '--rocket-stage-light': [1, 0, 1, RANGE, inClimb],
+  '--rocket-stage-glint': [1, 0, 2, RANGE, inClimb],
+  // how small the pad gets as the ship climbs away from it (its share of full size; 1: it never recedes)
+  '--rocket-pad-far': [0.55, 0.4, 1, RANGE, inClimb],
+  // how much bigger the rocket gets as it swings toward you on the way up (px per drawing unit; it is about 0.6 on the pad)
+  '--rocket-swell': [0.7, 0, 1.2, RANGE, inClimb],
+  '--rocket-lean': [5, 0, 25, RANGE, inClimb],
+  '--rocket-bow': [75, 0, 140, RANGE, inClimb],
+  // the way up after the parting. How far ahead of its path the nose is aimed (1: by all that its turning trails the path, so it points the way it goes, to within
+  // about 15 degrees from a third of a second after the parting; it turns no faster than in the turn out of orbit, core/physics DEORBIT.turn, and the sideways bow
+  // comes in over that first third of a second so that the path does not swing aside at once. 0: the nose is aimed at the path and trails it, by up to 60 degrees
+  // in a tight turn, as it did). And the least share of its parting speed the ship still has as it joins its orbit, whose braking passes take it off (0: the way
+  // brakes over its last third of a second and it joins at about 0.4 of that speed, as it did). Neither lets it be seen faster than 1.25 times its parting speed
+  '--rocket-nose-lead': [1, 0, 1, RANGE, inClimb],
+  '--rocket-join-keep': [0.75, 0, 1, RANGE, inClimb],
   // what makes the catch readable at a reader's size: the ink line round the booster once it is small on the page (in the air, on the barge and in the far tower's
   // arms; 0: none, 1: full ink), and the pad's size under which the tower's lattice is drawn as two rails and a few even rungs on whole pixels (0: never)
-  keyline: 0.6, towerFar: 0.7,
-  // the gear's jobs: 1 has the dish follow a passing satellite, the probe visit a moon and the arm look over a wear mark where there is one (0: they work as they did
-  // without); the chance that the satellites, once out, pass a signal on from the dish back to the porthole; the chance that a ship which outlives a broken satellite
-  // goes for one of its panels, and how many of those tries in 100 miss (%, 0 = off)
-  gearJobs: 1, relay: 35, salvage: 50, salvageMiss: 30,
-  // the two falls: how much faster than its belly-first fall the ship may be going when its landing burn lights (1: no faster, and a longer burn; the burn itself
-  // only ever slows it), and how far the booster's fall gathers speed on the way down (0: one steady speed from the parting to its brake; 1: slow at first, fastest as its burn lights)
-  burnDrop: 1.6, boosterFall: 0.5,
-  // what a cloud of wreckage brings the ship is dealt from a deck (core/swarm dealFate), a card to a cloud: the weight of the card that ends the ship (0: it never
-  // comes; 100: no deck, the first cloud of a page load goes for the ship as it did before there was one) and of the one that sends a piece by close (0: never);
-  // `dodge` and `salvage` above are the weights of the other two. And the seconds of clear view a ship must have ahead before the piece that ends it with no step
-  // aside sets off (0: no wait, as it was)
-  loss: 50, nearPass: 50, hitView: 2.5,
-  // even frames: 1 draws the ship where it is at the frame's own time, between two of its physics steps (flight/draw `leadTo`); 0 draws it at its last whole
-  // step, as it was, so a steady ship moves a quarter more or less from one frame to the next
-  smooth: 1,
+  '--rocket-keyline': [0.6, 0, 1, RANGE, inClimb],
+  '--rocket-tower-far': [0.7, 0, 1, RANGE, inClimb],
+  // the booster's flight home (% of the scripted time), and how far its fall gathers speed on the way down (0: one steady speed from the parting to its brake;
+  // 1: slow at first, fastest as its burn lights)
+  '--rocket-home-pace': [100, 50, 200, RANGE, inClimb],
+  '--rocket-booster-fall': [0.5, 0, 1, RANGE, inClimb],
+  // not in a hurry: the fastest the booster turns onto its belly and back upright, deg/s (each turn is given the time that takes, where the fall has it; 0: no limit,
+  // the two turns as they were, over 200 on a short fall)
+  '--rocket-booster-turn': [150, 0, 300, RANGE, inClimb],
+  // how far the booster's grid fins swing to steer (x: at 4 they go from flat squares to thin dark bars as it turns, which is the least a reader can tell at the
+  // page's size)
+  '--rocket-fin-steer': [4, 0, 6, RANGE, inClimb],
+  // the extra turn on a click (1/0)
+  '--rocket-booster-flip': [1, 0, 1, FREE, inClimb],
+  // the porthole beside the falling booster (flight/boosterCam): 1 opens on the pointer, 0 off (off for now: the fall leaves little time to watch it)
+  '--rocket-cam': [0, 0, 1, FREE, inClimb],
+  // how many flights in 100 nearly miss, and how many go to the barge
+  '--rocket-nearmiss': [20, 0, 100, RANGE, inClimb],
+  '--rocket-barge': [35, 0, 100, RANGE, inClimb],
+  // how strongly the sea answers a landing on the barge, the mast's lamp with it (0: not at all), and how large that lamp is lit (x its drawn size).
+  // (The sea and the pad's stage have no `world`: each reads its own when it starts, flight/sea and stage/padStage)
+  '--rocket-sea-react': [1, 0, 2, RANGE, inClimb],
+  '--rocket-sea-lamp': [1.5, 0.5, 2.5, RANGE, inClimb],
+
+  /* ---- orbit: the chase and what happens round the planet ---- */
+  '--rocket-stiff': [12, 1, 30, FREE, inOrbit],
+  '--rocket-damp': [4.5, 0.5, 12, FREE, inOrbit],
+  '--rocket-grav': [1400, 400, 3000, FREE, inOrbit],
+  '--rocket-drag': [0.4, 0, 2, FREE, inOrbit],
+  '--rocket-rcs': [1500, 300, 4000, FREE, inOrbit],
+  '--rocket-main': [6500, 2000, 12000, FREE, inOrbit],
+  '--rocket-vmax': [380, 100, 900, FREE, inOrbit],
+  '--rocket-ramp': [1.1, 0.2, 4, FREE, inOrbit],
+  '--rocket-cough': [1, 0, 3, FREE, inOrbit],
+  '--rocket-band': [22, 4, 80, FLOOR, inOrbit],
+  '--rocket-burn-gap': [2.5, 0.2, 8, FLOOR, inOrbit],
+  '--rocket-hop': [80, 0, 400, FLOOR, inOrbit],
+  '--rocket-brk-ratio': [1.6, 1, 4, RANGE, inOrbit],
+  '--rocket-elegance': [0.7, 0, 1, RANGE, inOrbit],
+  '--rocket-flip-t': [850, 150, 2000, RANGE, inOrbit],
+  '--rocket-thr-ramp': [200, 10, 600, RANGE, inOrbit],
+  '--rocket-orbit': [1, 0, 3, FLOOR, inOrbit],
+  '--rocket-orbit-speed': [0.9, 0.1, 3, RANGE, inOrbit],
+  '--rocket-moon-clear': [22, 0, 60, FLOOR, inOrbit],
+  '--rocket-shy': [90, 0, 250, FREE, inOrbit],
+  '--rocket-dart': [1, 0, 3, FREE, inOrbit],
+  // the 3D flier's switches
+  '--rocket-3d-bank': [1, 0, 1, FREE, inOrbit],
+  '--rocket-3d-depth': [1, 0, 1, FREE, inOrbit],
+  '--rocket-3d-scale': [1, 0, 1, FREE, inOrbit],
+  '--rocket-3d-park': [0.55, 0, 1, RANGE, inOrbit],
+  '--rocket-3d-floor': [12, 4, 30, RANGE, inOrbit],
+  '--rocket-3d-fade': [0, 0, 1, FREE, inOrbit],
+  // the turn up over the poles (core/orbit): how much of its roll the ship shows as it makes it (1: the drawn 68 degrees; 0: the change comes unannounced), and 1
+  // to bring its first pass in close, in front of the ring
+  '--rocket-polar-turn': [1, 0, 1.3, RANGE, inOrbit],
+  '--rocket-polar-close': [0, 0, 1, SWITCH, inOrbit],
   // quiet laps: how fast the ship rolls out from its home angle and back on a quiet lap, in clear view with nothing out and nothing due (deg/s; 0: it
   // keeps its window toward us, as it was), how far out it rolls (deg: at 35 the window stays in sight while it waits out there; up to 50, where on part
   // of the lap the window goes out of sight for that wait), whether it rocks its wings once a visit when the page has come to
   // rest at its end (1/0), and how plainly the thruster puffs of that salute and of the turn out of orbit show: darker, larger and longer-lived (0: as pale
   // and small as every other thruster puff)
-  orbitRoll: 28, orbitReach: 35, salute: 1, puffMark: 1,
+  '--rocket-orbit-roll': [28, 0, 40, RANGE, inOrbit],
+  '--rocket-orbit-reach': [35, 0, LAP_MOST, RANGE, inOrbit],
+  // the least seconds the roll is at rest at its reach: one begins only where the way out, that wait and the way home all fit in the clear view, and it begins
+  // as the ship comes into view (0: no wait is kept, and it begins half a second into the view, as it did)
+  '--rocket-orbit-dwell': [0.5, 0, 4, RANGE, inOrbit],
+  // quiet laps are dealt (core/arc lapDeal): each takes one of three cards, the roll, a look at the planet, a lap of rest, none again until all three have
+  // come, and the hull never makes the same move twice running (0: every quiet lap rolls, as it did); the least seconds between the end of one and the next
+  // (0: none, as it was); how far the nose turns toward the planet on the look, deg, the porthole opening wide with it (0: no look, the deck is the roll
+  // and the rest), and the seconds it waits there before it turns back. A wider or longer look needs a longer clear view, so fewer laps have room for one
+  '--rocket-lap-deck': [1, 0, 1, SWITCH, inOrbit],
+  '--rocket-lap-rest': [25, 0, 120, RANGE, inOrbit],
+  '--rocket-lap-look': [18, 0, 24, RANGE, inOrbit],
+  '--rocket-lap-look-hold': [0.6, 0, 4, RANGE, inOrbit],
+  '--rocket-salute': [1, 0, 1, SWITCH, inOrbit],
+  '--rocket-bottom': [150, 0, 600, FREE, inOrbit],
+  '--rocket-puff-mark': [1, 0, 1.5, RANGE, inOrbit],
+  // the gear's jobs: 1 has the dish follow a passing satellite, the probe visit a moon and the arm look over a wear mark where there is one (0: they work as they did
+  // without); which of the three the hatch puts out (rocketParts3d); the chance that the satellites, once out, pass a signal on from the dish back to the porthole,
+  // and how many times longer each light of that relay stays on than recorded (1: as recorded)
+  '--rocket-gear-jobs': [1, 0, 1, SWITCH, inOrbit],
+  '--rocket-relay': [35, 0, 100, RANGE, inOrbit],
+  '--rocket-relay-hold': [4, 1, 6, RANGE, inOrbit],
+  // the satellites: how much harder the first rock's strike flashes than the rest (0: as the rest), and one satellite in this many catches the light as its panels open (0: none)
+  '--rocket-strike': [1, 0, 2, RANGE, inOrbit],
+  // how heavy the ring of that first strike is drawn (1: the closed band it was; lower, a thinner line in six strokes round the same circle, 0.4 a line of about
+  // a px and a half; 0: no ring, the white flash alone), and the wreckage's ink (sats3d): how far its plain shards are drawn paler than the near ink they were (0: as
+  // they were; 1: the hull's dark shade is lifted from them, a silver shard's shade side is the satellite body's grey, a quarter of a burst is black where half was,
+  // and every plain shard has gone to paper by its end; the piece that comes for the ship and the pieces that show what broke keep their ink)
+  '--rocket-strike-ring': [0.4, 0, 1, RANGE, inOrbit],
+  '--rocket-wreck-tone': [0.7, 0, 1, RANGE, inOrbit],
+  '--rocket-glint': [5, 0, 50, RANGE, inOrbit],
+  // what a cloud of wreckage brings the ship is dealt from a deck (core/swarm dealFate), a card to a cloud: the weight of the card that ends the ship (0: it never
+  // comes; 100: no deck, the first cloud of a page load goes for the ship as it did before there was one) and of the one that sends a piece by close (0: never);
+  // `dodge` (how often the ship tries to step aside from the piece that comes for it; 0: never, it is always struck; one try in five pushes too little and is struck
+  // all the same) and `salvage` (a ship which outlives a broken satellite goes for one of its panels) are the weights of the other two, and how many of the salvage
+  // tries in 100 miss. And the seconds of clear view a ship must have ahead before the piece that ends it with no step aside sets off (0: no wait, as it was)
+  '--rocket-loss': [50, 0, 100, RANGE, inOrbit],
+  '--rocket-near-pass': [50, 0, 100, RANGE, inOrbit],
+  '--rocket-dodge': [60, 0, 100, RANGE, inOrbit],
+  '--rocket-salvage': [50, 0, 100, RANGE, inOrbit],
+  '--rocket-salvage-miss': [30, 0, 100, RANGE, inOrbit],
+  '--rocket-hit-view': [2.5, 0, 5, RANGE, inOrbit],
+  // the acts play whole. The seconds the piece that ends the ship with no step aside is seen coming: it is taken from far enough off to be watched, flies in to
+  // the hull in that time, the porthole opens wide at it, no other piece can strike meanwhile, and the ship's own gear stays in while rocks and a fresh cloud are
+  // about (0: as it was, the nearest piece and whichever is first within reach, at once). And the seconds the long idle's call home may wait for a job of the
+  // gear's that has begun (0: it does not wait, as it was; either way a relay is begun only where the call leaves room for the whole of it)
+  '--rocket-hit-lead': [2.5, 0, 4, RANGE, inOrbit],
+  '--rocket-act-hold': [0, 0, 12, RANGE, inOrbit],
+  // long stays and return visits (core/orbit mayEncore, firstOpens, flightDeal). How many batches of satellites one flight may have: a second comes only into
+  // an empty orbit, a minute and a half at the least after the last thing that went on there, and its cloud takes the deck's next card (1: one a flight, as it
+  // was). What the first flight of a page load opens with: 0 the satellites on every load, as it was; 1 by the calendar day; 2, as shipped, by the page's path (nothing is
+  // kept from load to load for either). And how far each flight's wait for its first gear may go past the 2.4 s it was, toward 12 s (0: 2.4 s on every flight)
+  '--rocket-batches': [1, 1, 3, RANGE, inOrbit],
+  '--rocket-opens': [2, 0, 2, RANGE, inOrbit],
+  '--rocket-wait-jitter': [1, 0, 1, RANGE, inOrbit],
+  // the piece that ends the ship is one a reader sees. The least it is drawn across when it strikes, px at 1x (0: any piece; with none big enough the strike
+  // waits for one); whether a piece that comes for the ship is drawn in the full ink while it does (0: only darkened as it was); how far the piece seen coming
+  // flies a way of its own to where the ship will be, so that it is the piece that closes most of the way between the two (0: it is drawn onto the ship
+  // wherever that goes, as it was); and the fastest it moves on that way, in the ship's own fastest pace over that time (0: no limit). All 0: as it was.
+  // The wait for such a piece has an end: held back this many seconds with pieces about and none fit, the strike takes the largest piece that has a fair
+  // way, or with none the largest in reach, on a way of its own and at the same pace (0: it waits for as long as it takes, as it was, and a cloud that
+  // never has a fit piece ends no ship)
+  '--rocket-hit-size': [6, 0, 10, RANGE, inOrbit],
+  '--rocket-hit-hold': [8, 0, 30, RANGE, inOrbit],
+  '--rocket-hit-ink': [1, 0, 1, SWITCH, inOrbit],
+  '--rocket-hit-way': [1, 0, 1, RANGE, inOrbit],
+  '--rocket-hit-pace': [2, 0, 3, RANGE, inOrbit],
+  // and it is told from the pieces round it without a colour (core/motionLines, sats3d): a few fine strokes of ink trail a piece that comes for the ship,
+  // along its way, in over the first of it and gone with the piece at the strike (how strongly they are drawn; 0: none), each as long as the piece goes in
+  // this many seconds, so a slow piece has short ones (0: none); and the pieces that lie between it and the ship are drawn this far toward paper while it
+  // comes (0: as they were). The piece that goes by close and the one the ship steps aside from have the same. All 0: as it was
+  '--rocket-hit-lines': [1, 0, 1, RANGE, inOrbit],
+  '--rocket-hit-line-len': [0.4, 0, 1, RANGE, inOrbit],
+  '--rocket-hit-pale': [0.5, 0, 1, RANGE, inOrbit],
+  // how far the porthole's iris shuts for a moment as a dodge's alarm begins before it opens wide (0: it only opens)
+  '--rocket-dodge-flinch': [1, 0, 1, RANGE, inOrbit],
+  // the saucer's chance per flight (%, 0 = off)
+  '--rocket-alien': [0, 0, 100, RANGE, inOrbit],
+
+  /* ---- home: the call home and the landing ---- */
+  '--rocket-idle': [30000, 0, 120000, FREE, inHome],
+  '--rocket-stay': [15000, 0, 60000, FREE, inHome],
+  '--rocket-home': [150, 0, 400, FREE, inHome],
   // the turn out of orbit when it is called home, ms (on a pointer's call it takes 450/700 of this): a retro puff, the speed it came round at bent into the fall with
   // no step, the nose turned belly first at an unhurried rate (core/physics DEORBIT.turn), and the glow of the fall coming in late and slowly (0: none of it, it drops at once
   // as it did). The colour of that glow beside the hull is the stylesheet's (--rocket-plasma-warm)
+  '--rocket-deorbit': [700, 0, 2000, RANGE, inHome],
+  // the light on the ship's hull: the heat of a flight home that cools into its mark, the hull coming out of the planet's shadow a surface at a time, and the two
+  // faint passing things (0: none of it, the ship lit and marked as it was without; under 1 fainter, up to 2 a hotter glow)
+  '--rocket-hull-light': [1, 0, 2, RANGE, inHome],
+  '--rocket-fallt': [5, 0.5, 10, FREE, inHome],
+  '--rocket-fliph': [240, 60, 500, FREE, inHome],
+  // how much faster than its belly-first fall the ship may be going when its landing burn lights (1: no faster, and a longer burn; the burn itself only ever slows it)
+  '--rocket-burn-drop': [1.6, 1, 3, RANGE, inHome],
+  // how evenly the landing burn sheds the ship's speed: 0 holds the speed it lit at until the last stretch and brakes there, as it did; 1 is one even slow-down
+  // from the light to the touch; between, a shorter hold and a longer brake
+  '--rocket-burn-even': [0.7, 0, 1, RANGE, inHome],
+  '--rocket-bounce': [0, 0, 12, FREE, inHome],
+
+  /* ---- sky: the air over the pad and the stars ---- */
+  // the clouds, smoke and shock rings of the launch (0: none)
+  '--rocket-atmos': [1, 0, 2, RANGE, inSky],
+  // over how many px a cloud comes in at the window's right edge, from nothing as its own edge crosses it (0: it is cut by the window, as it was)
+  '--rocket-cloud-edge': [24, 0, 120, RANGE, inSky],
+  // the two birds that now and then cross the low sky while the rocket stands parked: their chance per parked spell (%, 0 = off), and how large they are drawn
+  // (x; 1 is the size they were recorded at)
+  '--rocket-birds': [15, 0, 100, RANGE, inSky],
+  '--rocket-bird-size': [1.5, 0.5, 2.5, RANGE, inSky],
+
+  /* ---- host: what a page decides for the whole thing ---- */
+  '--rocket-minw': [768, 320, 1920, FREE, inHost],
+  '--rocket-3d': [1, 0, 1, FREE, inHost],
+  // even frames: 1 draws the ship where it is at the frame's own time, between two of its physics steps (flight/draw `leadTo`); 0 draws it at its last whole
+  // step, as it was, so a steady ship moves a quarter more or less from one frame to the next
+  '--rocket-smooth': [1, 0, 1, SWITCH, inHost],
+} satisfies Record<string, Cells>;
+
+/** The sky's, the page end's and the worlds' rows: what `readSky`, `readPageEnd` and `readWorlds` read (the planet and the star field call them). */
+const SKY_ROWS = {
+  /* ---- orbit: the chase and what happens round the planet ---- */
+  // how strong the planet's reflection on the ship's steel is (read with the sky's small things)
+  '--rocket-echo': [1, 0, 1, RANGE, inOrbit],
+
+  /* ---- sky: the air over the pad and the stars ---- */
+  // how far the star the ship passes in front of brightens, and the far meteor's chance in a flight with a long quiet orbit (%)
+  '--stars-pass': [1, 0, 1, RANGE, inSky],
+  '--stars-meteor': [20, 0, 100, RANGE, inSky],
+
+  /* ---- planet: the planet that stands in for the scrollbar (read by ScrollTarget with its layout) ---- */
+  // how far the planet's light follows the reader down the page (0 is the fixed --target-light), and how dark the moons' shadows on the planet are
+  '--target-day': [1, 0, 1, RANGE, inPlanet],
+  '--target-moon-shadow': [1, 0, 1.25, RANGE, inPlanet],
+  // the planet where its night is widest, at the end of a page (readPageEnd): the flat half-tone step its day ends in, where it used to end in one crisp line (how
+  // wide the step is; 0: the line), and how far the moons' night side is taken back from ink, so that the ship is the one near-black shape beside the planet (0: the
+  // night as it was)
+  '--target-day-edge': [0.6, 0, 1, RANGE, inPlanet],
+  '--target-moon-night': [0.6, 0, 1, RANGE, inPlanet],
+  // how much of the far pad's place over the corner button the moons' orbits keep clear of (1: all of it, 0: the button alone, as it was; farPadPlace)
+  '--target-pad-keep': [1, 0, 1.5, RANGE, inPlanet],
+  // the worlds' two switches: 1 gives each page a planet of its own (0, as shipped: the first world everywhere), and one world held on every page by its
+  // number from 0 (below 0: none held)
+  '--target-worlds': [0, 0, 1, SWITCH, inPlanet],
+  '--target-world': [-1, -1, 4, RANGE, inPlanet],
+} satisfies Record<string, Cells>;
+
+/** The rows read where they are used: no reader here takes them, so no page carries them. */
+const OWN_ROWS = {
+  /* ---- pad: the rocket standing on the button ---- */
+  // the button's own entrance (the stylesheet's, each time the button comes in; its easing, --rocket-pill-ease, is not a number and has no row)
+  '--rocket-pill-t': [700, 0, 3000, FREE, inPad],
+  '--rocket-pill-delay': [180, 0, 2000, FREE, inPad],
+  '--rocket-label-t': [260, 0, 2000, FREE, inPad],
+  '--rocket-label-at': [0.5, 0, 1, FREE, inPad],
+  '--rocket-fade-t': [200, 0, 2000, FREE, inPad],
+
+  /* ---- orbit: the chase and what happens round the planet ---- */
+  '--rocket-deploy': [0, 0, 3, FREE, inOrbit],
+
+  /* ---- home: the call home and the landing ---- */
+  '--rocket-plasma-warm': [1, 0, 1, RANGE, inHome],
+
+  /* ---- sky: the air over the pad and the stars ---- */
+  '--stars-on': [1, 0, 1, SWITCH, inSky],
+  '--stars-density': [1.2, 0, 4, FLOOR, inSky],
+  '--stars-fall': [1, 0.2, 3, FLOOR, inSky],
+  '--stars-twinkle': [1, 0, 4, FLOOR, inSky],
+  '--stars-parallax': [1, 0, 4, FLOOR, inSky],
+
+  /* ---- planet: the planet that stands in for the scrollbar (read by ScrollTarget with its layout) ---- */
+  '--target-size': [92, 40, 200, FREE, inPlanet],
+  '--target-show': [40, 5, 100, RANGE, inPlanet],
+  '--target-scale': [3, 0, 20, RANGE, inPlanet],
+  '--target-follow': [9, 0.5, 30, FLOOR, inPlanet],
+  '--target-in': [700, 1, 3000, FLOOR, inPlanet],
+  '--target-out': [450, 1, 3000, FLOOR, inPlanet],
+  '--target-drift': [3, 0, 20, FLOOR, inPlanet],
+  '--target-drift-speed': [1, 0, 5, FLOOR, inPlanet],
+  '--target-spin': [3, 0, 30, FLOOR, inPlanet],
+  '--target-spin-gain': [1, 0, 5, FLOOR, inPlanet],
+  '--target-churn': [1, 0, 5, FLOOR, inPlanet],
+  '--target-approach': [1, 0, 1, SWITCH, inPlanet],
+  '--target-approach-near': [1.7, 1, 2.5, RANGE, inPlanet],
+  '--target-approach-far': [1, 0.6, 1.5, RANGE, inPlanet],
+  '--target-approach-curve': [0.5, 0, 1, RANGE, inPlanet],
+  '--target-light': [35, 0, 90, RANGE, inPlanet],
+  '--target-toon': [3, 2, 8, RANGE, inPlanet],
+  '--target-ring-tilt': [15, 3, 45, RANGE, inPlanet],
+  '--target-ring-contrast': [1, 0, 1.5, RANGE, inPlanet],
+  '--target-ring-solid': [0.7, 0, 1, RANGE, inPlanet],
+  '--target-3d-line': [0.6, 0, 1, RANGE, inPlanet],
+  '--target-3d-persp': [1, 0, 1, SWITCH, inPlanet],
+  '--target-3d-tilt': [1, 0, 1, SWITCH, inPlanet],
+  '--target-3d-term': [1, 0, 1, SWITCH, inPlanet],
+  '--target-3d-shadow': [1, 0, 1, SWITCH, inPlanet],
+  '--target-3d-limb': [1, 0, 1, SWITCH, inPlanet],
+  '--target-3d-glint': [1, 0, 1, SWITCH, inPlanet],
+  '--target-band-mix': [55, 8, 96, FREE, inPlanet],
+  '--target-band-light': [12, 0, 100, FREE, inPlanet],
+  '--target-moons': [1, 0, 1, SWITCH, inPlanet],
+  '--target-moon-size': [9, 3, 20, RANGE, inPlanet],
+  '--target-orbit-in': [60, 50, 72, RANGE, inPlanet],
+  '--target-orbit-out': [92, 80, 100, RANGE, inPlanet],
+  '--target-moon-tilt': [26, 0, 55, RANGE, inPlanet],
+  '--target-orbit-speed': [1, 0, 5, FLOOR, inPlanet],
+  '--moon-blast-count': [16, 12, 20, RANGE, inPlanet],
+  '--moon-blast-force': [1, 0.2, 3, RANGE, inPlanet],
+  '--moon-reform': [12, 3, 60, RANGE, inPlanet],
+  '--target-orbit-clear': [6, 0, 80, RANGE, inPlanet],
+  '--target-button-clear': [6, 0, 40, RANGE, inPlanet],
+  '--target-button-fade': [12, 0, 60, RANGE, inPlanet],
+  '--target-button-lead': [160, 0, 600, RANGE, inPlanet],
+  '--target-marks': [2, 0, 2, RANGE, inPlanet],
+  // the marks while the ship is home on a scrolled page: they stay, with a tick where the planet would stand (0: there only with the planet, as it was)
+  '--target-marks-rest': [1, 0, 1, SWITCH, inPlanet],
+  '--target-mark-len': [10, 2, 40, RANGE, inPlanet],
+  '--target-mark-lead': [0.25, 0, 0.5, RANGE, inPlanet],
+  '--target-mark-hold': [150, 0, 2000, FREE, inPlanet],
+  '--target-mark-fade': [180, 0, 2000, FREE, inPlanet],
+
+  /* ---- host: what a page decides for the whole thing ---- */
+  '--target-3d': [1, 0, 1, SWITCH, inHost],
+  // the paints made ahead of the first flight (flight/prime): 0 none, 1 while the page is at rest, 2 whatever is moving; and the host's hold on them
+  '--rocket-prime': [1, 0, 2, FREE, inHost],
+  '--rocket-busy': [0, 0, 1, FREE, inHost],
+  // a video playing in view is waited for as long as it plays: each paint would stop it for a moment. A loop never stops, and a page that has one gets no
+  // paints ahead of its first flight; its host may say that it is waited for this long and no longer, and the paints are then made under it, further apart
+  '--rocket-prime-wait': [0, 0, 10000, FREE, inHost],
+} satisfies Record<string, Cells>;
+export type TuneName = keyof typeof FLIGHT_ROWS | keyof typeof SKY_ROWS | keyof typeof OWN_ROWS;
+
+/** The names of the three tables, by who reads them. */
+export const tuneNames = () => ({ flight: Object.keys(FLIGHT_ROWS), sky: Object.keys(SKY_ROWS), own: Object.keys(OWN_ROWS) });
+/** One row by its property's name. */
+export const tuneRow = (name: string): TuneLimits | undefined => {
+  for (const rows of [FLIGHT_ROWS, SKY_ROWS, OWN_ROWS] as Record<string, Cells>[]) {
+    if (!Object.hasOwn(rows, name)) continue;
+    const [def, min, max, hold, group] = rows[name];
+    return { name, def, min, max, hold: HOLDS[hold], group: TUNE_GROUPS[group] };
+  }
+  return undefined;
+};
+const held = (hold: number, min: number, max: number, x: number) => (hold === RANGE ? clamp(x, min, max) : hold === FLOOR ? Math.max(min, x) : hold === SWITCH ? (x >= 0.5 ? 1 : 0) : x);
+/** A value as the code takes it: held to the row's range as its `hold` says. */
+export const tuneHeld = (r: Pick<TuneLimits, 'min' | 'max' | 'hold'>, x: number) => held(HOLDS.indexOf(r.hold), r.min, r.max, x);
+/**
+ * Whether the planet has to be told of a change to this property: it reads its own values with its layout, not on a clock, so a host that sets one sends
+ * the planet's `resnapEvent` after (the pad's far size is one of them: the moons keep clear of the far pad's place by it). The flight reads its tune again every
+ * half second it is up and the star field a few times a second: those need nothing.
+ */
+export const tuneResnaps = (name: string) => /^--(target|moon)-/.test(name) || name === '--rocket-echo' || name === '--stars-pass' || name === '--stars-meteor' || name === '--rocket-pad-far';
+
+type Read = (name: string, d: number) => number;
+/** One value read through `n` (the host reads the custom property; the fallback is the shipped one) and held as its row says: the flight's, and the sky's. */
+const take = (n: Read, name: keyof typeof FLIGHT_ROWS) => { const c: Cells = FLIGHT_ROWS[name]; return held(c[3], c[1], c[2], n(name, c[0])); };
+const takeSky = (n: Read, name: keyof typeof SKY_ROWS) => { const c: Cells = SKY_ROWS[name]; return held(c[3], c[1], c[2], n(name, c[0])); };
+
+/**
+ * The shipped values of the flight's tune, under the short names the flight knows them by: the defaults of its rows, written out, so that code which
+ * needs one of them (the pad's stage, the booster's wear) carries that number and not the table.
+ */
+export const DEFAULTS = {
+  size: 24, minW: 768, stiff: 12, damp: 4.5,
+  flame: 1, cough: 1, smoke: 1,
+  grav: 1400, drag: 0.4, rcs: 1500, main: 6500,
+  fallT: 5, flipH: 240, bounce: 0,
+  idle: 30000, stay: 15000, home: 150, bottom: 150, shy: 90, dart: 1,
+  vmax: 380, ramp: 1.1, spool: 3,
+  moonClear: 22,
+  towerDelay: 600, towerDur: 520, stowDelay: 600,
+  padScale: 0.86, growT: 1100,
+  roll: 1, rollT: 800, rollDelay: 1400,
+  vapor: 1, vaporRate: 3, vaporFade: 1000,
+  dwell: 2500, countT: 800, grace: 1000, towerPre: 450,
+  band: 22, burnGap: 2.5, orbit: 1, hop: 80, brkRatio: 1.6,
+  elegance: 0.7, flipT: 850, thrRamp: 200,
+  flameDecay: 550, orbSpd: 0.9,
+  stageAt: 4000, stageUp: 225, padFar: 0.55, swell: 0.7, lean: 5,
+  cloudEdge: 24, bow: 75, atmos: 1, stageLead: 300, homePace: 100,
+  reuse: 5, nearMiss: 20, barge: 35, boosterFlip: 1, launchZoom: 1,
+  polarTurn: 1, polarClose: 0,
+  cam: 0,
+  crew: 50, alien: 0,
+  deluge: 1, frost: 1,
+  hullLight: 1,
+  finSteer: 4, stageLight: 1,
+  flameLooks: 1, cooling: 1,
+  stageGlint: 1, coolHold: 2.4, coolTint: 0.8, dodgeFlinch: 1,
+  flameHeart: 0.7, fan: 1, stern: 1,
+  birds: 15, birdSize: 1.5, relayHold: 4,
+  seaReact: 1, truckLoad: 1, seaLamp: 1.5,
+  keyline: 0.6, towerFar: 0.7,
+  flameFlick: 1, flameCore: 0.62, flameParts: 1,
+  strike: 1, glint: 5, dodge: 60,
+  gearJobs: 1, relay: 35,
+  salvage: 50, salvageMiss: 30,
+  burnDrop: 1.6, boosterFall: 0.5,
+  loss: 50, nearPass: 50, hitView: 2.5,
+  smooth: 1,
+  orbitRoll: 28, orbitReach: 35, salute: 1, puffMark: 1,
+  orbitDwell: 0.5, lapDeck: 1, lapRest: 25, lapLook: 18,
+  lapLookHold: 0.6,
   deorbit: 700,
+  smokeEdge: 0,
+  strikeRing: 0.4, wreckTone: 0.7,
+  hitLead: 2.5, actHold: 0,
+  batches: 1, opens: 2, waitJitter: 1,
+  hitSize: 6, hitInk: 1, hitWay: 1, hitPace: 2,
+  hitLines: 1, hitLineLen: 0.4, hitPale: 0.5,
+  hitHold: 8,
+  truckPace: 2, boosterTurn: 150,
+  noseLead: 1, joinKeep: 0.75,
+  burnEven: 0.7,
 };
 export type Tune = typeof DEFAULTS;
+
+/** The flight's tune, each value under the short name the flight knows it by. Written out, not built in a loop: the flight reads this object every frame. */
+const flightTune = (n: Read): Tune => ({
+  size: take(n, '--rocket-size'), minW: take(n, '--rocket-minw'), stiff: take(n, '--rocket-stiff'), damp: take(n, '--rocket-damp'),
+  flame: take(n, '--rocket-flame'), cough: take(n, '--rocket-cough'), smoke: take(n, '--rocket-smoke'),
+  grav: take(n, '--rocket-grav'), drag: take(n, '--rocket-drag'), rcs: take(n, '--rocket-rcs'), main: take(n, '--rocket-main'),
+  fallT: take(n, '--rocket-fallt'), flipH: take(n, '--rocket-fliph'), bounce: take(n, '--rocket-bounce'),
+  idle: take(n, '--rocket-idle'), stay: take(n, '--rocket-stay'), home: take(n, '--rocket-home'), bottom: take(n, '--rocket-bottom'), shy: take(n, '--rocket-shy'), dart: take(n, '--rocket-dart'),
+  vmax: take(n, '--rocket-vmax'), ramp: take(n, '--rocket-ramp'), spool: take(n, '--rocket-spool'),
+  moonClear: take(n, '--rocket-moon-clear'),
+  towerDelay: take(n, '--rocket-tower-delay'), towerDur: take(n, '--rocket-tower-dur'), stowDelay: take(n, '--rocket-stow-delay'),
+  padScale: take(n, '--rocket-pad-scale'), growT: take(n, '--rocket-grow'),
+  roll: take(n, '--rocket-roll'), rollT: take(n, '--rocket-roll-t'), rollDelay: take(n, '--rocket-roll-delay'),
+  vapor: take(n, '--rocket-vapor'), vaporRate: take(n, '--rocket-vapor-rate'), vaporFade: take(n, '--rocket-vapor-fade'),
+  dwell: take(n, '--rocket-hover-dwell'), countT: take(n, '--rocket-count-t'), grace: take(n, '--rocket-leave-grace'), towerPre: take(n, '--rocket-tower-pre'),
+  band: take(n, '--rocket-band'), burnGap: take(n, '--rocket-burn-gap'), orbit: take(n, '--rocket-orbit'), hop: take(n, '--rocket-hop'), brkRatio: take(n, '--rocket-brk-ratio'),
+  elegance: take(n, '--rocket-elegance'), flipT: take(n, '--rocket-flip-t'), thrRamp: take(n, '--rocket-thr-ramp'),
+  flameDecay: take(n, '--rocket-flame-decay'), orbSpd: take(n, '--rocket-orbit-speed'),
+  stageAt: take(n, '--rocket-stage-at'), stageUp: take(n, '--rocket-stage-up'), padFar: take(n, '--rocket-pad-far'), swell: take(n, '--rocket-swell'), lean: take(n, '--rocket-lean'),
+  cloudEdge: take(n, '--rocket-cloud-edge'), bow: take(n, '--rocket-bow'), atmos: take(n, '--rocket-atmos'), stageLead: take(n, '--rocket-stage-lead'), homePace: take(n, '--rocket-home-pace'),
+  reuse: take(n, '--rocket-reuse'), nearMiss: take(n, '--rocket-nearmiss'), barge: take(n, '--rocket-barge'), boosterFlip: take(n, '--rocket-booster-flip'), launchZoom: take(n, '--rocket-launch-zoom'),
+  polarTurn: take(n, '--rocket-polar-turn'), polarClose: take(n, '--rocket-polar-close'),
+  cam: take(n, '--rocket-cam'),
+  crew: take(n, '--rocket-crew'), alien: take(n, '--rocket-alien'),
+  deluge: take(n, '--rocket-deluge'), frost: take(n, '--rocket-frost'),
+  hullLight: take(n, '--rocket-hull-light'),
+  finSteer: take(n, '--rocket-fin-steer'), stageLight: take(n, '--rocket-stage-light'),
+  flameLooks: take(n, '--rocket-flame-looks'), cooling: take(n, '--rocket-cooling'),
+  stageGlint: take(n, '--rocket-stage-glint'), coolHold: take(n, '--rocket-cooling-hold'), coolTint: take(n, '--rocket-cooling-tint'), dodgeFlinch: take(n, '--rocket-dodge-flinch'),
+  flameHeart: take(n, '--rocket-flame-heart'), fan: take(n, '--rocket-fan'), stern: take(n, '--rocket-stern'),
+  birds: take(n, '--rocket-birds'), birdSize: take(n, '--rocket-bird-size'), relayHold: take(n, '--rocket-relay-hold'),
+  seaReact: take(n, '--rocket-sea-react'), truckLoad: take(n, '--rocket-truck-load'), seaLamp: take(n, '--rocket-sea-lamp'),
+  keyline: take(n, '--rocket-keyline'), towerFar: take(n, '--rocket-tower-far'),
+  flameFlick: take(n, '--rocket-flame-flick'), flameCore: take(n, '--rocket-flame-core'), flameParts: take(n, '--rocket-flame-parts'),
+  strike: take(n, '--rocket-strike'), glint: take(n, '--rocket-glint'), dodge: take(n, '--rocket-dodge'),
+  gearJobs: take(n, '--rocket-gear-jobs'), relay: take(n, '--rocket-relay'),
+  salvage: take(n, '--rocket-salvage'), salvageMiss: take(n, '--rocket-salvage-miss'),
+  burnDrop: take(n, '--rocket-burn-drop'), boosterFall: take(n, '--rocket-booster-fall'),
+  loss: take(n, '--rocket-loss'), nearPass: take(n, '--rocket-near-pass'), hitView: take(n, '--rocket-hit-view'),
+  smooth: take(n, '--rocket-smooth'),
+  orbitRoll: take(n, '--rocket-orbit-roll'), orbitReach: take(n, '--rocket-orbit-reach'), salute: take(n, '--rocket-salute'), puffMark: take(n, '--rocket-puff-mark'),
+  orbitDwell: take(n, '--rocket-orbit-dwell'), lapDeck: take(n, '--rocket-lap-deck'), lapRest: take(n, '--rocket-lap-rest'), lapLook: take(n, '--rocket-lap-look'),
+  lapLookHold: take(n, '--rocket-lap-look-hold'),
+  deorbit: take(n, '--rocket-deorbit'),
+  smokeEdge: take(n, '--rocket-smoke-edge'),
+  strikeRing: take(n, '--rocket-strike-ring'), wreckTone: take(n, '--rocket-wreck-tone'),
+  hitLead: take(n, '--rocket-hit-lead'), actHold: take(n, '--rocket-act-hold'),
+  batches: take(n, '--rocket-batches'), opens: take(n, '--rocket-opens'), waitJitter: take(n, '--rocket-wait-jitter'),
+  hitSize: take(n, '--rocket-hit-size'), hitInk: take(n, '--rocket-hit-ink'), hitWay: take(n, '--rocket-hit-way'), hitPace: take(n, '--rocket-hit-pace'),
+  hitLines: take(n, '--rocket-hit-lines'), hitLineLen: take(n, '--rocket-hit-line-len'), hitPale: take(n, '--rocket-hit-pale'),
+  hitHold: take(n, '--rocket-hit-hold'),
+  truckPace: take(n, '--rocket-truck-pace'), boosterTurn: take(n, '--rocket-booster-turn'),
+  noseLead: take(n, '--rocket-nose-lead'), joinKeep: take(n, '--rocket-join-keep'),
+  burnEven: take(n, '--rocket-burn-even'),
+});
+
+/**
+ * How the wreckage, the first strike's ring and a piece that comes for the ship are drawn, as last read below: sats3d is handed a swarm by code that does not
+ * know the tune, so it reads them here. `lines`, `lineLen`, `pale`: that piece's motion lines and the paler pieces beside its way (core/motionLines).
+ * Until the first read they are the shipped values (DEFAULTS' wreckTone, strikeRing, hitInk, hitLines, hitLineLen, hitPale), written out as those are.
+ */
+export const debrisLook = { tone: 0.7, ring: 0.4, hitInk: 1, lines: 1, lineLen: 0.4, pale: 0.5 };
 
 /** Where the tune is read into: the values themselves and the 3D flier's switches. */
 export type Tuned = { tune: Tune; r3dCfg: number; r3dBankCfg: number; r3dDepthCfg: number; r3dScaleCfg: number; r3dPark: number; r3dFloor: number; r3dFadeCfg: number };
 
 /** Read every value through `n` (the host reads the custom property; the fallback is the shipped one). */
-export function readTune(n: (name: string, d: number) => number, world: Tuned) {
-  const D = DEFAULTS;
-  world.tune = {
-    size: n('--rocket-size', D.size), minW: n('--rocket-minw', D.minW), stiff: n('--rocket-stiff', D.stiff), damp: n('--rocket-damp', D.damp),
-    flame: n('--rocket-flame', D.flame), cough: n('--rocket-cough', D.cough), smoke: n('--rocket-smoke', D.smoke),
-    grav: n('--rocket-grav', D.grav), drag: n('--rocket-drag', D.drag), rcs: n('--rocket-rcs', D.rcs), main: n('--rocket-main', D.main),
-    fallT: n('--rocket-fallt', D.fallT), flipH: n('--rocket-fliph', D.flipH), bounce: n('--rocket-bounce', D.bounce),
-    idle: n('--rocket-idle', D.idle), stay: n('--rocket-stay', D.stay), home: n('--rocket-home', D.home), bottom: n('--rocket-bottom', D.bottom), shy: n('--rocket-shy', D.shy), dart: n('--rocket-dart', D.dart),
-    vmax: n('--rocket-vmax', D.vmax), ramp: n('--rocket-ramp', D.ramp), spool: n('--rocket-spool', D.spool),
-    moonClear: Math.max(0, n('--rocket-moon-clear', D.moonClear)),
-    towerDelay: n('--rocket-tower-delay', D.towerDelay), towerDur: n('--rocket-tower-dur', D.towerDur), stowDelay: n('--rocket-stow-delay', D.stowDelay),
-    padScale: clamp(n('--rocket-pad-scale', D.padScale), 0.3, 1), growT: n('--rocket-grow', D.growT),
-    roll: n('--rocket-roll', D.roll), rollT: n('--rocket-roll-t', D.rollT), rollDelay: n('--rocket-roll-delay', D.rollDelay),
-    vapor: n('--rocket-vapor', D.vapor), vaporRate: n('--rocket-vapor-rate', D.vaporRate), vaporFade: n('--rocket-vapor-fade', D.vaporFade),
-    dwell: n('--rocket-hover-dwell', D.dwell), countT: Math.max(100, n('--rocket-count-t', D.countT)), grace: n('--rocket-leave-grace', D.grace), towerPre: Math.max(0, n('--rocket-tower-pre', D.towerPre)),
-    band: Math.max(4, n('--rocket-band', D.band)), burnGap: Math.max(0.2, n('--rocket-burn-gap', D.burnGap)), orbit: Math.max(0, n('--rocket-orbit', D.orbit)), hop: Math.max(0, n('--rocket-hop', D.hop)), brkRatio: clamp(n('--rocket-brk-ratio', D.brkRatio), 1, 4),
-    elegance: clamp(n('--rocket-elegance', D.elegance), 0, 1), flipT: clamp(n('--rocket-flip-t', D.flipT), 150, 2000), thrRamp: clamp(n('--rocket-thr-ramp', D.thrRamp), 10, 600),
-    flameDecay: clamp(n('--rocket-flame-decay', D.flameDecay), 0, 1500), orbSpd: clamp(n('--rocket-orbit-speed', D.orbSpd), 0.1, 3),
-    stageAt: clamp(n('--rocket-stage-at', D.stageAt), 400, 8000), stageUp: clamp(n('--rocket-stage-up', D.stageUp), 60, 600), padFar: clamp(n('--rocket-pad-far', D.padFar), 0.4, 1), swell: clamp(n('--rocket-swell', D.swell), 0, 1.2), lean: clamp(n('--rocket-lean', D.lean), 0, 25), cloudEdge: clamp(n('--rocket-cloud-edge', D.cloudEdge), 0, 120), bow: clamp(n('--rocket-bow', D.bow), 0, 140), atmos: clamp(n('--rocket-atmos', D.atmos), 0, 2), stageLead: clamp(n('--rocket-stage-lead', D.stageLead), 0, 600), homePace: clamp(n('--rocket-home-pace', D.homePace), 50, 200),
-    reuse: clamp(n('--rocket-reuse', D.reuse), 0, 8), nearMiss: clamp(n('--rocket-nearmiss', D.nearMiss), 0, 100), barge: clamp(n('--rocket-barge', D.barge), 0, 100), boosterFlip: n('--rocket-booster-flip', D.boosterFlip), launchZoom: clamp(n('--rocket-launch-zoom', D.launchZoom), 1, 3),
-    polarTurn: clamp(n('--rocket-polar-turn', D.polarTurn), 0, 1.3), polarClose: n('--rocket-polar-close', D.polarClose) >= 0.5 ? 1 : 0,
-    cam: n('--rocket-cam', D.cam),
-    crew: clamp(n('--rocket-crew', D.crew), 0, 100), alien: clamp(n('--rocket-alien', D.alien), 0, 100),
-    deluge: clamp(n('--rocket-deluge', D.deluge), 0, 2), frost: clamp(n('--rocket-frost', D.frost), 0, 2),
-    hullLight: clamp(n('--rocket-hull-light', D.hullLight), 0, 2),
-    finSteer: clamp(n('--rocket-fin-steer', D.finSteer), 0, 6), stageLight: clamp(n('--rocket-stage-light', D.stageLight), 0, 1),
-    flameLooks: clamp(n('--rocket-flame-looks', D.flameLooks), 0, 1), cooling: clamp(n('--rocket-cooling', D.cooling), 0, 1.5),
-    stageGlint: clamp(n('--rocket-stage-glint', D.stageGlint), 0, 2), coolHold: clamp(n('--rocket-cooling-hold', D.coolHold), 0.5, 5), coolTint: clamp(n('--rocket-cooling-tint', D.coolTint), 0, 1), dodgeFlinch: clamp(n('--rocket-dodge-flinch', D.dodgeFlinch), 0, 1),
-    flameHeart: clamp(n('--rocket-flame-heart', D.flameHeart), 0, 1), fan: clamp(n('--rocket-fan', D.fan), 0, 2), stern: clamp(n('--rocket-stern', D.stern), 0, 1),
-    birds: clamp(n('--rocket-birds', D.birds), 0, 100), birdSize: clamp(n('--rocket-bird-size', D.birdSize), 0.5, 2.5), relayHold: clamp(n('--rocket-relay-hold', D.relayHold), 1, 6),
-    // (the sea and the pad's stage have no `world`: each reads its own when it starts, flight/sea and stage/padStage)
-    seaReact: clamp(n('--rocket-sea-react', D.seaReact), 0, 2), truckLoad: clamp(n('--rocket-truck-load', D.truckLoad), 0, 1.2), seaLamp: clamp(n('--rocket-sea-lamp', D.seaLamp), 0.5, 2.5),
-    keyline: clamp(n('--rocket-keyline', D.keyline), 0, 1), towerFar: clamp(n('--rocket-tower-far', D.towerFar), 0, 1),
-    flameFlick: clamp(n('--rocket-flame-flick', D.flameFlick), 0, 4), flameCore: clamp(n('--rocket-flame-core', D.flameCore), 0.15, 0.95), flameParts: clamp(n('--rocket-flame-parts', D.flameParts), 0, 3),
-    strike: clamp(n('--rocket-strike', D.strike), 0, 2), glint: clamp(n('--rocket-glint', D.glint), 0, 50), dodge: clamp(n('--rocket-dodge', D.dodge), 0, 100),
-    gearJobs: n('--rocket-gear-jobs', D.gearJobs) >= 0.5 ? 1 : 0, relay: clamp(n('--rocket-relay', D.relay), 0, 100),
-    salvage: clamp(n('--rocket-salvage', D.salvage), 0, 100), salvageMiss: clamp(n('--rocket-salvage-miss', D.salvageMiss), 0, 100),
-    burnDrop: clamp(n('--rocket-burn-drop', D.burnDrop), 1, 3), boosterFall: clamp(n('--rocket-booster-fall', D.boosterFall), 0, 1),
-    loss: clamp(n('--rocket-loss', D.loss), 0, 100), nearPass: clamp(n('--rocket-near-pass', D.nearPass), 0, 100), hitView: clamp(n('--rocket-hit-view', D.hitView), 0, 5),
-    smooth: n('--rocket-smooth', D.smooth) >= 0.5 ? 1 : 0,
-    orbitRoll: clamp(n('--rocket-orbit-roll', D.orbitRoll), 0, 40), orbitReach: clamp(n('--rocket-orbit-reach', D.orbitReach), 0, LAP_MOST), salute: n('--rocket-salute', D.salute) >= 0.5 ? 1 : 0, puffMark: clamp(n('--rocket-puff-mark', D.puffMark), 0, 1.5),
-    deorbit: clamp(n('--rocket-deorbit', D.deorbit), 0, 2000),
-  };
+export function readTune(n: Read, world: Tuned) {
+  world.tune = flightTune(n);
   looks.flame = world.tune.flameLooks; looks.cooling = world.tune.cooling; looks.coolHold = world.tune.coolHold; looks.coolTint = world.tune.coolTint; looks.keyline = world.tune.keyline;
   engineEnd.heart = world.tune.flameHeart; engineEnd.stern = world.tune.stern;
-  // (the booster's path has no `world`: core/boosterPath reads its fall from here)
-  fallLook.gather = world.tune.boosterFall;
-  world.r3dCfg = n('--rocket-3d', 1); world.r3dBankCfg = n('--rocket-3d-bank', 1); world.r3dDepthCfg = n('--rocket-3d-depth', 1);
-  world.r3dScaleCfg = n('--rocket-3d-scale', 1); world.r3dPark = clamp(n('--rocket-3d-park', 0.55), 0, 1); world.r3dFloor = clamp(n('--rocket-3d-floor', 12), 4, 30); world.r3dFadeCfg = n('--rocket-3d-fade', 0);
+  // (the booster's path has no `world`: core/boosterPath reads its fall and its turns from here)
+  fallLook.gather = world.tune.boosterFall; turnLook.rate = world.tune.boosterTurn;
+  debrisLook.tone = world.tune.wreckTone; debrisLook.ring = world.tune.strikeRing; debrisLook.hitInk = world.tune.hitInk;
+  debrisLook.lines = world.tune.hitLines; debrisLook.lineLen = world.tune.hitLineLen; debrisLook.pale = world.tune.hitPale;
+  world.r3dCfg = take(n, '--rocket-3d'); world.r3dBankCfg = take(n, '--rocket-3d-bank'); world.r3dDepthCfg = take(n, '--rocket-3d-depth');
+  world.r3dScaleCfg = take(n, '--rocket-3d-scale'); world.r3dPark = take(n, '--rocket-3d-park'); world.r3dFloor = take(n, '--rocket-3d-floor'); world.r3dFadeCfg = take(n, '--rocket-3d-fade');
 }
 
 /**
@@ -155,12 +577,39 @@ export function readTune(n: (name: string, d: number) => number, world: Tuned) {
 export const SKY = { day: 1, moonShadow: 1, echo: 1, starPass: 1, meteor: 20 };
 export type Sky = typeof SKY;
 /** Read them through `n` into `out` (no new object: the readers ask a few times a second). */
-export function readSky(n: (name: string, d: number) => number, out: Sky) {
-  out.day = clamp(n('--target-day', SKY.day), 0, 1);
-  out.moonShadow = clamp(n('--target-moon-shadow', SKY.moonShadow), 0, 1.25);
-  out.echo = clamp(n('--rocket-echo', SKY.echo), 0, 1);
-  out.starPass = clamp(n('--stars-pass', SKY.starPass), 0, 1);
-  out.meteor = clamp(n('--stars-meteor', SKY.meteor), 0, 100);
+export function readSky(n: Read, out: Sky) {
+  out.day = takeSky(n, '--target-day');
+  out.moonShadow = takeSky(n, '--target-moon-shadow');
+  out.echo = takeSky(n, '--rocket-echo');
+  out.starPass = takeSky(n, '--stars-pass');
+  out.meteor = takeSky(n, '--stars-meteor');
+  return out;
+}
+
+/**
+ * The planet where its night is widest, the two ends of a page, each a custom property on :root that a host may set, 0 = as it was: the flat half-tone step
+ * the planet's day ends in, where it used to end in one crisp line (--target-day-edge, 0 to 1: how wide the step is), how far the moons' night side is
+ * taken back from ink, so that the ship is the one near-black shape beside the planet (--target-moon-night, 0 to 1), and how much of the far pad's place
+ * over the corner button the moons' orbits keep clear of (--target-pad-keep; 1: all of it, 0: the button alone).
+ */
+export const PAGE_END = { dayEdge: 0.6, moonNight: 0.6, padKeep: 1 };
+export type PageEnd = typeof PAGE_END;
+/** Read them through `n` into `out` (no new object). */
+export function readPageEnd(n: Read, out: PageEnd) {
+  out.dayEdge = takeSky(n, '--target-day-edge');
+  out.moonNight = takeSky(n, '--target-moon-night');
+  out.padKeep = takeSky(n, '--target-pad-keep');
+  return out;
+}
+/**
+ * The far pad's place, into `out` (window px): the box over the corner button `button` in which the pad, its tower and a booster in its arms stand while they
+ * are seen from far off. The pad goes away to the right of its axis, the button's middle, and its foot stays at the button's top edge (core/view padShift), so
+ * the box runs from the button's middle to its right end; `room` is the height the stand takes over the button at home and `far` the size it is seen at from
+ * high up (--rocket-pad-far), so far off it is `far` times `room` tall. `keep` is how much of that height is asked for (0: none, the box is the button's top edge).
+ */
+export function farPadPlace(button: { l: number; t: number; r: number }, room: number, far: number, keep: number, out: { l: number; t: number; r: number; b: number }) {
+  out.l = (button.l + button.r) / 2; out.r = button.r; out.b = button.t;
+  out.t = button.t - Math.max(0, keep) * Math.max(0, far * room);
   return out;
 }
 
@@ -243,8 +692,9 @@ export function planetFor(pathname: string, n = WORLDS.length): number {
  * `--target-world` (hold one world, by its number from 0, on every page whatever the first says; unset or below 0: none held).
  */
 export const WORLD_SET = { on: 0, pin: -1 };
-export function readWorlds(n: (name: string, d: number) => number, out: typeof WORLD_SET) {
-  out.on = n('--target-worlds', WORLD_SET.on) >= 0.5 ? 1 : 0;
+export function readWorlds(n: Read, out: typeof WORLD_SET) {
+  out.on = takeSky(n, '--target-worlds');
+  // (a number between two worlds is the nearer one, and the last world for any number past it: the row's max is that last world's number)
   const pin = n('--target-world', WORLD_SET.pin);
   out.pin = pin > -0.5 ? Math.min(WORLDS.length - 1, Math.round(pin)) : -1;
   return out;

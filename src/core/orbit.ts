@@ -166,6 +166,32 @@ export function orbitStart(o: Orbit, ship: { x: number; y: number; vx: number; v
   if (v > top) { o.cvx *= top / v; o.cvy *= top / v; }
 }
 
+/**
+ * Back into orbit from a way home that was called off (a scroll relit the engine). The arrival from the climb (orbitStart) is for a ship that comes in at speed:
+ * a first lap at several times the slow pace, braked tail first. This one comes from a fall and has nothing to brake, so it goes round at the slow pace from
+ * its first step, as a ship that has made its two braking passes does. `kept`: it was going round when it was called home, and it goes back to the orbit it
+ * left, as that lies and where on it it was; with none to go back to (called home before it had one) it gets a first orbit, at the join. The orbit starts out
+ * where the ship is and is drawn to its planet at (x, y) as an orbit that a scroll left behind is (orbitMove), so the ship flies back at its own pace. And what
+ * the ship is seen to do has no step: the orbit is given the speed that, with the ship's own share of its way round (none, where it is held on an orbit still
+ * far from its planet), is the speed the ship has. Of that no more than `top`, as for any orbit.
+ */
+export function orbitRejoin(o: Orbit, ship: { x: number; y: number; vx: number; vy: number }, x: number, y: number, r: number, top = Number.POSITIVE_INFINITY, kept = true) {
+  if (!kept) Object.assign(o, createOrbit());
+  // (a turn up over the poles it was called home out of is let go of, as the call lets go of it)
+  Object.assign(o, {
+    on: true, pass: Math.max(o.pass, 2), cue: 2, pace: 1, came: 1, flip: 0, tail: 0, beat: 0, burn: 0, thrust: 0, age: 0, hurry: false, hf: 1, held: 0, tug: 0, quick: 1,
+    asked: 0, room: Number.POSITIVE_INFINITY, turn: o.turn === 2 ? 3 : o.turn === 1 ? 0 : o.turn, dir: heading(ship.vx, ship.vy),
+  });
+  o.next = Math.max(o.next, o.pass + 1);
+  const at = orbitPoint(o, r);
+  o.cx = ship.x - at.x; o.cy = ship.y - at.y; o.z = at.z;
+  o.lag = smooth(clamp(Math.hypot(x - o.cx, y - o.cy) / Math.max(NEAR_BY, r) - 1, 0, 1));
+  const p = orbitPoint(o, r, 1, at, 1 - o.lag), g = 1 - o.lag * (1 - smooth(clamp((p.x / r + 0.35) / 0.6, 0, 1)));
+  o.cvx = ship.vx - p.vx * g; o.cvy = ship.vy - p.vy * g;
+  const v = Math.hypot(o.cvx, o.cvy);
+  if (v > top) { o.cvx *= top / v; o.cvy *= top / v; }
+}
+
 const here = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, w: 0 }, then = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, w: 0 };
 /**
  * How much of its way round the ship takes, 0 to 1, going `at` on an orbit that moves no faster than `top`. Where the orbit is still far from its planet the
@@ -272,6 +298,12 @@ export function orbitMove(o: Orbit, h: number, x: number, y: number, r: number, 
 
 /** Down to its slow pace and nose first, with no call home: there is time now for what it unfolds, and for a visitor. */
 export const orbitSettled = (o: Orbit) => o.on && o.pace === 1 && o.flip === 0 && !o.hurry && o.pass >= 2;
+/**
+ * The engine dark, and to stay so for `need` s: a move the hull makes on a quiet lap begins only then, or the engine would light off the way the nose points in
+ * the middle of it. A change of orbit is made at the mark, when the count of passes has come to `next`: with none due at the mark ahead there is the lap, and with
+ * one due there is the time to that mark (`lap`, the shortest a lap is, less `since`, both s: how long ago the ship last went up at the mark).
+ */
+export const orbitCalm = (o: Orbit, since: number, need: number, lap: number) => o.thrust === 0 && o.burn === 0 && (o.pass + 1 < o.next || lap - since >= need);
 /** A pull on it from outside: `tug` below 0 holds it back, above 0 is the dash it gets away with (it lights its engine), 0 lets it be. */
 export function orbitTug(o: Orbit, tug: number) { o.tug = tug; if (tug > 0) o.burn = Math.max(o.burn, BURN); }
 /** The turn up over the poles is being made, or announced: nothing else should start. */
@@ -285,7 +317,7 @@ export const QUIET_MS = 90000;
 export const orbitQuiet = (last: number, now: number, quiet = QUIET_MS) => last < 0 || now - last >= quiet;
 /**
  * Which of the two a flight opens with. Left to their own timing the turn would always come first and a flight nobody keeps up would end before the satellites,
- * so they take turns, flight by flight: the satellites on the first flight of a visit, the turn on the next, and so on (the new stack after a lost ship flies
+ * so they take turns, flight by flight: the satellites on the first flight of a visit (or what `firstOpens` has it open with), the turn on the next, and so on (the new stack after a lost ship flies
  * the next flight). `last`: what the flight before opened with (null: there was none). `forced` (dev checks): what this one opens with whatever its turn; the
  * flights after it carry on from that.
  */
@@ -304,6 +336,44 @@ export const turnWaits = (opens: Opens | null, asked: boolean, can: boolean) => 
  */
 export const SATS_WAIT = 40000, SATS_WAIT_LATER = 90000;
 export const satsWait = (opens: Opens | null, flight: number) => (opens === 'sats' || flight <= 1 ? SATS_WAIT : SATS_WAIT_LATER);
+/**
+ * What the first flight of a page load opens with (--rocket-opens, `by`), told from what the page has anyway and nothing kept from one load to the next:
+ * 0, the satellites on every load, as it was; 1, by the calendar day (`day`: a whole number that goes up by one each day, the reader's own days): the
+ * satellites one day and the turn up over the poles the next; 2, by the page (`page`: a whole number that is the page's own, core/tune planetFor's hash of
+ * its path): the same page always opens the same way, the front page with the satellites. The flights after it take turns as they did (orbitOpens).
+ */
+export const firstOpens = (by: number, day: number, page: number): Opens => (Math.abs(Math.round(by >= 1.5 ? page : by >= 0.5 ? day : 0)) % 2 ? 'turn' : 'sats');
+/**
+ * How long the ship is parked in its orbit before its own gear first comes out, s: as it always was, and the longest a flight may draw (--rocket-wait-jitter).
+ * A flight that opens with its satellites draws no longer than GEAR_WAIT_SATS: its gear must be in again before they come due (SATS_WAIT into the slow orbit,
+ * and the gear's longest turn is some 27 s), or the hatch would come late on a flight nobody keeps up, and might not come before it is called home.
+ */
+export const GEAR_WAIT = 2.4, GEAR_WAIT_MOST = 12, GEAR_WAIT_SATS = 8;
+/**
+ * What a flight is dealt at its liftoff: which of the two it opens with, and how long its own gear waits before it first comes out, so that the same seconds
+ * do not come round on every flight. `last`, `forced`: as for orbitOpens; `first`: what the first flight of the page load opens with (firstOpens). `jitter`
+ * (--rocket-wait-jitter, 0 to 1): how far the wait may go from GEAR_WAIT toward the longest (0: it is GEAR_WAIT on every flight, as it was), and `u`: the
+ * flight's draw, 0 to 1. The satellites' own waits (SATS_WAIT, SATS_WAIT_LATER) and the quiet stretch are not drawn: they stand as they are.
+ */
+export const flightDeal = (last: Opens | null, forced: Opens | null, first: Opens, jitter: number, u: number) => {
+  const opens = forced ?? (last === null ? first : orbitOpens(last));
+  return { opens, gear: lerp(GEAR_WAIT, opens === 'sats' ? GEAR_WAIT_SATS : GEAR_WAIT_MOST, clamp(jitter, 0, 1) * clamp(u, 0, 1)) };
+};
+/**
+ * The wait a flight was dealt for its first gear, s (0: none was dealt, and the gear's own dwell stands). flight/sats writes it at each liftoff; the gear
+ * (rocketParts3d) reads it, and clears it once its first turn of the flight has begun: the turns after that come as they always did.
+ */
+export const gearFirst = { s: 0 };
+/**
+ * A long stay's second chapter: whether one more batch of satellites may be let out on this flight. `most` (--rocket-batches): how many batches a flight may
+ * have (1: only its first, as it was; never more than BATCHES_MOST). Only after a first batch (`had`: how many this flight has had), only into an empty orbit
+ * (`out`: what is still round the planet, satellites, pieces and rocks together), and only when the quiet stretch has run out since anything last went on
+ * there (`last`, on the clock of `now`: the satellites and what came of them, a job of the gear's with them, or the turn up over the poles). So two batches
+ * are never out at once, a batch follows the last act by a minute and a half at the least, and what is round the planet is never there for good.
+ */
+export const BATCHES_MOST = 3;
+export const mayEncore = (most: number, had: number, out: number, last: number, now: number, quiet = QUIET_MS) =>
+  had >= 1 && had < Math.min(most, BATCHES_MOST) && out === 0 && last >= 0 && now - last >= quiet;
 /** Dev checks: back to the halfway orbit, to turn up over the poles again (announced) once it lies there. False where it has not settled into its orbit. */
 export function orbitTurnAgain(o: Orbit) {
   if (!orbitSettled(o)) return false;

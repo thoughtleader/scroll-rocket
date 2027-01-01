@@ -14,6 +14,7 @@ import { clamp, lerp, smooth } from '../core/math';
 import { mayLaunch } from '../core/pad';
 import { PLUME, delugeOn, plumeGap } from '../core/scene';
 import { CLOUD_SWEEP, cloudsLeft, seen, type View } from '../core/view';
+import { orGrounded } from '../grounded';
 import type { Rig } from './rig';
 
 /** The strip, px: how far left of the pad it goes, and how far above it. */
@@ -99,6 +100,35 @@ const SIDE = 26;
 const MOST = 210, WET = 72, HEADS = 4;
 /** The pulses: seconds after ignition for those on the pad, and the share of the climb to the parting at which each of the rest leaves the rocket. */
 const THUMPS = [0.2, 0.9, 1.7], BOOMS = [0.3, 0.5];
+/**
+ * The smoke's edge, by the tune's `smokeEdge` (0 to 1; at 0 smoke wears the clouds' soft stamp and nothing here is done). A puff is a round of shade with a
+ * pale top over it: with an edge, the shade is stamped from a set of its own that stays solid further out (`mid`, `rim`: how far out its two inner stops
+ * have moved at 1), and the pale top stays soft, so a bank of smoke has an outline and no hard pale rounds inside it. `first`, `last`: the shades of that
+ * set the smoke's shade can take (in 25ths of the way from paper to ink), each made ahead while nothing moves. `vary`: by how much the pale top of one puff
+ * differs from the next one's in size and in place, at 1. `bare`: the share of puffs that have no pale top (wholly bare from a strength of a half up).
+ * `hang`: how much of what still hangs over the pad is taken away once the pad is as small as it gets, and `from`: the share of the pad's way there at
+ * which that begins (the last smoke is made a little before).
+ */
+const EDGE = { mid: 0.3, rim: 0.15, first: 3, last: 13, vary: 0.5, bare: 1 / 3, hang: 0.5, from: 0.5 } as const;
+/** Where the two inner stops of a puff's stamp are (of its radius) at a strength of the smoke's edge: the clouds' own at 0. */
+export const smokeStops = (edge: number): [number, number] => [0.5 + EDGE.mid * edge, 0.78 + EDGE.rim * edge];
+/**
+ * A number of a puff's own, 0 to 1, the same for as long as it lasts: from two things chance gave it when it was made (how long it lasts, its shade), so
+ * nothing more is kept for it and no more chance is drawn. `n` picks one of several that do not go together.
+ */
+export const puffOwn = (life: number, tone: number, n: number) => { const v = Math.sin(life * 127.1 + tone * 311.7 + n * 74.7) * 43758.5453; return v - Math.floor(v); };
+/** How big a puff's pale top is against the usual, or how far from its middle (`own` 0 to 1, the puff's own): up to `vary` either way at a strength of 1, none at 0. */
+export const topVary = (own: number, edge: number) => 1 + EDGE.vary * edge * (2 * own - 1);
+/** How much of a puff's pale top is drawn: one puff in three loses it as the strength goes to a half, so the tops do not line up like beads. */
+export const topLeft = (own: number, edge: number) => (own < EDGE.bare ? 1 - Math.min(1, 2 * edge) : 1);
+/**
+ * How much of the smoke that still hangs there is left as the pad falls away: `far` is the pad's size now, `padFar` its smallest. All of it until the stack
+ * has gone, then less with the pad's size, so that what is left behind does not stand as big dark rounds beside a small tower. All of it at a strength of 0.
+ */
+export const smokeHang = (far: number, padFar: number, edge: number) => {
+  const away = padFar < 1 ? clamp((1 - far) / (1 - padFar), 0, 1) : 0;
+  return 1 - EDGE.hang * Math.min(1, 2 * edge) * smooth(clamp((away - EDGE.from) / (1 - EDGE.from), 0, 1));
+};
 
 /**
  * A puff of smoke, at the pad's own size. `side` is the bank it belongs to (-1 left, 1 right; 0: the column under the flame, which the channel
@@ -173,24 +203,33 @@ export function createAtmos(r: Rig) {
     probe.fillStyle = css; probe.fillRect(0, 0, 1, 1);
     return Array.from(probe.getImageData(0, 0, 1, 1).data.slice(0, 3));
   };
-  /** A soft round puff per shade (0 paper to 1 ink), drawn once and stamped: solid in the middle, gone at its edge. */
+  /** A soft round puff per shade (0 paper to 1 ink), drawn once and stamped: solid in the middle, gone at its edge. `mid` and `rim`: where its two inner stops are. */
   const puffs = new Map<number, HTMLCanvasElement>();
-  const puff = (shade: number) => {
-    const k = Math.round(shade * 25) / 25, had = puffs.get(k);
+  const disc = (into: Map<number, HTMLCanvasElement>, shade: number, mid: number, rim: number) => {
+    const k = Math.round(shade * 25) / 25, had = into.get(k);
     if (had) return had;
     const c = document.createElement('canvas'); c.width = c.height = 96;
     const x = c.getContext('2d');
     if (x) {
       const gr = x.createRadialGradient(48, 48, 0, 48, 48, 48);
-      gr.addColorStop(0, tone(k, 1)); gr.addColorStop(0.5, tone(k, 0.86)); gr.addColorStop(0.78, tone(k, 0.34)); gr.addColorStop(1, tone(k, 0));
+      gr.addColorStop(0, tone(k, 1)); gr.addColorStop(mid, tone(k, 0.86)); gr.addColorStop(rim, tone(k, 0.34)); gr.addColorStop(1, tone(k, 0));
       x.fillStyle = gr; x.fillRect(0, 0, 96, 96);
     }
-    puffs.set(k, c);
+    into.set(k, c);
     return c;
   };
-  const stamp = (shade: number, a: number, x: number, y: number, rx: number, ry = rx) => {
+  const puff = (shade: number) => disc(puffs, shade, 0.5, 0.78);
+  /**
+   * The stamps for the shade of a puff of smoke, solid further out by the tune's `smokeEdge` (`firmAt`: the strength they are made for; `firmStops`: their
+   * two stops; `firmNext`: the next shade to make ahead). The clouds, the water and the smoke's pale tops wear `puff` whatever the strength, and at 0 so does
+   * the smoke's shade.
+   */
+  const firms = new Map<number, HTMLCanvasElement>();
+  let firmAt = 0, firmStops = smokeStops(0), firmNext: number = EDGE.first;
+  const firm = (shade: number) => (firmAt > 0 ? disc(firms, shade, firmStops[0], firmStops[1]) : puff(shade));
+  const stamp = (shade: number, a: number, x: number, y: number, rx: number, ry = rx, of = puff) => {
     if (!g || a < 0.004) return;
-    g.globalAlpha = Math.min(1, a); g.drawImage(puff(shade), x - rx, y - ry, rx * 2, ry * 2);
+    g.globalAlpha = Math.min(1, a); g.drawImage(of(shade), x - rx, y - ry, rx * 2, ry * 2);
   };
   /** Ink over paper at a strength, as a solid colour (under 0: whiter than the paper). */
   const tone = (k: number, a: number) => `rgba(${ink.map((v, i) => clamp(Math.round(lerp(paper[i], v, k)), 0, 255)).join(',')},${a.toFixed(3)})`;
@@ -202,7 +241,7 @@ export function createAtmos(r: Rig) {
       layerEl.prepend(canvas); g = canvas.getContext('2d');
       const cs = getComputedStyle(r.docEl);
       ink = rgb(cs.getPropertyValue('--ink') || '#1c1b19', ink); paper = rgb(cs.getPropertyValue('--paper') || '#fcfbf7', paper);
-      puffs.clear(); inkCss = tone(1, 1);
+      puffs.clear(); firms.clear(); firmNext = EDGE.first; inkCss = tone(1, 1);
       // (water is the brightest thing here: whiter than a light page; on a dark one it is the ink's side that is bright)
       const day = paper[0] + paper[1] + paper[2] > ink[0] + ink[1] + ink[2];
       white = day ? -0.04 : 0.84; haze = day ? 0.24 : 0.5;
@@ -347,6 +386,9 @@ export function createAtmos(r: Rig) {
     age += dt; swell += dt;
     if (canvas && zoomed !== world.zoom) { zoomed = world.zoom; canvas.style.transformOrigin = `${(world.dims.pad.x - left).toFixed(1)}px ${(geo.artY(29.56) - top).toFixed(1)}px`; canvas.style.scale = zoomed === 1 ? '' : zoomed.toFixed(4); }
     const k = world.tune.atmos, pad = world.dims.pad, foot = geo.artY(29.56), home = ship.phase === 'pad', stacked = seq.s.stacked && ship.phase === 'chase';
+    // (the smoke's own stamps are for one strength of its edge: at another they are made again)
+    const firmer = world.tune.smokeEdge;
+    if (firmer !== firmAt) { firmAt = firmer; firmStops = smokeStops(firmer); firms.clear(); firmNext = EDGE.first; }
     rimX = pad.x + (world.dims.cw - pad.x) / Math.max(1, world.zoom); rimOver = world.tune.cloudEdge;
     // where the sky is seen from: the ship in flight; at home its seat on the pad, come to gently from wherever the arms caught it
     eye = home && eye === eye ? eye + (geo.parkY() - eye) * (1 - Math.exp(-dt / 0.7)) : home ? geo.parkY() : ship.y;
@@ -524,6 +566,8 @@ export function createAtmos(r: Rig) {
     nS = kept;
     // (the flame lights what is near it: paler, and from the flame's side)
     const glow = stacked ? smooth(clamp(age / 0.6, 0, 1)) : 0, bells = Math.max(0, up) / f, brink = world.dims.pill.ok ? world.dims.pill.l + OFF_EDGE.lead : -1e9;
+    // (with an edge to it: what the stack has left behind thins as the pad falls away; each puff's shade is stamped firm, and its pale top is its own, in size, in place, or not there)
+    const hang = smokeHang(f, world.tune.padFar, firmer);
     for (let i = 0; i < nS; i++) {
       const b = smoke[i], q = b.t / b.life, Rp = lerp(b.r0, b.r1, 1 - (1 - Math.min(1, b.t / (b.side ? 0.5 + b.r1 * 0.07 : 0.9))) ** 3) * (1 + 0.06 * b.t), R = Rp * f;
       if (b.side) {
@@ -532,10 +576,12 @@ export function createAtmos(r: Rig) {
       }
       push(axis + (b.x - pad.x) * f, base + (b.y - foot) * f);
       // (it stands on the button; left of the button's edge its floor rises away: offEdge)
-      const x = axis + (b.x - pad.x) * f + pX, ry = R * 1.3 * b.flat, y = Math.min(base + (b.y - foot) * f + pY, foot - ry - offEdge(brink - x, ry)), a = Math.min(1, b.t / 0.12) * (1 - q) ** 1.1;
+      const x = axis + (b.x - pad.x) * f + pX, ry = R * 1.3 * b.flat, y = Math.min(base + (b.y - foot) * f + pY, foot - ry - offEdge(brink - x, ry)), a = Math.min(1, b.t / 0.12) * (1 - q) ** 1.1 * hang;
       const lit = glow * clamp(1 - Math.hypot(b.x - pad.x, foot - b.y - bells) / 60, 0, 1), to = b.side || (b.x < pad.x ? -1 : 1);
-      stamp(b.tone + 0.22 - 0.13 * lit, 0.8 * a, x, y, R * 1.3, R * 1.3 * b.flat);
-      stamp(b.tone * 0.5 * (1 - 0.6 * lit), 0.76 * a, x + R * lerp(-0.26, -0.24 * to, lit), y - R * lerp(0.36, 0.14, lit) * b.flat, R * 0.86, R * 0.86 * b.flat);
+      let topR = R * 0.86, topOff = 1, topA = 0.76 * a;
+      if (firmer > 0) { topR *= topVary(puffOwn(b.life, b.tone, 0), firmer); topOff = topVary(puffOwn(b.life, b.tone, 1), firmer); topA *= topLeft(puffOwn(b.life, b.tone, 2), firmer); }
+      stamp(b.tone + 0.22 - 0.13 * lit, 0.8 * a, x, y, R * 1.3, R * 1.3 * b.flat, firm);
+      stamp(b.tone * 0.5 * (1 - 0.6 * lit), topA, x + R * lerp(-0.26, -0.24 * to, lit) * topOff, y - R * lerp(0.36, 0.14, lit) * b.flat * topOff, topR, topR * b.flat);
     }
     // the water over it: each streak along its own way, long and thin while it flies, a low round of mist once it has slowed
     if (nW) {
@@ -611,12 +657,15 @@ export function createAtmos(r: Rig) {
     if (r.blocked()) { if (on) end(); drawnAt = t; return; }
     if (gap > NEW_SKY) stale = true;
     frame(Math.min(gap, 0.25));
-  }, IDLE_MS, document, matchMedia('(prefers-reduced-motion: reduce)'), (reduced) => { if (reduced && on) end(); drawnAt = performance.now(); });
+    // (and one more of the stamps for the smoke's shade, so that a launch finds them made: one a draw, so none of these draws is a long one)
+    if (canvas && firmAt > 0 && firmNext <= EDGE.last) firm(firmNext++ / 25);
+  }, IDLE_MS, document, orGrounded(matchMedia('(prefers-reduced-motion: reduce)')), (reduced) => { if (reduced && on) end(); drawnAt = performance.now(); });
   // Dev checks: `__air()` says where the clouds are (and each one's kind, puffs as last drawn and split, the birds, the landing's jet and the
   // shade on the hull). `__air.seed()` is a new sky; `__air.raw()` the clouds themselves; `__air.birds()` sends a pair now; `__air.split(tuft, x)`
   // puts a low or middle cloud in the stack's way and holds it there, so the next launch splits it (`tuft`: and a piece follows the booster).
+  // `stamps` in `__air()`: how many soft stamps are made (clouds, water, the smoke's pale tops, and its shade with no edge), and how many of the smoke's own.
   if (process.env.NODE_ENV !== 'production') (window as unknown as { __air?: unknown }).__air = Object.assign(
-    () => ({ far: world.far, eye, y: ship.y, size: (ship.sCur * ship.zK) / geo.sPad(), sky: sky.map((c) => [c.ax, c.ay, c.k]), ids: sky.map((c) => c.id), kinds: sky.map((c) => c.kind), split: sky.map((c) => c.ct), puffs: sky.map((c) => c.bits.map((b) => [b.sx, b.sy, b.e])), birds: flock ? { x: birdX, t: birdT, scare } : null, jet, smoke: nS, shade: { ...ship.shade }, strip: { left, top, foot: lf } }),
+    () => ({ far: world.far, eye, y: ship.y, size: (ship.sCur * ship.zK) / geo.sPad(), sky: sky.map((c) => [c.ax, c.ay, c.k]), ids: sky.map((c) => c.id), kinds: sky.map((c) => c.kind), split: sky.map((c) => c.ct), puffs: sky.map((c) => c.bits.map((b) => [b.sx, b.sy, b.e])), birds: flock ? { x: birdX, t: birdT, scare } : null, jet, smoke: nS, stamps: [puffs.size, firms.size], shade: { ...ship.shade }, strip: { left, top, foot: lf } }),
     {
       seed: () => { if (on) seed(); },
       raw: () => sky,

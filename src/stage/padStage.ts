@@ -11,16 +11,17 @@
  */
 import { PAD_BOX } from '../RocketArt';
 import type { PadAnchors } from '../anchors';
-import type { PadMode, PadState, PadWork } from '../core/pad';
+import { type PadMode, type PadState, type PadWork, workSpeed } from '../core/pad';
 import { clamp } from '../core/math';
 import { DEFAULTS } from '../core/tune';
 import { watchWear } from '../core/wear';
-import { MAST_FULL, type Pose, REST, TOWER_KEYS, TYRES, UMBILICAL, WORK, countLeft, giveFor, hoseAt, restPose, towerTween, tyreSpread, workPose } from '../core/scene';
+import { MAST_FULL, type Pose, REST, TOWER_KEYS, TYRES, UMBILICAL, WORK, countLeft, giveFor, hoseAt, restPose, towerTween, tyreSpread, workPose, workSpan } from '../core/scene';
+import { orGrounded } from '../grounded';
 import { type PadHost, createPadHost } from './padHost';
 
 const FLY = '(min-width: 768px) and (hover: hover)', STILL = '(prefers-reduced-motion: reduce)';
-/** 'fly' lifts off; 'static' shows the stack; 'compact' (the plain pill) the ship alone, as with no pad at all. */
-const padMode = (): PadMode => (!matchMedia(FLY).matches ? 'compact' : matchMedia(STILL).matches ? 'static' : 'fly');
+/** 'fly' lifts off; 'static' (reduced motion, or the rocket grounded) shows the stack; 'compact' (the plain pill) the ship alone, as with no pad at all. */
+const padMode = (): PadMode => (!matchMedia(FLY).matches ? 'compact' : orGrounded(matchMedia(STILL)).matches ? 'static' : 'fly');
 
 const TOWER_PARTS = ['mast', 'footing', 'carriage', 'beam', 'front', 'umbilical'] as const;
 /** The truck's wheels, left to right: each widens under the load about its own middle (they are inside the truck's part and go where it goes). */
@@ -47,11 +48,14 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
   let u = 0.589, off = 100, give = giveFor(u, 1);
   /** How far the tyres spread under the booster (the --rocket-truck-load tune: 1 as shipped, 0 not at all; more than 1.2 and neighbours would touch). */
   let load: number = DEFAULTS.truckLoad;
+  /** How unhurried the truck that brings a booster in under a caught ship is (the --rocket-truck-pace tune: 1 the short visit, 2 as shipped). */
+  let pace: number = DEFAULTS.truckPace;
   const measure = () => {
     if (!glyph) return;
-    const cs = getComputedStyle(pill), tuned = parseFloat(cs.getPropertyValue('--rocket-truck-load'));
+    const cs = getComputedStyle(pill), tuned = parseFloat(cs.getPropertyValue('--rocket-truck-load')), paced = parseFloat(cs.getPropertyValue('--rocket-truck-pace'));
     const scale = parseFloat(cs.getPropertyValue('--rocket-pad-scale')) || 0.86;
     load = clamp(Number.isFinite(tuned) ? tuned : DEFAULTS.truckLoad, 0, 1.2);
+    pace = clamp(Number.isFinite(paced) ? paced : DEFAULTS.truckPace, 1, 3);
     u = ((glyph.offsetHeight || 20) / 29.2) * scale;
     const r = glyph.getBoundingClientRect();
     // seen from high up the whole pad is smaller, so the window's edge is more of its units away
@@ -98,8 +102,9 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
 
   /** The pose on screen now. */
   const pose = (): Pose => ({ ...restPose(host.s), ...pick(goal, TOWER_KEYS), ...veh?.at(progress(veh)), ...tow?.at(progress(tow)) });
-  const speed = (base: number) => base * host.s.rate * host.timeScale;
-  let workBase = 1;
+  // (a piece of work written `slow` times as long as a waiting ship can afford is that much faster again once one waits: core/pad workSpeed)
+  const speed = (base: number, slow = 1) => base * workSpeed(host.s.rate, slow) * host.timeScale;
+  let workBase = 1, workPace = 1;
 
   const stopTimers = () => { for (const t of timers) clearTimeout(t); timers = []; };
   const stop = (r: Run | null) => { for (const a of r?.anims ?? []) a.cancel(); return null; };
@@ -138,16 +143,19 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
     stopTimers();
     if (!veh) return;
     const run = veh, left = (to: number) => Math.max(0, (to - progress(run)) / run.speed);
-    if (!handed) timers.push(window.setTimeout(() => { handed = true; host.send({ type: 'handover' }); }, left(WORK[work].hand)));
-    timers.push(window.setTimeout(() => host.send({ type: 'workDone' }), left(WORK[work].ms)));
+    const span = workSpan(work, workPace);
+    if (!handed) timers.push(window.setTimeout(() => { handed = true; host.send({ type: 'handover' }); }, left(span.hand)));
+    timers.push(window.setTimeout(() => host.send({ type: 'workDone' }), left(span.ms)));
   };
 
   const startWork = (work: PadWork) => {
     measure();
     // The delivery leaves the tower to its own channel; the other two are the arms' work as much as the truck's.
     const own = work === 'delivery';
+    // Only the restack has a pace of its own: the delivery is timed by the page's load, and the truck that collects a caught booster works out of sight.
+    workPace = work === 'restack' ? pace : 1;
     const at = (ms: number): Partial<Pose> => {
-      const p = workPose(work, ms, off, give);
+      const p = workPose(work, ms, off, give, workPace);
       return own ? omit(p, TOWER_KEYS) : p;
     };
     if (!own) tow = stop(tow);
@@ -156,7 +164,7 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
     const delay = own ? delivery.delay : 0;
     workBase = own ? WORK.delivery.ms / delivery.ms : 1;
     handed = false;
-    const rate = speed(workBase), ms = WORK[work].ms, clock = -delay * workBase;
+    const rate = speed(workBase, workPace), ms = workSpan(work, workPace).ms, clock = -delay * workBase;
     veh = { ms, clock, t0: performance.now(), speed: rate, at, anims: play(own ? VEHICLE_PARTS : [...VEHICLE_PARTS, ...TOWER_PARTS], at, ms, clock, rate) };
     if (!own) held(workPose(work, 0, off));
     arm(work);
@@ -238,7 +246,7 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
       }
     } else if (veh && s.work) {
       if (s.rate !== was.rate) {
-        veh.clock = progress(veh); veh.t0 = performance.now(); veh.speed = speed(workBase);
+        veh.clock = progress(veh); veh.t0 = performance.now(); veh.speed = speed(workBase, workPace);
         for (const a of veh.anims) a.updatePlaybackRate(veh.speed);
         arm(s.work);
       }
@@ -252,7 +260,7 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
     if (!s.work) vehicles(s);
   });
 
-  const fly = matchMedia(FLY), still = matchMedia(STILL);
+  const fly = matchMedia(FLY), still = orGrounded(matchMedia(STILL));
   const onMode = () => host.send({ type: 'mode', mode: padMode() });
   fly.addEventListener('change', onMode);
   still.addEventListener('change', onMode);

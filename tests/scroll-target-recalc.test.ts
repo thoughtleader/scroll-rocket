@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MARKS_MAX, type MarkTrack, markAppr, markHeights, markLead, markNow, markY, thinMarks } from '../src/core/marks';
+import { MARK_REST_TOP, MARKS_MAX, type MarkTrack, markAppr, markHeights, markLead, markNow, markRests, markTick, markY, thinMarks } from '../src/core/marks';
+import { tuneRow } from '../src/core/tune';
 
 /**
  * Reading the tuned values (getComputedStyle of <html>) and the pill's box restyles the page, so ScrollTarget re-reads them only where
@@ -168,9 +169,87 @@ describe('section marks', () => {
     expect(source).toMatch(/delete \(window as unknown as \{ __marks\?: unknown \}\)\.__marks;/);
   });
 
-  it('uses no accent colour, and shows nothing unless the planet is in and staying', () => {
+  it('at rest, puts the tick where the planet would stand for the page as it is scrolled', () => {
+    const kept: MarkTrack = { ...track, rest: 659.6 };
+    // A long page read to its middle: scrolled 1740 of 3400 px. The tick is at the height the planet settles at for that progress, on the track in force.
+    const p = 1740 / 3400, a = markAppr(p, kept), top = 66 + 46 * a;
+    expect(markTick(1740, 3400, kept)).toBe(markY(p, kept));
+    expect(markTick(1740, 3400, kept)).toBeCloseTo(top + p * (Math.min(790 - 46 * a, 659.6) - top), 9);
+    // (the planet has come to 1.249 times its size there, so its lane runs from 123.5 to 659.6: 123.5 + 0.512 x 536.1, written at the whole pixel)
+    expect(Math.round(markTick(1740, 3400, kept))).toBe(398);
+    // The top and the end of the page are the ends of the planet's track, and scrolling down never takes the tick up.
+    expect(markTick(0, 3400, kept)).toBeCloseTo(66 + 46, 6);
+    expect(markTick(3400, 3400, kept)).toBeCloseTo(659.6, 6);
+    for (let y = 100; y <= 3400; y += 100) expect(markTick(y, 3400, kept)).toBeGreaterThan(markTick(y - 100, 3400, kept));
+    // It passes a dash as that dash's heading passes the window's top: the two are one rule.
+    for (const d of markHeights([300, 1500, 3100], 3400, kept)) expect(markTick(d.p * 3400, 3400, kept)).toBeCloseTo(d.y, 9);
+    // A scroll position past either end (a rubber band, a page that has just grown shorter) stays on the track; a page that does not scroll divides nothing by zero.
+    expect(markTick(-80, 3400, kept)).toBe(markTick(0, 3400, kept));
+    expect(markTick(5000, 3400, kept)).toBe(markTick(3400, 3400, kept));
+    expect(Number.isFinite(markTick(0, 0, kept))).toBe(true);
+  });
+
+  it('at rest, draws nothing at the top of the page or with the switch off', () => {
+    expect(MARK_REST_TOP).toBe(4);
+    expect(markRests(true, 1740)).toBe(true);
+    expect(markRests(true, 5)).toBe(true);
+    expect(markRests(true, 4)).toBe(false);
+    expect(markRests(true, 0)).toBe(false);
+    expect(markRests(false, 1740)).toBe(false);
+    // The switch is read with the marks' layout, on unless set off, and counts only where there are marks at all: not on a page that cannot scroll,
+    // not with --target-marks 0, and not while the rocket is grounded or motion is reduced (the mode is 0 for each of those).
+    const rest = tuneRow('--target-marks-rest');
+    expect(rest).toMatchObject({ def: 1, hold: 'switch', min: 0, max: 1, group: 'planet' });
+    expect(source).toContain("const rs = parseFloat(cs.getPropertyValue('--target-marks-rest'));");
+    expect(source).toContain(`mk.rest = mk.mode > 0 && (Number.isFinite(rs) ? rs >= 0.5 : ${rest?.def === 1});`);
+    expect(source).toContain('mk.mode = !sel || !mq.matches || max <= 4 ? 0 :');
+    expect(source).toContain('const mq = notGrounded(matchMedia(TARGET_MQ));');
+    // With the switch off the attribute is not there at all, and the stylesheet's rules for the rest all hang on it.
+    expect(source).toContain("say = !mk.rest ? '' : on ? '1' : '0';");
+    expect(source).toContain("if (say) marksEl.dataset.rest = say; else marksEl.removeAttribute('data-rest');");
+  });
+
+  it('at rest, writes the tick on the scroll event and with the layout, and fades marks across when their track changes', () => {
+    // markRest is the one writer of data-rest and of the tick's place; it is called from the scroll handler and from the lay, nowhere else.
+    expect(source.match(/\bmarkRest\(\);/g)).toHaveLength(2);
+    const scroll = source.slice(source.indexOf('const markScroll = () => {'), source.indexOf('const layMarks = () => {'));
+    expect(scroll).toMatch(/if \(scrollTarget\.dragging\) placeLabel\(\);\n\s+markRest\(\);\n\s+\};/);
+    expect(source).toContain("if (at.length) markScroll(); else { mk.now = -1; labelEl.dataset.on = '0'; markRest(); }");
+    expect(source.match(/\.tick\.style\./g)).toHaveLength(1);
+    expect(source.match(/dataset\.rest|'data-rest'/g)).toHaveLength(3); // (set, taken off with the switch, taken off with the effect)
+    // No timer and no frame does any of it: the fade is the stylesheet's.
+    expect(source).not.toMatch(/setTimeout\([^)]*mark/i);
+    // A track that ends somewhere else under marks on show at rest (the rocket's measure come late, a resize): the lay itself sees it, however it was called.
+    const lay = source.slice(source.indexOf('const layMarks = () => {'), source.indexOf('const onMarkClick'));
+    expect(lay).toMatch(/const was = mk\.track\.rest;[\s\S]+mk\.track\.rest = restsAt\(\);[\s\S]+if \(mk\.said === '1' && mk\.track\.rest !== was\) \{/);
+    expect(lay).toContain("mk.face ^= 1; mk.els = faces[mk.face].els; mk.tickY = NaN; mk.key = '';");
+  });
+
+  it('at rest, shows the dashes with no planet out and the tick only without it, in ink and grey, with a fade of 150 to 200 ms', () => {
     const css = readFileSync(join(__dirname, '..', 'styles.css'), 'utf8');
-    const rules = css.split('\n').filter((l) => /scroll-target__(marks?|label)/.test(l) || /^\s+(position: absolute; right: 0; width: var\(--mark-len|background: var\(--muted\)|background: color-mix|white-space|opacity: 0; transition: opacity var\(--target-mark-fade)/.test(l));
+    // The dashes: the planet's column is hidden with no planet out, so the marks say for themselves that they are to be seen.
+    expect(css).toMatch(/\.scroll-target__marks\[data-rest="1"\] \{ opacity: 1; visibility: visible;/);
+    expect(css).toContain('.scroll-target[data-grab="1"] .scroll-target__mark, .scroll-target__marks[data-rest="1"] .scroll-target__mark { pointer-events: auto; cursor: pointer; }');
+    // The tick: ink, hidden by itself, and shown only at rest with no planet in.
+    const tick = css.slice(css.indexOf('.scroll-target__tick {'), css.indexOf('}', css.indexOf('.scroll-target__tick {')));
+    expect(tick).toContain('background: var(--ink);');
+    expect(tick).toContain('opacity: 0; visibility: hidden;');
+    expect(tick).not.toMatch(/--accent/);
+    expect(css).toContain('.scroll-target:not([data-grab="1"]) .scroll-target__marks[data-rest="1"] .scroll-target__tick { opacity: 1; visibility: visible;');
+    const fades = [...css.matchAll(/scroll-target__(?:tick|face)[^\n]*?opacity (\d+)ms/g)].map((m) => +m[1]);
+    expect(fades.length).toBeGreaterThanOrEqual(3);
+    for (const ms of fades) { expect(ms).toBeGreaterThanOrEqual(150); expect(ms).toBeLessThanOrEqual(200); }
+    // Every rule of the rest is inside the block for where the rocket flies, and that block takes the planet's column off the page while grounded.
+    const fly = css.slice(css.indexOf('@media (min-width: 768px) and (prefers-reduced-motion: no-preference) and (hover: hover) {\n  html { scrollbar-width: none; }'), css.indexOf('.scroll-target svg { display: block;'));
+    for (const rule of ['.scroll-target__marks[data-rest="1"]', '.scroll-target__tick {', '.scroll-target__face {']) expect(fly).toContain(rule);
+    expect(fly).toContain('html[data-rocket-grounded] :is(.scroll-target, .scroll-target__label, .scroll-target__glhost, .starfield) { display: none !important; }');
+    expect(css.slice(0, css.indexOf(fly))).not.toMatch(/scroll-target__(tick|face)|data-rest/);
+    expect(css.slice(css.indexOf(fly) + fly.length)).not.toMatch(/scroll-target__(tick|face)|data-rest/);
+  });
+
+  it('uses no accent colour, and shows nothing unless the planet is in and staying or the marks are at rest', () => {
+    const css = readFileSync(join(__dirname, '..', 'styles.css'), 'utf8');
+    const rules = css.split('\n').filter((l) => /scroll-target__(marks?|label|tick|face)/.test(l) || /^\s+(position: absolute; right: 0; width: var\(--mark-len|background: var\(--muted\)|background: color-mix|white-space|opacity: 0; transition: opacity var\(--target-mark-fade)/.test(l));
     expect(rules.length).toBeGreaterThan(8);
     expect(rules.join('\n')).not.toMatch(/--accent|orange|#d6336c/);
     expect(css).toMatch(/\.scroll-target__marks \{ position: absolute; inset: 0; opacity: 0;/);

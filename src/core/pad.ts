@@ -18,6 +18,12 @@ export type PadMode = 'fly' | 'static' | 'compact';
 
 /** How much faster pad work (and the booster's way home) runs while the ship is waiting on it. */
 export const HURRY = 2.5;
+/**
+ * How many times as fast as written a piece of pad work is played at the pad's `rate`, when it is written `pace` times as long as a waiting ship can afford
+ * (core/scene restackAt): as written while nobody waits, and HURRY times the pace as well once somebody does. So the wait is the same at any pace: an unhurried
+ * truck never holds a launch up.
+ */
+export const workSpeed = (rate: number, pace = 1) => (rate > 1 ? rate * pace : rate);
 /** A scroll mid-landing this close to the pad (px) is a whole new liftoff, but only without a booster: there is none to launch on. */
 export const RELIFT_PX = 14;
 

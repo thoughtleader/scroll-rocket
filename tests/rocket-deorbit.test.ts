@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createGeometry } from '../src/core/geometry';
 import { clamp } from '../src/core/math';
 import { HOME_ROOM, HOME_WAIT, flipRoom, orbitLeaves } from '../src/core/orbit';
-import { BELLY, DEORBIT, createPhysics, deorbitMs, flopSway } from '../src/core/physics';
+import { BELLY, DEORBIT, coastFall, coastMost, createPhysics, deorbitMs, fallSpeed, fallTime, flopSway } from '../src/core/physics';
 import { createMind, createShip, createWorld } from '../src/core/state';
 import { DEFAULTS } from '../src/core/tune';
 
@@ -12,9 +12,11 @@ type Row = { s: number; x: number; y: number; vx: number; vy: number; rate: numb
  * A whole flight in the demo page's window (1440 by 900, the planet of radius 46 where it stands a third of the way down the page): launched on its booster, into
  * orbit, left there `stay` s, then called home as the flight's own beginLand does (the orbit hurries round to a place it can leave from) and stepped to the flip.
  * A row is one physics step, with the speed the ship is seen to move at (its place now less its place a step ago) and the rate its nose swings at; `call` is
- * the first row of the way home. `nose` turns the ship to that heading at the call (a turn of its own choosing would be a small one).
+ * the first row of the way home. `nose` turns the ship to that heading at the call (a turn of its own choosing would be a small one). `at`: called home that many
+ * s into the flight instead, before it has an orbit; `asOrbit` then gives that call the orbit's turn all the same (as every call had it once), to measure against.
+ * `bare`: the ship flies alone, with no booster under it. `down` is the time from the call to the touch on the pad, s; `tail` the rows from the flip to there.
  */
-function home({ deorbit = DEFAULTS.deorbit, quick = false, stay = 14, nose = Number.NaN, cy = 336, seed = 1, at = 0 } = {}) {
+function home({ deorbit = DEFAULTS.deorbit, quick = false, stay = 14, nose = Number.NaN, cy = 336, seed = 1, at = 0, asOrbit = false, bare = false } = {}) {
   // the orbit draws its laps by chance: the draws here are the same every run, and `seed` picks another run of them
   let draw = seed * 2654435761 >>> 0;
   vi.spyOn(Math, 'random').mockImplementation(() => { draw = (Math.imul(draw, 1664525) + 1013904223) >>> 0; return draw / 4294967296; });
@@ -23,17 +25,17 @@ function home({ deorbit = DEFAULTS.deorbit, quick = false, stay = 14, nose = Num
   world.tune.deorbit = deorbit;
   world.dims.pad = { x: cw - 40, y: vh - 67, g: 20, ok: true };
   const sky = { on: true, left: cw - 40, y: cy, moonN: 0, glLeft: cw - 300, pos: { cx: cw + 1 + r / 5, cy, r }, gl: {}, whirl: 1, stow: { busy: false, req: false }, moonAt: () => {} } as unknown as Parameters<typeof createGeometry>[0]['sky'];
-  const pad = { stacked: true, booster: true, tower: 'open' };
+  const pad = { stacked: !bare, booster: !bare, tower: 'open' };
   const seq = { s: pad, send: () => true } as unknown as Parameters<typeof createPhysics>[0]['seq'];
-  const geo = createGeometry({ ship, world, sky, booster: () => true, stacked: () => pad.stacked });
+  const geo = createGeometry({ ship, world, sky, booster: () => !bare, stacked: () => pad.stacked });
   const phys = createPhysics({ ship, world, mind: createMind(), sky, geo, time, now: () => time.clock, seq, burst: () => {} });
   Object.assign(ship, { phase: 'chase', x: world.dims.pad.x, y: geo.parkY(), launchT: 0, arc: { ...ship.arc, s: 0 } });
-  const rows: Row[] = [], T = world.tune.stageAt / 1000;
+  const rows: Row[] = [], tail: Row[] = [], T = world.tune.stageAt / 1000;
   let px = ship.x, py = ship.y, sec = 0, joined = -1, asked = -1, call = -1;
-  const step = (land: boolean) => {
+  const step = (land: boolean, into = rows) => {
     time.clock += H * 1000; sec += H;
     if (land) phys.stepLand(H); else phys.stepChase(H);
-    rows.push({ s: sec, x: ship.x, y: ship.y, vx: (ship.x - px) / H, vy: (ship.y - py) / H, rate: ship.angV, ang: ship.ang, stage: land ? ship.stage : 'orbit' });
+    into.push({ s: sec, x: ship.x, y: ship.y, vx: (ship.x - px) / H, vy: (ship.y - py) / H, rate: ship.angV, ang: ship.ang, stage: land ? ship.stage : 'orbit' });
     px = ship.x; py = ship.y;
   };
   // up, round, and left in orbit a while
@@ -57,13 +59,20 @@ function home({ deorbit = DEFAULTS.deorbit, quick = false, stay = 14, nose = Num
   ship.yFlip = landY - world.tune.flipH;
   if (ship.y > ship.yFlip - 160) ship.yFlip = Math.min(ship.y + 160, landY - flipRoom(landY - ship.y));
   ship.stage = ship.y < ship.yFlip - 10 ? 'flop' : 'flip';
-  const dist = Math.max(60, ship.yFlip - ship.y), a = 0.8 * world.tune.grav, fall = Math.max(0.5, world.tune.fallT) * (quick ? 0.7 : 1);
-  ship.vTerm = clamp(a * (fall - Math.sqrt(Math.max(0, fall * fall - (2 * dist) / a))), 60, 2600);
+  ship.vTerm = fallSpeed(Math.max(60, ship.yFlip - ship.y), Math.max(0.5, world.tune.fallT) * (quick ? 0.7 : 1), world.tune.grav);
   const told = { vx: ship.vx, vy: ship.vy };
-  if (world.tune.deorbit > 0 && ship.stage === 'flop') { if (round) { ship.vx = phys.went.vx; ship.vy = phys.went.vy; } } else ship.vy = Math.max(ship.vy, 80);
+  ship.landRound = round || asOrbit;
+  if (world.tune.deorbit > 0 && ship.landRound && ship.stage === 'flop') { if (round) { ship.vx = phys.went.vx; ship.vy = phys.went.vy; } } else if (ship.landRound || !(world.tune.deorbit > 0)) ship.vy = Math.max(ship.vy, 80);
   const t0 = sec;
   while ((ship.stage as string) === 'flop' && sec - t0 < 30) step(true);
-  return { rows, call, before, told, went: { ...phys.went }, t0, fell: sec - t0, fall: ship.vTerm, stage: ship.stage as string, cw, turn: deorbitMs(deorbit, quick) / 1000 };
+  const fell = sec - t0, stage = ship.stage as string;
+  // on down through the flip and the burn to the touch (in `tail`: `rows` end at the flip)
+  let top = 0;
+  while ((ship.stage as string) === 'flip' && sec - t0 < 60) { step(true, tail); top = Math.max(top, Math.hypot(ship.vx, ship.vy)); }
+  const down = sec - t0;
+  // the fastest a ship on a booster may be seen to go: a quarter over the pace it parted at (core/physics topSpeed)
+  const cap = Math.min(world.tune.vmax, (1.25 * 3 * world.tune.stageUp) / (world.tune.stageAt / 1000));
+  return { rows, tail, call, before, told, went: { ...phys.went }, t0, fell, down, top, cap, round, fall: ship.vTerm, stage, cw, turn: deorbitMs(deorbit, quick, ship.landRound) / 1000 };
 }
 /** The biggest change of the seen speed from one step to the next over rows `from` to `to`, px/s, and of the nose's rate, deg/s. */
 const steps = (rows: Row[], from: number, to: number) => {
@@ -165,26 +174,129 @@ describe('the turn out of orbit', () => {
     expect(right).toBeGreaterThan(0); // some of these leave heading for the window's edge
   });
 
-  it('called home in mid-flight, not in orbit, it is the same turn: the climb is bent over, where the cut stopped it dead and spun the nose', () => {
-    let flew = 0;
+  it('is an orbit\'s: a call home out of an orbit has the beat, a call anywhere else has none', () => {
+    expect(deorbitMs(700, false, true)).toBe(700);
+    expect(deorbitMs(700, true, true)).toBeCloseTo(450, 6);
+    expect(deorbitMs(700, false, false)).toBe(0);
+    expect(deorbitMs(700, true, false)).toBe(0);
+    // (asked without saying, it is an orbit's: the drawing's sway comes on over that length whatever the call)
+    expect(deorbitMs(700, true)).toBe(deorbitMs(700, true, true));
+    const up = home({ at: 4 }), round = home();
+    expect(up.round).toBe(false); expect(up.turn).toBe(0);
+    expect(round.round).toBe(true); expect(round.turn).toBeCloseTo(0.7, 6);
+  });
+
+  it('called home on its way up it keeps the speed it has: it coasts up, slows and falls, with no step in its speed anywhere on the way to the pad', () => {
+    // the most one step may change what the ship is seen to do: gravity and the thrusters together, 2900 px/s², so 12.1 px/s a step (48 a frame at 60 Hz)
+    const most = coastMost(DEFAULTS.grav, DEFAULTS.rcs) * H;
+    expect(most).toBeCloseTo(12.083, 3);
+    let flew = 0, saved = 0, worst = 0, cutStep = 0;
     for (const cy of [70, 110, 336, 600]) for (const at of [3, 4, 5, 6, 7, 8]) for (const quick of [false, true]) {
-      const how = { cy, at, quick }, f = home(how), land = f.rows.slice(f.call);
-      if (!land.length) continue; // too low for a belly-first fall: it goes straight to the flip, as it did
-      const j = steps(f.rows, f.call, f.rows.length), first = f.rows[f.call], last = f.rows[f.call - 1];
-      expect(Math.hypot(first.vx - last.vx, first.vy - last.vy), JSON.stringify(how)).toBeLessThan(1);
-      expect(j.v, JSON.stringify(how)).toBeLessThan(8); // (a climb of 180 px/s turned over in 0.39 s on a pointer's call is a harder push than any orbit's)
-      expect(j.rate, JSON.stringify(how)).toBeLessThan(30); // (the chase can hand it over spinning: that is braked, not stepped)
-      expect(topRate(f), JSON.stringify(how)).toBeLessThanOrEqual(Math.max(DEORBIT.turn, Math.abs(last.rate)) + 1e-6);
-      expect(Math.abs(f.rows[f.rows.length - 1].ang - BELLY), JSON.stringify(how)).toBeLessThan(6);
-      expect(Math.max(...land.map((q) => q.x)), JSON.stringify(how)).toBeLessThanOrEqual(f.cw - 24);
-      // it climbs on a little, never to the window's top (a ship already nearer than 24 px goes no nearer than a pixel or two)
-      expect(Math.min(...land.map((q) => q.y)), JSON.stringify(how)).toBeGreaterThan(Math.min(24, f.before.y - 2));
+      const how = { cy, at, quick }, f = home(how), cut = home({ ...how, deorbit: 0 }), turned = home({ ...how, asOrbit: true }), land = f.rows.slice(f.call);
+      if (f.round || !land.length) continue; // (by then it is going round: that call has the turn; or too low for a belly-first fall: the hop, below)
+      // from the last step of the climb to the last before the catch (the touch itself sets it on the seat): no step past that, where the cut stopped it dead
+      const way = [...f.rows, ...f.tail.slice(0, -1)], j = steps(way, f.call, way.length);
+      expect(j.v, JSON.stringify(how)).toBeLessThanOrEqual(most + 1e-6);
+      // (the push comes on from nothing: the first step home goes on as the last of the climb did)
+      expect(Math.hypot(f.rows[f.call].vx - f.before.vx, f.rows[f.call].vy - f.before.vy), JSON.stringify(how)).toBeLessThan(1);
+      cutStep = Math.max(cutStep, steps(cut.rows, cut.call, cut.call + 1).v);
+      worst = Math.max(worst, j.v);
+      // climbing, it climbs on a little (a tenth of a second or so of its speed), then falls: later at the flip than a fall begun dead at the call by no
+      // more than that coast, and sooner than the orbit's turn brought it, which climbed on through its whole beat
+      const up = f.before.y - Math.min(...land.map((q) => q.y));
+      if (f.told.vy < -50) {
+        expect(up, JSON.stringify(how)).toBeGreaterThan(1);
+        expect(up, JSON.stringify(how)).toBeLessThan(-f.told.vy * 0.2);
+        expect(f.fell, JSON.stringify(how)).toBeLessThan(turned.fell);
+        expect(f.down, JSON.stringify(how)).toBeLessThan(turned.down);
+      }
+      expect(f.fell - cut.fell, JSON.stringify(how)).toBeLessThan(0.35);
+      // (one already on its way down to a low planet lost nothing by the turn, which kept its speed a while longer: it is a tenth of a second behind that)
+      expect(f.down, JSON.stringify(how)).toBeLessThan(turned.down + 0.15);
+      expect(f.stage, JSON.stringify(how)).toBe('flip');
+      saved = Math.max(saved, turned.down - f.down);
       flew++;
     }
-    expect(flew).toBeGreaterThan(30);
-    const cut = home({ at: 4, deorbit: 0 });
-    expect(steps(cut.rows, cut.call, cut.call + 1).v).toBeGreaterThan(200);
-    expect(topRate(cut)).toBeGreaterThan(300);
+    expect(flew).toBeGreaterThan(20);
+    expect(worst).toBeGreaterThan(5); // (the limit is used, not idle)
+    expect(cutStep).toBeGreaterThan(200); // (what the cut did on the same calls: over 200 px/s in one step)
+    expect(saved).toBeGreaterThan(1); // (the best of them: over a second sooner on the pad than with the turn)
+    // 4 s into the flight, on a pointer's call: 2.29 s to the flip, where the dead stop took 2.25 s and the turn 3.02 s
+    const f = home({ at: 4, quick: true }), turned = home({ at: 4, quick: true, asOrbit: true }), cut = home({ at: 4, quick: true, deorbit: 0 });
+    expect(f.fell).toBeGreaterThan(2.2); expect(f.fell).toBeLessThan(2.4);
+    expect(f.fell - cut.fell).toBeLessThan(0.1);
+    expect(turned.fell - f.fell).toBeGreaterThan(0.6);
+  });
+
+  it('where it stops rising the fall is given its speed again, to be at the flip when a fall begun at the call would have been', () => {
+    // (the two laws are each other's inverse)
+    for (const [dist, secs] of [[300, 2], [400, 5], [700, 3.5]] as const) expect(fallTime(dist, fallSpeed(dist, secs, 1400), 1400)).toBeCloseTo(secs, 9);
+    // a short fall is given the slowest speed there is, 60 px/s: 160 px of it take 2.69 s
+    expect(fallSpeed(160, 3.5, 1400)).toBe(60);
+    expect(fallTime(160, 60, 1400)).toBeCloseTo(2.693, 3);
+    // a coast of 0.2 s that carried it 60 px up: the 220 px in the 2.49 s left take 90 px/s
+    expect(coastFall(220, 2.494, 60, 441, 1400)).toBeCloseTo(89.65, 1);
+    // never slower than it was given; never over a quarter more than that, nor than it went up, whichever is the more
+    expect(coastFall(160, 9, 60, 441, 1400)).toBe(60);
+    expect(coastFall(220, 0.3, 60, 20, 1400)).toBe(75);
+    expect(coastFall(220, 0.3, 60, 120, 1400)).toBe(120);
+    // in a flight: the fall after a coast is quicker than the one planned, by no more than that
+    const f = home({ at: 4, quick: true }), cut = home({ at: 4, quick: true, deorbit: 0 });
+    expect(f.fall).toBeGreaterThan(cut.fall);
+    expect(f.fall).toBeLessThanOrEqual(Math.max(-f.told.vy, 1.25 * cut.fall));
+  });
+
+  it('called home too low for a belly-first fall it hops: the climb\'s burn goes out, it rises on what speed it has, then drops and lights; it is not kicked down', () => {
+    const most = coastMost(DEFAULTS.grav, DEFAULTS.rcs) * H;
+    let flew = 0, kick = 0;
+    for (const bare of [true, false]) for (const at of [0.5, 1, 1.4, 2]) {
+      const how = { at, bare }, f = home(how), kicked = home({ ...how, asOrbit: true });
+      if (f.round || f.rows.length > f.call || f.tail.length < 8) continue; // (high enough for the belly-first fall; or still on the pad)
+      // against the last step of the climb: no step past what the thrusters and gravity can do, or what its engine was doing already
+      const own = steps(f.rows, f.call - 1, f.call).v, way = [f.before, ...f.tail.slice(0, -1)], j = steps(way, 1, way.length);
+      expect(j.v, JSON.stringify(how)).toBeLessThanOrEqual(Math.max(most, own) + 1e-6);
+      kick = Math.max(kick, steps([kicked.before, ...kicked.tail.slice(0, -1)], 1, 2).v);
+      // still rising at the call, it rises a little further; and it is down within half a second of the kicked one
+      if (f.told.vy < -30) expect(f.before.y - Math.min(...f.tail.map((q) => q.y)), JSON.stringify(how)).toBeGreaterThan(0.3);
+      expect(f.down - kicked.down, JSON.stringify(how)).toBeLessThan(0.5);
+      expect(f.down, JSON.stringify(how)).toBeLessThan(3);
+      flew++;
+    }
+    expect(flew).toBeGreaterThanOrEqual(4);
+    expect(kick).toBeGreaterThan(100); // (the kick, on the same calls: over 100 px/s in one step)
+  });
+
+  it('called home on its way up the nose still comes round unhurried, where the cut spun it: never over the turn\'s rate, its rate never stepped, and nothing goes fast', () => {
+    let flew = 0, spun = 0;
+    for (const cy of [70, 110, 336, 600]) for (const at of [3, 4, 5, 6, 7, 8]) for (const quick of [false, true]) {
+      const how = { cy, at, quick }, f = home(how), land = f.rows.slice(f.call);
+      if (f.round || !land.length) continue;
+      const j = steps(f.rows, f.call, f.rows.length), last = f.rows[f.call - 1];
+      expect(topRate(f), JSON.stringify(how)).toBeLessThanOrEqual(Math.max(DEORBIT.turn, Math.abs(last.rate)) + 1e-6);
+      expect(j.rate, JSON.stringify(how)).toBeLessThan(30); // (the chase can hand it over spinning: that is braked, not stepped)
+      // belly first by the flip wherever the fall is long enough for a turn at that rate (from low down it leans over as far as it gets, and is righted)
+      if (f.fell > 1.2) expect(Math.abs(f.rows[f.rows.length - 1].ang - BELLY), JSON.stringify(how)).toBeLessThan(6);
+      // nothing zips: from the call to the pad it is never seen faster than a ship may go, nor faster than it was going at the call or a quarter over the cut's fall
+      const cut = home({ ...how, deorbit: 0 }), fast = (g: typeof f) => Math.max(g.top, ...g.rows.slice(g.call).map((q) => Math.hypot(q.vx, q.vy)));
+      expect(fast(f), JSON.stringify(how)).toBeLessThanOrEqual(f.cap);
+      expect(fast(f), JSON.stringify(how)).toBeLessThanOrEqual(Math.max(Math.hypot(last.vx, last.vy) + 1, 1.25 * fast(cut)));
+      expect(Math.max(...land.map((q) => q.x)), JSON.stringify(how)).toBeLessThanOrEqual(f.cw - 24);
+      spun = Math.max(spun, topRate(cut));
+      flew++;
+    }
+    expect(flew).toBeGreaterThan(20);
+    expect(spun).toBeGreaterThan(300); // (what the cut did to the nose on the same calls)
+  });
+
+  it('a call out of an orbit is not touched by that: the same turn, to the step', () => {
+    // the whole way down of the common calls, against numbers taken before a call on the way up was told apart (s from the call to the flip and to the pad)
+    const was = [[{}, 3.821, 7.462], [{ quick: true }, 3.683, 7.329]] as const;
+    for (const [how, flip, pad] of was) {
+      const f = home(how);
+      expect(f.round).toBe(true);
+      expect(f.fell, JSON.stringify(how)).toBeCloseTo(flip, 3);
+      expect(f.down, JSON.stringify(how)).toBeCloseTo(pad, 3);
+    }
   });
 });
 

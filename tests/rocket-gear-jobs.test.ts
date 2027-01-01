@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { dish, dishWeight, inspectionAz, probe, probeFraction, probeOffset, relay, relayWhite } from '../src/assets/gear-jobs';
+import { dish, dishWeight, inspectionAz, probe, probeFraction, probeOffset, relay, relayDark, relayWhite } from '../src/assets/gear-jobs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { callWaits, gearWaits, relayFits, relayStands, rocksWait } from '../src/core/asks';
+import { GEAR_VIEW } from '../src/core/orbit';
 import { abandon, canGrip, debrisAt, deliveryDepth, gripLink, salvage } from '../src/assets/salvage';
 import { type Tuned, readTune } from '../src/core/tune';
 import { driftPast, hullRadius } from '../src/rocketParts3d';
@@ -116,11 +120,111 @@ describe('the gear’s tuning', () => {
     expect(t.salvage).toBe(50);
     expect(t.salvageMiss).toBe(30);
   });
+  it('the ship\'s end is seen coming for 2.5 s and the idle call waits for nothing, by default; each is kept in its range, and 0 is as it was', () => {
+    const t = read();
+    expect(t.hitLead).toBe(2.5);
+    expect(t.actHold).toBe(0);
+    const off = read({ '--rocket-hit-lead': 0, '--rocket-act-hold': 0 });
+    expect(off.hitLead).toBe(0);
+    expect(off.actHold).toBe(0);
+    const far = read({ '--rocket-hit-lead': 9, '--rocket-act-hold': 60 });
+    expect(far.hitLead).toBe(4);
+    expect(far.actHold).toBe(12);
+    const under = read({ '--rocket-hit-lead': -2, '--rocket-act-hold': -3 });
+    expect(under.hitLead).toBe(0);
+    expect(under.actHold).toBe(0);
+  });
   it('0 switches each off, and a chance is kept between 0 and 100', () => {
     const t = read({ '--rocket-gear-jobs': 0, '--rocket-relay': 0, '--rocket-salvage': -5, '--rocket-salvage-miss': 250 });
     expect(t.gearJobs).toBe(0);
     expect(t.relay).toBe(0);
     expect(t.salvage).toBe(0);
     expect(t.salvageMiss).toBe(100);
+  });
+});
+
+describe('a job of the gear\'s is begun only where it can be seen through', () => {
+  /** The room a relay needs, as flight/sats reckons it: the dish out, up to 11 s to find its two satellites (rocketParts3d gives it up then), the lights round. */
+  const room = (hold = 4) => GEAR_VIEW + 11 + relayDark(3, hold) / 1000;
+
+  it('a relay needs about eighteen seconds at the most, whatever the lights are held for', () => {
+    expect(room(4)).toBeCloseTo(18.53, 2);
+    expect(room(1)).toBeGreaterThan(18);
+    expect(room(6)).toBeLessThan(19.2);
+    // (a relay seen whole on a long stay: taken up at 73.4 s, round at 89.3 s, so 15.9 s; inside the room)
+    expect(89.3 - 73.4).toBeLessThan(room());
+  });
+
+  it('no relay is asked for that the long idle\'s call home would cut off', () => {
+    // An untouched flight that opens with its satellites: the dish came out 63.6 s into the orbit and the call came at 68.2 s. With 4.6 s to it, not asked for.
+    expect(relayFits(68.2 - 63.6, 0, room())).toBe(false);
+    // just short of the room, and just at it
+    expect(relayFits(room() - 0.1, 0, room())).toBe(false);
+    expect(relayFits(room(), 0, room())).toBe(true);
+    // a reader who scrolled a little while ago: the call is far off (75 s after a scroll, in orbit with the page in focus), and it is asked for
+    expect(relayFits(55, 0, room())).toBe(true);
+    // no idle call at all (--rocket-idle 0)
+    expect(relayFits(Infinity, 0, room())).toBe(true);
+    // the call may wait for a job that has begun: then the wait counts as room, as far as it goes
+    expect(relayFits(10, 12, room())).toBe(true);
+    expect(relayFits(4.6, 12, room())).toBe(false);
+    expect(relayFits(10, -5, room())).toBe(false);
+    // Whatever is asked for under the rule ends before the call, however long its satellites take to be found: none is started that cannot finish.
+    for (let callIn = 0; callIn <= 40; callIn += 0.5) for (let find = 1.6; find <= 11; find += 0.2) {
+      if (relayFits(callIn, 0, room())) expect(GEAR_VIEW + find + relayDark(3, 4) / 1000).toBeLessThanOrEqual(callIn);
+    }
+  });
+
+  it('a relay that is under way stands until it has ended, and the rocks with it: not only for the time it may be asked in', () => {
+    // asked for in time and not taken up: it stands for that time and no longer
+    expect(relayStands(true, true, false, true)).toBe(true);
+    expect(relayStands(true, true, false, false)).toBe(false);
+    // taken up (a long stay: at 73.4 s; the time to ask in ran out near 83 s and the rocks came at 83.6 s, 5.7 s before it had gone round): it stands
+    expect(relayStands(true, true, true, false)).toBe(true);
+    // never with the gear's jobs off, or with no satellite left to go round
+    expect(relayStands(false, true, true, true)).toBe(false);
+    expect(relayStands(true, false, true, true)).toBe(false);
+  });
+
+  it('the idle call waits only for a job that has begun, only where a wait is set, and never longer than that', () => {
+    // no wait set (the default): never, so the call comes as it did
+    for (const late of [0, 1, 30]) expect(callWaits(true, 0, late)).toBe(false);
+    expect(callWaits(false, 12, 0)).toBe(false);
+    expect(callWaits(true, 12, 0)).toBe(true);
+    expect(callWaits(true, 12, 11.9)).toBe(true);
+    expect(callWaits(true, 12, 12)).toBe(false);
+    expect(callWaits(true, 12, 500)).toBe(false);
+  });
+
+  it('the ship\'s own gear stays in from the rocks until the cloud they make has spread, and under a cloud that has a piece for the ship', () => {
+    // nothing about
+    expect(gearWaits(false, -1, false, 6)).toBe(false);
+    // rocks on their way in, with no cloud yet (a long stay: the probe started out the moment the two rocks came in)
+    expect(gearWaits(true, -1, false, 6)).toBe(true);
+    // a fresh cloud that leaves the ship alone: until it has spread
+    expect(gearWaits(false, 0, false, 6)).toBe(true);
+    expect(gearWaits(false, 5.9, false, 6)).toBe(true);
+    expect(gearWaits(false, 6, false, 6)).toBe(false);
+    // a cloud that has a piece for the ship: for as long as it has
+    expect(gearWaits(false, 30, true, 6)).toBe(true);
+  });
+
+  it('the rocks wait for gear that is still out as they come due, and no longer than its longest turn out', () => {
+    // nothing out: they come when they are due
+    expect(rocksWait(false, -1.5, 30)).toBe(false);
+    expect(rocksWait(false, 0, 30)).toBe(false);
+    // the probe went out 3.6 s before the rocks of a second batch: they wait while it is out
+    expect(rocksWait(true, -1.5, 30)).toBe(true);
+    expect(rocksWait(true, 10.9, 30)).toBe(true);
+    expect(rocksWait(true, 29.9, 30)).toBe(true);
+    // and no longer than that, whatever is out
+    expect(rocksWait(true, 30, 30)).toBe(false);
+    expect(rocksWait(true, 500, 30)).toBe(false);
+    // the flight asks it of what the bay has out, counts from when the batch's rocks first came due, and makes them wait as a relay does
+    const src = readFileSync(join(process.cwd(), 'src', 'flight', 'sats.ts'), 'utf8');
+    expect(src).toContain('rocksAt = rocksDue = t + SPREAD');
+    expect(src).toMatch(/rocksWait\(scrollTarget\.stow\.busy, \(t - rocksDue\) \/ 1000, GEAR_OUT\)\) holdRocks\(t\);/);
+    // (the gear's longest turn out is the probe's, 28 s)
+    expect(Number(/GEAR_OUT = (\d+)/.exec(src)?.[1])).toBeGreaterThanOrEqual(28);
   });
 });

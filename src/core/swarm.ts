@@ -8,10 +8,17 @@
  * A piece sent after the ship comes one of two ways. Straight onto it, wherever it goes: that one always strikes. Or round to the line of its hull and then
  * down it, held from there to a way through the place the ship was to be (assets/dodge): a ship that steps far enough to the side is passed, one that does
  * not is struck, and nothing but the two meeting decides which.
+ * The piece sent straight onto it can be given a time to be seen coming in (`eta`): it is then taken from far enough off, flies in from its own place to the
+ * hull in just that time, and until it is there no other piece can strike the ship. With no such time it comes as it always did: the nearest piece, and
+ * whichever piece is first within the ship's reach strikes.
+ * That piece can be asked to be one a reader sees (`Fair`): big enough as it is drawn, and on a way of its own, to the place the ship will be when its time is
+ * up, at a pace no piece would not have. Then it is the piece itself that is seen to close most of the way between the two, not the ship flying onto it.
+ * Where no piece is fit for that none is sent, and `held` says a piece would have gone as it always did.
  */
 import { committedAxis, debrisAt, dodge } from '../assets/dodge';
+import { SHARD_REACH, reachOf } from './keepout';
 import { orbitPoint } from './orbit';
-import { satellitePieces, shipPieces } from '../assets/wreckage';
+import { fragments, satellitePieces, shipPieces } from '../assets/wreckage';
 
 export const SATS = 10, PIECES = 96, ROCKS = 2;
 /** In what stepSwarm returns: a piece has met the ship (the bits under it are the moons). */
@@ -34,6 +41,12 @@ const EASE = 0.6, LET = 1.2, BLOWN = 2.2;
 const TAU = 2 * Math.PI, BURSTS = 8;
 /** A piece that is to come down the ship's hull must last the way there, the pass and a while after, s more than the way; let go, it springs back to its own orbit this softly, 1/s. */
 const PASS_LIFE = 3.5, LET_GO = 0.7;
+/**
+ * A piece that is to be seen coming straight for the ship is taken from no nearer than this, px, or this many times the ship's reach (the further of the two),
+ * and from no further than it can come at this speed at the last, px/s, which is a rock's (or twice the least, the further again); and it ends its way this share of the ship's
+ * reach from its middle, on the hull and on the side it came in on.
+ */
+const ETA_NEAR = 40, ETA_RADII = 4, ETA_FAST = 170, MEET = 0.6;
 /** A piece counts as coming down the hull when it is no further out of the picture's plane than this share of its distance; the speed it is taken to have is no more than this many times that distance in the time of the pass. */
 const DEPTH = 0.6, SPEED = 3;
 /** How finely a pass is looked along before it is made, ms. */
@@ -42,6 +55,17 @@ const LOOK = 10;
 export const PARTS = [...satellitePieces, ...shipPieces];
 /** A piece that shows what broke turns over this much slower than a shard, so that it can be read. */
 const PART_SPIN = 0.3;
+/** Over how long a piece burns away at its end, s: it is drawn smaller all through it (sats3d). */
+export const BURN = 8;
+/** How far each of PARTS reaches from its middle at size 1, px. */
+const PART_REACH = PARTS.map((name) => reachOf(fragments[name].positions));
+/**
+ * The piece that is seen coming on a way of its own. Its way is looked along in this many steps before it is sent; its own moving must close this share of
+ * the way between it and the ship, as the window shows the two; it is taken from no nearer than this many times the least distance of a piece seen coming,
+ * again as the window shows them, and must itself close that much; it comes off its orbit over this share of its time and keeps a steady pace from there;
+ * and one that the limit on its pace has made late is let go of this long after its time, s.
+ */
+const FORE = 10, OWN = 0.55, OFF = 1.5, PEEL = 0.3, LATE = 1;
 
 export type Lie = { far: number; inc: number; ax: number; th: number };
 export type Body = Lie & {
@@ -74,6 +98,14 @@ export type Rock = Point & {
   shape: number;
 };
 export type Point = { x: number; y: number; z: number };
+/**
+ * What a piece that is to end the ship must be for a reader to see it (core/tune --rocket-hit-size, -way, -pace), and the orbit the ship is on (`th`: where
+ * it is on it). `size`: it is drawn no smaller than this across, px, when it strikes. `way`, 0 to 1: how far the piece that is seen coming flies a way of its
+ * own, to where the ship will be, and not onto the ship wherever that goes. `pace`: on that way it moves no faster than this many times the ship. All 0, or
+ * left out: any piece, drawn onto the ship, as it always was. `late`: the strike has been held back for a piece like that for as long as it may be (`heldLong`): where
+ * there is still none, a piece that is not goes, on the same way and at the same pace.
+ */
+export type Fair = { size: number; way: number; pace: number; lie: Lie; late?: boolean };
 /** Something round that takes what runs into it: a moon, or the cloud of one that has been blown up. Radius 0: not there. */
 export type Obstacle = Point & { r: number };
 /** `hard`: how much stronger than the rest this flash is drawn (0: as the rest), for the first strike of the rocks. */
@@ -84,6 +116,8 @@ export type Swarm = {
   sats: Body[]; pieces: Body[]; rocks: Rock[]; bursts: Burst[]; next: number;
   /** The piece sent after the ship (-1: none), and how long it has been on its way, s. */
   hunter: number; hunt: number;
+  /** How long the piece sent straight onto the ship takes to reach it where it is to be seen coming, s: it strikes then, and nothing else does before (0: as it always came). */
+  eta: number;
   /**
    * How that piece comes: onto the ship's middle (`lead` 0), or to a place `lead` px along its hull from its middle (ahead of the nose; below 0, behind the tail).
    * `n`: steps it has been watched for. Then where it is from the place the ship would be with no push of its own and how fast it moves there, px/s; where it
@@ -101,6 +135,14 @@ export type Swarm = {
   hits: number; hard: number;
   /** Where the piece that struck the ship was, from the ship's middle, and px to one unit of the ship's drawing (the size of its named pieces). */
   hx: number; hy: number; shipPx: number;
+  /**
+   * The way of its own that the piece seen coming is on (`on`, 0 to 1: how far it is one; 0: it is drawn onto the ship as it always was): the place the ship
+   * was to be at the end of its time, from the planet; the ship as it went on round from where it was when the piece set off (`ship`), which says how far it
+   * still had to go to that place; and the most the piece moves, px/s (0: no limit).
+   */
+  aim: { on: number; x: number; y: number; z: number; fast: number; ship: Body };
+  /** The last piece asked for was not sent though one would have gone as it always did: none of those was big enough, or none had a fair way of its own. */
+  held: boolean;
 };
 
 const body = (): Body => ({ live: false, far: 2, inc: 30, ax: 30, th: 0, pace: 1, wfar: 2, winc: 30, wax: 30, wpace: 1, ox: 0, oy: 0, oz: 0, vx: 0, vy: 0, vz: 0, k: LET, x: 0, y: 0, z: 0, age: 0, life: Infinity, turn: 0, rate: 0, lag: 0, kind: 0, size: 1, shape: 0, glint: false });
@@ -109,14 +151,15 @@ const rock = (): Rock => ({ live: false, x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: 0, 
 export const createSwarm = (rnd: () => number = Math.random): Swarm => ({
   sats: Array.from({ length: SATS }, body), pieces: Array.from({ length: PIECES }, body),
   rocks: Array.from({ length: ROCKS }, rock),
-  bursts: Array.from({ length: BURSTS }, () => ({ x: 0, y: 0, z: 0, age: Infinity, size: 1, hard: 0 })), next: 0, hunter: -1, hunt: 0, r: 1, rnd,
+  bursts: Array.from({ length: BURSTS }, () => ({ x: 0, y: 0, z: 0, age: Infinity, size: 1, hard: 0 })), next: 0, hunter: -1, hunt: 0, eta: 0, r: 1, rnd,
   way: { lead: 0, n: 0, rx: 0, ry: 0, rz: 0, rvx: 0, rvy: 0, rvz: 0, wx: 0, wy: 0, wz: 0, wvx: 0, wvy: 0, wvz: 0, ax: 0, ay: -1 },
   pass: { on: false, ms: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, lx: 0, ly: 0, lz: 0, fresh: true },
   hits: 0, hard: 1, hx: 0, hy: 0, shipPx: 1,
+  aim: { on: 0, x: 0, y: 0, z: 0, fast: 0, ship: body() }, held: false,
 });
 
 /** No piece is after the ship any more. */
-const forget = (sw: Swarm) => { sw.hunter = -1; sw.way.lead = 0; sw.pass.on = false; };
+const forget = (sw: Swarm) => { sw.hunter = -1; sw.eta = 0; sw.way.lead = 0; sw.pass.on = false; sw.aim.on = 0; };
 
 export function clearSwarm(sw: Swarm) {
   for (const b of sw.sats) b.live = false;
@@ -134,6 +177,8 @@ export const swarmBusy = (sw: Swarm) => sw.sats.some((b) => b.live) || sw.pieces
 /** Scratch for orbitPoint and for a body to work on, so that a step makes nothing. */
 const P = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, w: 0 };
 const SCRATCH = body();
+/** The ship's way from where it is, looked ahead along for a piece that is to meet it: its places at each step (from the planet), on a body of its own. */
+const AHEAD = body(), GX = new Float64Array(FORE + 1), GY = new Float64Array(FORE + 1), GZ = new Float64Array(FORE + 1), N: Point = { x: 0, y: 0, z: 0 };
 const spread = (sw: Swarm, by: number) => (sw.rnd() * 2 - 1) * by;
 
 /**
@@ -233,16 +278,111 @@ export function ahead(sw: Swarm, i: number, secs: number, out: Point) {
   return out;
 }
 
-/** Send the piece nearest `mark` after it. False with none that would last the way. */
-export function hunt(sw: Swarm, mark: Point) {
-  let near = Infinity;
+/** How big plain shard `i` is drawn for its size: no two the same. */
+export const shardScale = (i: number) => 0.65 + 0.2 * (i % 4);
+/** How wide piece `i` is drawn `ahead` seconds from now, px at 1x: across the ball it turns in, and as small as it will have burnt away to by then. */
+export const drawnSize = (b: Body, i: number, ahead = 0) =>
+  2 * (b.shape > 0 ? PART_REACH[b.shape - 1] : SHARD_REACH * shardScale(i)) * b.size * Math.max(0, Math.min(1, (b.life - b.age - ahead) / BURN));
+
+/**
+ * How far along its way in the piece that is seen coming is, `u` of its time gone. Drawn onto the ship (`way` 0): slowly at first and quickest at the last, as
+ * a rock comes in. On a way of its own (1): off its orbit over the first of its time and steady from there, so it is nowhere much faster than on the whole.
+ */
+const comeIn = (u: number, way: number) => {
+  const e = u * u * (1.6 - 0.6 * u);
+  return way > 0 ? e + ((u < PEEL ? (u * u) / (2 * PEEL) : u - PEEL / 2) / (1 - PEEL / 2) - e) * way : e;
+};
+/** `b` going round on `lie` at the slow pace, on its ellipse. */
+const onLie = (b: Body, lie: Lie) => { b.far = b.wfar = lie.far; b.inc = b.winc = lie.inc; b.ax = b.wax = lie.ax; b.th = lie.th; b.pace = b.wpace = 1; b.ox = b.oy = b.oz = b.vx = b.vy = b.vz = 0; b.lag = 0; return b; };
+/** Where a ship on `lie` will be over the next `eta` seconds if it goes on round as it is: left in GX, GY and GZ, a place a step. Returns the fastest it goes, px/s. */
+function foresee(lie: Lie, eta: number, r: number) {
+  const g = onLie(AHEAD, lie), dt = eta / FORE, n = Math.max(1, Math.ceil(dt * 30));
+  let fast = 0;
+  orbitPoint(g, r, 1, P);
+  GX[0] = P.x; GY[0] = P.y; GZ[0] = P.z;
+  for (let j = 1; j <= FORE; j++) {
+    for (let s = 0; s < n; s++) move(g, dt / n, r);
+    GX[j] = g.x; GY[j] = g.y; GZ[j] = g.z;
+    fast = Math.max(fast, Math.hypot(GX[j] - GX[j - 1], GY[j] - GY[j - 1], GZ[j] - GZ[j - 1]) / dt);
+  }
+  return fast;
+}
+/**
+ * How much of the way between the two piece `p` would close by its own moving, px as the window shows it, sent now on a way of its own to where the ship
+ * (at `mark`, struck within `reach` px) will be in `eta` seconds (`foresee` has looked). 0 where that is no fair way: it is nearer the ship than OFF times
+ * `least` px as the window shows them or would close less than that itself, would have to move faster than `fast` px/s, would go through the planet or out
+ * of what `seen` allows, or the ship would be the one that closes most of the way.
+ */
+function fairWay(p: Body, mark: Point, eta: number, r: number, reach: number, least: number, way: number, fast: number, seen?: (at: Point) => boolean) {
+  let px = p.x, py = p.y, pz = p.z, sx = mark.x, sy = mark.y, own = 0;
+  const from = Math.hypot(px - sx, py - sy);
+  if (from < OFF * least) return 0;
+  const b = Object.assign(SCRATCH, p), dt = eta / FORE, n = Math.max(1, Math.ceil(dt * 15));
+  for (let j = 1; j <= FORE; j++) {
+    for (let s = 0; s < n; s++) move(b, dt / n, r);
+    // the ship then, the place the piece is making for, and the piece: as stepSwarm will have them
+    const e = comeIn(j / FORE, way), tx = mark.x + GX[j] - GX[0], ty = mark.y + GY[j] - GY[0], tz = mark.z + GZ[j] - GZ[0];
+    const ax = tx + way * (GX[FORE] - GX[j]), ay = ty + way * (GY[FORE] - GY[j]), az = tz + way * (GZ[FORE] - GZ[j]);
+    const dx = b.x - ax, dy = b.y - ay, dz = b.z - az, k = Math.min(1, (MEET * reach) / (Math.hypot(dx, dy, dz) || 1));
+    N.x = b.x + (ax + dx * k - b.x) * e; N.y = b.y + (ay + dy * k - b.y) * e; N.z = b.z + (az + dz * k - b.z) * e;
+    if (Math.hypot(N.x - px, N.y - py, N.z - pz) > fast * dt || Math.hypot(N.x, N.y, N.z) < r || (seen && !seen(N))) return 0;
+    // (its own share of the closing: how far it has moved along the line between the two)
+    const gx = (px + N.x - sx - tx) / 2, gy = (py + N.y - sy - ty) / 2;
+    own -= ((N.x - px) * gx + (N.y - py) * gy) / (Math.hypot(gx, gy) || 1);
+    px = N.x; py = N.y; pz = N.z; sx = tx; sy = ty;
+  }
+  const closed = from - Math.hypot(px - sx, py - sy);
+  return closed > 0 && own >= OWN * closed && own >= OFF * least ? own : 0;
+}
+
+/**
+ * Send the piece nearest `mark` after it. False with none that would last the way.
+ * `eta` above 0: it is to be seen coming for that many seconds. Then the piece is the nearest of those far enough off for its way to be watched (`r`: the ship's
+ * reach, px) and near enough to come at a natural speed, that `seen` allows (left out: any) and that will last the way; it flies in to the hull in `eta` seconds
+ * and strikes then, and no other piece strikes the ship meanwhile (stepSwarm). False with no such piece: none is sent.
+ * `fair`: what the piece must be besides (left out: nothing). Never one drawn smaller than `fair.size` when it strikes. With `fair.way` above 0 the piece seen
+ * coming is the one that closes the most of the way to the ship by its own moving, of those far enough off that have a fair way of their own (`fairWay`): it
+ * is sent on that way. `held` is left saying whether a piece would have gone as it always did and none was sent. With `fair.late` there is a piece to send
+ * wherever one is in reach: with none as big as `fair.size` on a fair way of its own, the one drawn largest when it strikes of those that have a fair way,
+ * whatever their size, and with none of those the one drawn largest of all in reach; it flies a way of its own and at that pace as the others do.
+ */
+export function hunt(sw: Swarm, mark: Point, eta = 0, r = 0, seen?: (at: Point) => boolean, fair?: Fair) {
+  const least = eta > 0 ? Math.max(ETA_NEAR, ETA_RADII * r) : 0, most = eta > 0 ? Math.max(2 * least, (ETA_FAST * eta) / 1.4) : Infinity, last = Math.max(HUNT, eta) + 1;
+  const size = fair ? fair.size : 0, way = fair && eta > 0 ? Math.max(0, Math.min(1, fair.way)) : 0, late = fair?.late === true;
+  // (`spare`: the piece that goes with none fit, once the wait for one is over and not before: how wide it is drawn, and whether it has a fair way of its own)
+  let near = Infinity, best = 0, any = false, fast = 0, spare = -1, wide = 0, fairly = false;
   forget(sw); sw.hunt = 0;
+  // (the ship's way is looked along once for all of them; with no limit asked for, a piece still comes no faster than a rock)
+  if (fair && way > 0) { fast = fair.pace * foresee(fair.lie, eta, sw.r); if (!(fair.pace > 0)) fast = ETA_FAST; }
   for (let i = 0; i < sw.pieces.length; i++) {
     const p = sw.pieces[i];
-    if (!p.live || p.age < ARM || p.life - p.age < HUNT + 1) continue;
-    const d = Math.hypot(p.x - mark.x, p.y - mark.y, p.z - mark.z);
-    if (d < near) { near = d; sw.hunter = i; }
+    if (!p.live || p.age < ARM || p.life - p.age < last) continue;
+    const d = Math.hypot(p.x - mark.x, p.y - mark.y, p.z - mark.z), old = d >= least && d <= most && (eta <= 0 || !seen || seen(p));
+    any ||= old;
+    const across = size > 0 || late ? drawnSize(p, i, eta > 0 ? eta : HUNT) : 0, small = across < size;
+    // (a piece under the size, or with no fair way, is looked at only as the spare, and only while no fit piece has been found)
+    if (small && (!late || sw.hunter >= 0)) continue;
+    if (way > 0) {
+      const own = fairWay(p, mark, eta, sw.r, r, least, way, fast, seen);
+      if (!small && own > best) { best = own; sw.hunter = i; }
+      // (the spare: one with a fair way before one that is only in reach, and of either kind the one drawn widest)
+      else if (late && sw.hunter < 0 && across > 0 && (own > 0 ? !fairly || across > wide : old && !fairly && across > wide)) { fairly = own > 0; wide = across; spare = i; }
+    } else if (old) {
+      if (!small) { if (d < near) { near = d; sw.hunter = i; } }
+      else if (across > wide) { wide = across; spare = i; }
+    }
   }
+  if (sw.hunter < 0) sw.hunter = spare;
+  if (sw.hunter >= 0 && eta > 0) {
+    sw.eta = eta; sw.way.n = 0;
+    if (fair && way > 0) {
+      const m = sw.aim;
+      m.on = way; m.x = GX[FORE]; m.y = GY[FORE]; m.z = GZ[FORE]; m.fast = fair.pace > 0 ? fast : 0;
+      orbitPoint(onLie(m.ship, fair.lie), sw.r, 1, P);
+      m.ship.x = P.x; m.ship.y = P.y; m.ship.z = P.z;
+    }
+  }
+  sw.held = sw.hunter < 0 && any;
   return sw.hunter >= 0;
 }
 
@@ -307,11 +447,11 @@ export function commit(sw: Swarm) {
 
 /**
  * Let go of the piece that came down the hull, wherever it has got to: it keeps the place and the speed it has, and from there falls back to its own orbit
- * (no jump to it). One sent straight onto the ship is dropped as it always was.
+ * (no jump to it), and so does one that was being seen coming straight for the ship. One sent straight onto it with no such time is dropped as it always was.
  */
 export function letGo(sw: Swarm) {
   const p = sw.pieces[sw.hunter], w = sw.way;
-  if (p?.live && (w.lead !== 0 || sw.pass.on) && w.n > 0) {
+  if (p?.live && (w.lead !== 0 || sw.pass.on || sw.eta > 0) && w.n > 0) {
     orbitPoint(p, sw.r, p.pace, P);
     p.ox = p.x - P.x; p.oy = p.y - P.y; p.oz = p.z - P.z; p.vx = w.wvx - P.vx; p.vy = w.wvy - P.vy; p.vz = w.wvz - P.vz; p.k = LET_GO;
   }
@@ -394,7 +534,12 @@ export function stepSwarm(sw: Swarm, h: number, r: number, moons: readonly Obsta
     for (const c of clouds) if (c.r > 0 && within(s, c, c.r)) { blow(sw, i); break; }
   }
   for (const k of sw.rocks) if (k.live) moveRock(sw, k, h);
-  if (sw.hunter >= 0) { if (!ship || !sw.pieces[sw.hunter].live) letGo(sw); else sw.hunt += h; }
+  // (the step in which a piece that is to be seen coming was sent does not count toward its time: it is seen coming for the whole of it)
+  // (nor is one on a way of its own waited for long past its time; while that time runs, the ship it was sent to meet goes on round beside the real one)
+  if (sw.hunter >= 0) {
+    if (!ship || !sw.pieces[sw.hunter].live || (sw.aim.on > 0 && sw.hunt > sw.eta + LATE)) letGo(sw);
+    else if (sw.eta <= 0 || sw.way.n > 0) { if (sw.aim.on > 0 && sw.hunt < sw.eta) move(sw.aim.ship, Math.min(h, sw.eta - sw.hunt), r); sw.hunt += h; }
+  }
   for (let n = 0; n < PIECES; n++) {
     const p = sw.pieces[n];
     if (!p.live) continue;
@@ -408,6 +553,24 @@ export function stepSwarm(sw: Swarm, h: number, r: number, moons: readonly Obsta
         // Held to its pass: through the place the ship was to be at the crossing and straight on, whatever the ship does meanwhile.
         c.ms += h * 1000;
         p.x = at.x + committedAxis(c.ms, c.x, c.vx); p.y = at.y + committedAxis(c.ms, c.y, c.vy); p.z = at.z + committedAxis(c.ms, c.z, c.vz);
+      } else if (sw.eta > 0 && sw.aim.on > 0) {
+        // Seen coming on a way of its own: from its place on its orbit to the hull where the ship will be when its time is up. That place is the ship as it
+        // is now, moved on by what it still had to go round when the piece set off; so it lies still while the ship flies to it, and is the ship itself at
+        // the end, whatever the ship has done. Never faster than it may be: a piece that would have to hurry comes a little late.
+        const m = sw.aim, g = m.ship, on = sw.hunt < sw.eta ? m.on : 0, e = comeIn(Math.min(1, sw.hunt / sw.eta), m.on);
+        const ax = ship.x + on * (m.x - g.x), ay = ship.y + on * (m.y - g.y), az = ship.z + on * (m.z - g.z);
+        const dx = p.x - ax, dy = p.y - ay, dz = p.z - az, k = Math.min(1, (MEET * ship.r) / (Math.hypot(dx, dy, dz) || 1));
+        let nx = p.x + (ax + dx * k - p.x) * e, ny = p.y + (ay + dy * k - p.y) * e, nz = p.z + (az + dz * k - p.z) * e;
+        if (m.fast > 0 && w.n > 0 && h > 1e-4) {
+          const far = Math.hypot(nx - w.wx, ny - w.wy, nz - w.wz), most = m.fast * h;
+          if (far > most) { nx = w.wx + ((nx - w.wx) * most) / far; ny = w.wy + ((ny - w.wy) * most) / far; nz = w.wz + ((nz - w.wz) * most) / far; }
+        }
+        p.x = nx; p.y = ny; p.z = nz;
+      } else if (sw.eta > 0) {
+        // Seen coming: from its own place on its orbit in to the hull in `eta` seconds, slowly at first and quickest at the last, as a rock comes in.
+        const u = Math.min(1, sw.hunt / sw.eta), e = u * u * (1.6 - 0.6 * u), dx = p.x - ship.x, dy = p.y - ship.y, dz = p.z - ship.z;
+        const k = 1 - e * (1 - Math.min(1, (MEET * ship.r) / (Math.hypot(dx, dy, dz) || 1)));
+        p.x = ship.x + dx * k; p.y = ship.y + dy * k; p.z = ship.z + dz * k;
       } else {
         const u = Math.min(1, sw.hunt / HUNT), k = u * u * (3 - 2 * u);
         if (w.lead !== 0 && pivot) { w.ax = pivot.ax; w.ay = pivot.ay; p.x += (at.x + w.ax * w.lead - p.x) * k; p.y += (at.y + w.ay * w.lead - p.y) * k; p.z += (at.z - p.z) * k; }
@@ -427,7 +590,9 @@ export function stepSwarm(sw: Swarm, h: number, r: number, moons: readonly Obsta
         continue;
       }
     }
-    if (ship && !sw.pass.on && !(struck & SHIP) && within(p, ship, ship.r)) { p.live = false; struck |= SHIP; sw.hx = p.x - ship.x; sw.hy = p.y - ship.y; if (after) forget(sw); continue; }
+    // A piece that is being seen coming strikes when its time is up and it is on the hull (one on a way of its own: when it has got there), and until then
+    // nothing else can: a stray that drifts through the ship meanwhile goes on by. With no such piece out, whichever is first within the ship's reach strikes, as it always did.
+    if (ship && !sw.pass.on && !(struck & SHIP) && (sw.eta > 0 ? after && ship.r > 0 && sw.hunt >= sw.eta && (sw.aim.on <= 0 || within(p, ship, ship.r)) : within(p, ship, ship.r))) { p.live = false; struck |= SHIP; sw.hx = p.x - ship.x; sw.hy = p.y - ship.y; if (after) forget(sw); continue; }
     if (after) continue;
     for (let i = 0; i < SATS; i++) {
       const s = sw.sats[i];
@@ -512,6 +677,13 @@ export function dealFate(d: Fates, rnd: () => number, near: number, salvage: num
 /** The card last dealt was not played (the cloud burnt away, or the ship went home, before the piece that was to end it had): it is the next cloud's again. */
 export const returnFate = (d: Fates) => { if (d.at > 0) d.at--; };
 
+/**
+ * Whether the strike has been held back for a fit piece for as long as it may be (`--rocket-hit-hold`): wreckage must be able to end a ship, so a strike
+ * that is due does not wait without end for a piece of the least size on a fair way of its own (`Fair`). `held`: how long this cloud's strike has been held
+ * back with pieces about and none fit, s; `most`: the longest it is held so, s (0: for as long as it takes, as it was). From then a piece that is not fit goes
+ * (`Fair.late`, `hunt`).
+ */
+export const heldLong = (held: number, most: number) => most > 0 && held >= most;
 /** A piece sent straight onto the ship waits for the ship to be seen for the whole of its end; after this long of waiting with the ship in sight, s, it goes all the same. */
 export const HIT_WAIT = 6;
 /**
@@ -520,3 +692,9 @@ export const HIT_WAIT = 6;
  * ship in sight, s. A planet so small or so near the window's edge that no pass is ever long enough still ends a ship: after HIT_WAIT it goes anyway.
  */
 export const strikeSeen = (view: number, need: number, room: boolean, waited: number) => need <= 0 || waited >= HIT_WAIT || (room && view >= need);
+/**
+ * For how long that piece is to be seen coming, s (0: it comes as it always did, the nearest piece and at once). `lead`: the seconds asked for; `waited`: as
+ * for strikeSeen, and it also counts the time pieces spent coming that were then let go of (the ship went out of sight). After HIT_WAIT of that the ship is
+ * ended the old way, which needs no view and no piece far off: so a ship that can never be shown its end coming is still ended.
+ */
+export const strikeLead = (lead: number, waited: number) => (waited >= HIT_WAIT || !(lead > 0) ? 0 : lead);

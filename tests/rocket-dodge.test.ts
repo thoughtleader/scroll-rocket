@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HIT_WAIT, PAST, SHIP, SHORT, STAYS, STEPS, blow, commit, createSwarm, dodgeDraw, hunt, launch, letGo, onLine, passGap, stalk, stepSwarm, strikeSeen, type Pivot } from '../src/core/swarm';
+import { HIT_WAIT, PAST, SHIP, SHORT, STAYS, STEPS, blow, commit, createSwarm, dodgeDraw, hunt, launch, letGo, onLine, passGap, stalk, stepSwarm, strikeLead, strikeSeen, type Pivot } from '../src/core/swarm';
 import { orbitPoint } from '../src/core/orbit';
 import { debrisAt, dodge, dodgeDistance } from '../src/assets/dodge';
 
@@ -174,5 +174,80 @@ describe('the step aside from a piece of wreckage', () => {
     expect(struck & SHIP).toBe(SHIP);
     expect(ms).toBeLessThan(dodge.crossingMs);
     expect(ms).toBeGreaterThan(dodge.minimumWarningMs);
+  });
+});
+
+describe('the ship\'s end, seen coming', () => {
+  /**
+   * The card that ends the ship, as flight/sats plays it with no step aside. The ship goes round inside a cloud of pieces (one of them always within its reach),
+   * a ship that nothing strikes until a piece is sent; the piece is sent once the end will be seen (`view`: the seconds of clear view it has, of the `need`) and
+   * is to be seen coming for `lead` seconds. `sight`: the ship is in sight for this long at a time and then out of it for a second, which lets go of any piece
+   * that is on its way; another is sent 2.5 s later. What came of it: when it was struck, how long after the piece that struck it was sent, how many pieces
+   * were let go of, and whether a piece other than the one sent ever struck.
+   */
+  function end(seed: number, lead: number, sight = Infinity, view = 10) {
+    const sw = createSwarm(seeded(seed)), mark = { x: 0, y: 0, z: 0, r: RAD }, ghost = { x: 0, y: 0, z: 0, r: 0 };
+    launch(sw, { far: 3.2, inc: 0, ax: 0, th: 0 }, { x: 150, y: -60, z: 0 }, R);
+    for (let t = 0; t < 1; t += H) stepSwarm(sw, H, R);
+    blow(sw, 0);
+    for (let t = 0; t < 6; t += H) stepSwarm(sw, H, R);
+    const stray = sw.pieces.find((b) => b.live)!;
+    let waited = 0, coming = false, tryAt = 0, sentAt = -1, sent = -1, dropped = 0;
+    for (let t = 0; t < 34; t += H) {
+      if (stray.live) { mark.x = stray.x + 3; mark.y = stray.y; mark.z = stray.z; }
+      const seen = t % (sight + 1) < sight;
+      if (seen && sw.hunter < 0 && t >= tryAt) {
+        const l = strikeLead(lead, waited), need = l > 0 ? Math.max(2.5, l + 0.7) : 2.5;
+        if (!strikeSeen(view, need, true, waited)) waited += H;
+        else if (hunt(sw, mark, l, RAD)) { coming = l > 0; sentAt = t; sent = sw.hunter; }
+        else if (l > 0) waited += H;
+      }
+      ghost.x = mark.x; ghost.y = mark.y; ghost.z = mark.z;
+      const struck = stepSwarm(sw, H, R, [], [], !seen ? null : sw.hunter < 0 ? ghost : mark);
+      if (struck & SHIP) return { at: t, since: t - sentAt, dropped, waited, byOther: sw.pieces[sent].live, staged: coming };
+      if (coming) { if (sw.hunter < 0) { coming = false; dropped++; tryAt = t + 2.5; } else waited += H; }
+    }
+    return { at: -1, since: -1, dropped, waited, byOther: false, staged: false };
+  }
+
+  it('is struck by the piece that was sent and by no other, the whole of the time after it set off', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const e = end(seed, 2.5);
+      expect(e.at).toBeGreaterThanOrEqual(0);
+      expect(e.staged).toBe(true);
+      expect(e.byOther).toBe(false);
+      expect(e.since).toBeGreaterThanOrEqual(2.5 - 1e-9);
+      expect(e.since).toBeLessThan(2.5 + 2 * H);
+      expect(e.dropped).toBe(0);
+      // a longer time asked for is a longer time given
+      const long = end(seed, 4);
+      expect(long.since).toBeGreaterThanOrEqual(4 - 1e-9);
+      expect(long.byOther).toBe(false);
+    }
+  });
+
+  it('is struck as it always was with no time asked for: at once, by whichever piece is within its reach', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const e = end(seed, 0);
+      expect(e.at).toBeGreaterThanOrEqual(0);
+      expect(e.staged).toBe(false);
+      expect(e.since).toBeLessThan(2 * H);
+    }
+  });
+
+  it('is still ended when every piece sent is let go of: after the wait, the old way', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      // in sight for a second and a half at a time: no piece ever has its two and a half seconds
+      const e = end(seed, 2.5, 1.5);
+      expect(e.at).toBeGreaterThanOrEqual(0);
+      expect(e.dropped).toBeGreaterThanOrEqual(3);
+      expect(e.waited).toBeGreaterThanOrEqual(HIT_WAIT);
+      expect(e.staged).toBe(false);
+      // and when the view is never long enough (a small planet, or one at the window's edge): the same
+      const blind = end(seed, 2.5, Infinity, 1);
+      expect(blind.at).toBeGreaterThanOrEqual(HIT_WAIT - 2 * H);
+      expect(blind.at).toBeLessThan(HIT_WAIT + 3);
+      expect(blind.staged).toBe(false);
+    }
   });
 });

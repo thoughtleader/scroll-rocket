@@ -54,6 +54,15 @@ export function markHeights(offsets: readonly number[], scrollMax: number, t: Ma
 export function markLead(share: number, vh: number, scrollMax: number, t: MarkTrack) {
   return Math.max(0, Math.min(share * vh, (t.r * scrollMax) / Math.max(1, markY(1, t) - markY(0, t))));
 }
+/** How far the page must be scrolled for the marks to stay while the ship is home, px: at the very top of the page nothing is drawn. */
+export const MARK_REST_TOP = 4;
+/** Whether the marks stay with the ship home and no planet out: the rest switch on (`on`: with marks at all), and the page scrolled `top` px off its top. */
+export const markRests = (on: boolean, top: number) => on && top > MARK_REST_TOP;
+/**
+ * The height (window px) of the tick that stands in for the planet while the ship is home, with the page scrolled `top` of `scrollMax` px: where the
+ * planet's centre would settle, by the same progress-to-height rule, so the tick passes a dash as that dash's heading passes the window's top.
+ */
+export const markTick = (top: number, scrollMax: number, t: MarkTrack) => markY(clamp(top / Math.max(1, scrollMax), 0, 1), t);
 /** The heading the reader is in with the page scrolled to `top`: the last one within `lead` px of the window's top or above it (or that the page's end has come to), -1 above the first. */
 export function markNow(offsets: readonly number[], top: number, scrollMax: number, lead = 0) {
   let lo = 0, hi = offsets.length - 1, at = -1;

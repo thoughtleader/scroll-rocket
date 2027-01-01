@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { markPhase, maxRollRate } from '../src/assets/polar-handoff';
+import { BATCHES_MOST, GEAR_WAIT, GEAR_WAIT_MOST, GEAR_WAIT_SATS, type Opens, QUIET_MS, SATS_WAIT, firstOpens, flightDeal, mayEncore } from '../src/core/orbit';
 import { GEAR_VIEW, HOME_ROOM, HOME_WAIT, type Orbit, createOrbit, flipRoom, homeRoom, orbitJoin, orbitLeaves, orbitMove, orbitPoint, orbitSeen, orbitSettled, orbitShade, orbitStart, orbitTall, orbitTug, orbitTurnAgain, orbitTurning, orbitView } from '../src/core/orbit';
 import { SCORCH_MAX, scorchLand, scorchStep } from '../src/core/wear';
 
@@ -424,5 +427,89 @@ describe('the ship round the planet', () => {
 
   it('keeps less under a low flight home for the flip than under a high one, but never less than the flip takes', () => {
     expect(flipRoom(400)).toBe(90); expect(flipRoom(180)).toBe(90); expect(flipRoom(160)).toBe(80); expect(flipRoom(119)).toBe(72); expect(flipRoom(0)).toBe(72);
+  });
+});
+
+describe('long stays and return visits', () => {
+  it('lets one more batch out only into an empty orbit, only after the quiet stretch, and never more than the flight may have', () => {
+    const T = 400000;
+    // as shipped a flight has its one batch, whatever the orbit and however long the stay
+    for (const had of [0, 1, 2, 3]) expect(mayEncore(1, had, 0, 0, T)).toBe(false);
+    // at 2: a second, once the orbit is empty and a minute and a half has gone by since anything went on there
+    expect(mayEncore(2, 1, 0, T - QUIET_MS, T)).toBe(true);
+    // never with anything out: one satellite, one piece or one rock still round the planet is enough to keep it in
+    for (const out of [1, 2, 4, 40]) for (const since of [0, QUIET_MS, 10 * QUIET_MS]) expect(mayEncore(3, 1, out, T - since, T)).toBe(false);
+    // never inside the quiet stretch, to the millisecond
+    for (const since of [0, 1, 30000, QUIET_MS - 1]) expect(mayEncore(3, 1, 0, T - since, T)).toBe(false);
+    expect(mayEncore(3, 1, 0, T - QUIET_MS, T)).toBe(true);
+    // never before the flight's first batch (that one has its own wait), and nothing has gone on yet to count from
+    expect(mayEncore(3, 0, 0, T - QUIET_MS, T)).toBe(false); expect(mayEncore(3, 1, 0, -1, T)).toBe(false);
+    // never past what the flight may have, and never past three whatever is asked for
+    expect(mayEncore(2, 2, 0, 0, T)).toBe(false); expect(mayEncore(3, 2, 0, 0, T)).toBe(true); expect(mayEncore(3, 3, 0, 0, T)).toBe(false);
+    expect(BATCHES_MOST).toBe(3); expect(mayEncore(9, 3, 0, 0, T)).toBe(false); expect(mayEncore(9, 2, 0, 0, T)).toBe(true);
+    // a stay of 450 s: with the first batch's hatch at 50 s and its wreckage gone at 176 s, the second cannot come before 266 s
+    let at = -1;
+    for (let t = 50000; t <= 450000 && at < 0; t += 1000) if (mayEncore(2, 1, t < 176000 ? 5 : 0, Math.min(t, 176000), t)) at = t;
+    expect(at).toBe(266000);
+  });
+
+  it('keeps the next batch in until the hull is at its home angle: no roll, no salute, no look at the planet (the flight closes over the whole rocket, so this reads the source)', () => {
+    const read = (f: string) => readFileSync(join(process.cwd(), 'src', f), 'utf8');
+    const flight = read('flight/flight.ts'), sats = read('flight/sats.ts');
+    // one reader of the hull's home angle, with all three of a quiet lap's moves in it, and handed out by the flight
+    const level = /const level = \(\) => ([^;]+);/.exec(flight)?.[1] ?? '';
+    for (const move of ['art.lap.a === 0', 'art.wag === 0', 'quiet.nod.a === 0']) expect(level, move).toContain(move);
+    expect(/return \{[^}]*\blevel\b[^}]*\};\s*\}\s*export type Flight/.test(flight)).toBe(true);
+    // the next batch asks it, on the line that says whether one may come
+    const encore = /const encore = ([^;]+);/.exec(sats)?.[1] ?? '';
+    expect(encore).toContain('mayEncore('); expect(encore).toContain('r.flight.level()');
+    // and so do the call home and the turn's announcement: a move added to the reader holds all three
+    expect(flight).toContain('if (level()) { quiet.askT = -1; return true; }');
+    expect(/ship\.orbit\.free = [^;]*&& level\(\);/.test(flight)).toBe(true);
+  });
+
+  it('opens a page load\'s first flight with the satellites as shipped, or by the day or the page: the same day or page, the same answer', () => {
+    // 0: the satellites, whatever the day and the page
+    for (let day = 20000; day < 20060; day++) for (let page = 0; page < 3; page++) expect(firstOpens(0, day, page)).toBe('sats');
+    // 1: by the day alone, the same all day on every page, and the other the day after
+    for (let day = 20000; day < 20060; day++) {
+      const a = firstOpens(1, day, 0);
+      for (let page = 0; page < 3; page++) expect(firstOpens(1, day, page)).toBe(a);
+      expect(firstOpens(1, day + 1, 0)).not.toBe(a);
+    }
+    // 2: by the page alone, the same on every day; the front page (0) keeps the satellites, and the other pages are of both kinds
+    for (let page = 0; page < 3; page++) for (let day = 20000; day < 20060; day++) expect(firstOpens(2, day, page)).toBe(firstOpens(2, 20000, page));
+    expect([0, 1, 2].map((page) => firstOpens(2, 7, page))).toEqual(['sats', 'turn', 'sats']);
+    // the flights after the first take turns from whatever it was, and a check's choice still wins
+    for (const first of ['sats', 'turn'] as Opens[]) {
+      let last: Opens | null = null;
+      const kinds: Opens[] = [];
+      for (let flight = 0; flight < 5; flight++) { last = flightDeal(last, null, first, 1, 0.5).opens; kinds.push(last); }
+      expect(kinds).toEqual(first === 'sats' ? ['sats', 'turn', 'sats', 'turn', 'sats'] : ['turn', 'sats', 'turn', 'sats', 'turn']);
+    }
+    expect(flightDeal(null, 'turn', 'sats', 1, 0).opens).toBe('turn'); expect(flightDeal('sats', 'sats', 'sats', 1, 0).opens).toBe('sats');
+  });
+
+  it('deals each flight its wait for the first gear: 2.4 s with no jitter, never under that, never over 12 s, and short enough before satellites', () => {
+    for (const last of [null, 'sats', 'turn'] as (Opens | null)[]) {
+      // no jitter: the wait it always had, whatever is drawn
+      for (const u of [0, 0.3, 1]) expect(flightDeal(last, null, 'sats', 0, u).gear).toBe(GEAR_WAIT);
+      const most = flightDeal(last, null, 'sats', 1, 0).opens === 'sats' ? GEAR_WAIT_SATS : GEAR_WAIT_MOST;
+      let lo = Infinity, hi = 0;
+      for (let i = 0; i <= 200; i++) {
+        const w = flightDeal(last, null, 'sats', 1, i / 200).gear;
+        expect(w).toBeGreaterThanOrEqual(GEAR_WAIT); expect(w).toBeLessThanOrEqual(most);
+        lo = Math.min(lo, w); hi = Math.max(hi, w);
+      }
+      // (the whole range is used, and half the jitter reaches half as far)
+      expect(lo).toBe(GEAR_WAIT); expect(hi).toBe(most);
+      expect(flightDeal(last, null, 'sats', 0.5, 1).gear).toBeCloseTo((GEAR_WAIT + most) / 2, 9);
+      // a jitter or a draw outside 0 to 1 is held to it
+      expect(flightDeal(last, null, 'sats', 7, 3).gear).toBe(most); expect(flightDeal(last, null, 'sats', -2, -1).gear).toBe(GEAR_WAIT);
+    }
+    expect(GEAR_WAIT).toBe(2.4); expect(GEAR_WAIT_MOST).toBe(12);
+    // before satellites the gear's longest turn (some 27 s from its hatch opening to it shut again) is over before they come due
+    expect(GEAR_WAIT_SATS + 27).toBeLessThan(SATS_WAIT / 1000 - 2);
+    expect(flightDeal(null, null, 'sats', 1, 1).gear).toBe(GEAR_WAIT_SATS); expect(flightDeal('sats', null, 'sats', 1, 1).gear).toBe(GEAR_WAIT_MOST);
   });
 });

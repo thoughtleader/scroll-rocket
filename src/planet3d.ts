@@ -37,7 +37,9 @@ import { detailAt, planetEcho } from './assets/small-details';
 import { createSats3D, solid } from './sats3d';
 import { fragments, moonPieces } from './assets/wreckage';
 import { scrollTarget } from './ScrollTarget';
+import { handed, type PlanetSays } from './core/frames';
 import { webglAvailable } from './webglProbe';
+import { orGrounded } from './grounded';
 import { RING_SPAN, WORLDS, type World } from './core/tune';
 import type { RocketParts } from './rocketParts3d';
 
@@ -60,6 +62,31 @@ const LIP_H = 0.045, LIP_OUT = 1.52, LIP_IN = 1.1;
 const EDGE_W = 0.025, EDGE_W_MIN = 1, EDGE_INK = 1.1, EDGE_LIT = 0.7, EDGE_FADE = 6;
 /** The planet's own axis is rolled this far clockwise on screen (the same 20 degrees the SVG planet and ring use). */
 const ROLL = -20 * Math.PI / 180;
+/**
+ * The half-tone step the planet's lit side ends in (PlanetFrame.dayEdge): how far it reaches from the light's first step toward the shade and toward the
+ * light, in the light's cosine, at full strength. At the shipped 0.6 it is 5 to 7 px wide on the planet at the end of a page.
+ */
+const DAY_EDGE = { shade: 0.103, lit: 0.047 } as const;
+/**
+ * The moons' night side (PlanetFrame.moonNight). `ink` is how far a night side goes toward ink as the light draws it (the planet's own night), `back` how much
+ * of that is taken back at full strength, and `rim` how far a face must be turned from the eye to keep the whole of it: one darker step round the outline,
+ * so that a paler moon still closes as a shape.
+ */
+const MOON_NIGHT = { ink: 0.62, back: 0.533, rim: 0.5 } as const;
+/** How light a colour is, 0 to 1. */
+const grey = (c: { x: number; y: number; z: number }) => 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;
+/**
+ * How far the moons' night side goes toward ink at strength `k` (0 to 1; 0: as far as the planet's, MOON_NIGHT.ink). It is never paler than the planet's own
+ * night beside it: `moon`, `lit` and `ink` are how light the moon's colour, the planet's surface and the ink are (0 to 1), `lift` how far the planet's night
+ * is lightened now (PlanetFrame.lift).
+ */
+export function moonNightInk(k: number, moon: number, lit: number, ink: number, lift = 0) {
+  const want = MOON_NIGHT.ink - MOON_NIGHT.back * Math.min(1, Math.max(0, k));
+  // the planet's night as the light draws it (its surface so far toward ink, then lightened), and the least ink that keeps the moon's as dark
+  const planet = lit + (ink - lit) * MOON_NIGHT.ink * (1 - Math.min(1, Math.max(0, lift))), span = moon - ink;
+  const least = span > 1e-6 ? (moon - planet) / span : 0;
+  return Math.min(MOON_NIGHT.ink, Math.max(want, least, 0));
+}
 /** Precession: the axis wobbles on a cone of this half-angle (deg) with this period (s). */
 const PREC_DEG = 6, PREC_T = 18;
 /** The rocket: its depth weave (px, s), how hard it leans toward the planet, and how far (px) the planet pulls at it. */
@@ -119,6 +146,11 @@ export type PlanetFrame = {
    * planet and the ring are (0 or absent: none).
    */
   dayLight?: number; ringShade?: number; pale?: number; soft?: number; lift?: number; moonCast?: number;
+  /**
+   * Where the night is wide: how wide the flat half-tone step is that the lit side ends in (0 to 1; 0 or absent: none, it ends in one line), and how far the
+   * moons' night side is taken back from ink (0 to 1; 0 or absent: as dark as the planet's night).
+   */
+  dayEdge?: number; moonNight?: number;
   /** How strong the planet's reflection on the ship's steel is on a close pass (0 or absent: never). */
   echo?: number;
   /**
@@ -229,6 +261,7 @@ const GLSL_COMMON = /* glsl */ `
   uniform vec3 uL;        // unit vector toward the light, world
   uniform float uSteps;
   uniform float uTerm;    // 1: a real terminator (night side, crisp day/night edge); 0: the soft half-lambert wrap
+  uniform float uDayEdge; // the half-tone step the lit side ends in, 0 to 1: how wide it is (0: none, the lit side ends in one line)
   // quantise x (0..1) into n flat levels, 1px soft edges; returns 0..1
   float quant(float x, float n) {
     float s = clamp(x, 0.0, 1.0) * n;
@@ -238,20 +271,31 @@ const GLSL_COMMON = /* glsl */ `
     return clamp((v - 1.0) / max(n - 1.0, 1.0), 0.0, 1.0);
   }
   // the toon light: col is the surface, d = n.l, sh (0..1) an extra cast shadow on the day side
+  // (one way out, at the end: with a return inside the branch some shader compilers warn that the result may be unset, once for each program)
   vec3 toonLight(vec3 col, vec3 muted, vec3 ink, float d, float sh) {
+    vec3 c;
     if (uTerm > 0.5) {
       float e = fwidth(d) * 0.9 + 0.07;
       float day = smoothstep(-e, e, d);
       float lv = quant(clamp(d, 0.0, 1.0), max(uSteps - 1.0, 2.0));
       vec3 night = mix(col, ink, 0.62);
       vec3 shade = mix(col, muted, 0.55);
-      vec3 c = mix(night, shade, day);
+      c = mix(night, shade, day);
+      // The lit side ends at the light's first step, a line straight across the belts where the light is nearly side on. With the edge on it ends in a
+      // flat step instead, half way to the shade tone, from a little on the lit side of that line to further on the shaded side: the limb's two flat steps.
+      if (uDayEdge > 0.0) {
+        float n = max(uSteps - 1.0, 2.0), at = 1.0 / n, e1 = max(fwidth(d) * 0.8, 1e-4);
+        float lo = at - ${DAY_EDGE.shade.toFixed(3)} * uDayEdge, hi = at + ${DAY_EDGE.lit.toFixed(3)} * uDayEdge;
+        lv = mix(0.5 / (n - 1.0) * smoothstep(lo, lo + e1, d), lv, smoothstep(hi, hi + e1, d));
+      }
       c = mix(c, col, day * lv);
-      return mix(c, mix(col, ink, 0.5), clamp(sh, 0.0, 1.0) * day);
+      c = mix(c, mix(col, ink, 0.5), clamp(sh, 0.0, 1.0) * day);
+    } else {
+      float x = d * 0.5 + 0.56 - 0.34 * sh;
+      float lit = quant(x, uSteps);
+      c = mix(mix(col, muted, 0.55), col, lit);
     }
-    float x = d * 0.5 + 0.56 - 0.34 * sh;
-    float lit = quant(x, uSteps);
-    return mix(mix(col, muted, 0.55), col, lit);
+    return c;
   }
 `;
 const GLSL_RING = /* glsl */ `
@@ -492,6 +536,7 @@ const MOON_FS = /* glsl */ `
   uniform vec3 uMoon, uMuted, uInk, uPC;
   uniform float uPR;       // planet radius, px (for its shadow)
   uniform float uAlpha;    // 1 whole; below that it is forming (or fading) and drawn blended
+  uniform float uNightBack;   // how much of the night side's ink is taken back (0: none, it is as dark as the planet's night)
   ${GLSL_COMMON}
   void main() {
     vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;   // a shard's inner faces show as it tumbles
@@ -500,7 +545,19 @@ const MOON_FS = /* glsl */ `
     float perp = length(rel - t * uL);
     float inShadow = (t < 0.0 && perp < uPR) ? 1.0 : 0.0;
     float d = dot(n, uL);
-    if (uTerm > 0.5) { gl_FragColor = vec4(toonLight(uMoon, uMuted, uInk, inShadow > 0.5 ? -0.5 : d, 0.0), uAlpha); return; }
+    if (uTerm > 0.5) {
+      float dn = inShadow > 0.5 ? -0.5 : d;
+      vec3 c = toonLight(uMoon, uMuted, uInk, dn, 0.0);
+      // The night side is a grey of the moon's own, not near black (beside the planet the ship is the one black shape): some of its ink is taken back, all but
+      // on the faces turned furthest from the eye, which keep it, one darker step round the outline.
+      if (uNightBack > 0.0) {
+        float e = fwidth(dn) * 0.9 + 0.07;
+        float rim = 1.0 - clamp(dot(n, normalize(cameraPosition - vW)), 0.0, 1.0), er = fwidth(rim) * 0.8 + 1e-3;
+        c += (uMoon - uInk) * uNightBack * (1.0 - smoothstep(-e, e, dn)) * (1.0 - smoothstep(${MOON_NIGHT.rim.toFixed(2)} - er, ${MOON_NIGHT.rim.toFixed(2)} + er, rim));
+      }
+      gl_FragColor = vec4(c, uAlpha);
+      return;
+    }
     float x = d * 0.5 + 0.56 - 0.5 * inShadow;
     float lit = quant(x, uSteps);
     vec3 shade = mix(uMoon, uMuted, 0.6);
@@ -718,7 +775,9 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
 
   // The planet, its ring and its moons take their light from here: the same table, with a direction of its own that follows the reader down the page
   // (the day). The ship, the satellites and the saucer keep U's, so they look the same wherever the page is.
-  const PU = { ...U, uL: { value: U.uL.value.clone() } };
+  const PU = { ...U, uL: { value: U.uL.value.clone() }, uDayEdge: { value: 0 } };
+  // (the moons' and their shards' own: how much of their night side's ink is taken back)
+  const nightBack = { value: 0 };
   const CU = { uMoonCast: { value: [new Vector4(), new Vector4()] }, uCastK: { value: 0 } };
 
   const sphereMat = new ShaderMaterial({
@@ -750,7 +809,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   });
   const moonMats = [0, 1].map(() => new ShaderMaterial({
     vertexShader: MOON_VS, fragmentShader: MOON_FS,
-    uniforms: { ...PU, uMoon: { value: v3(pal.moon) }, uMuted: { value: v3(pal.muted) }, uInk: { value: v3(pal.ink) }, uPC: { value: new Vector3() }, uPR: { value: 32 }, uAlpha: { value: 1 } },
+    uniforms: { ...PU, uMoon: { value: v3(pal.moon) }, uMuted: { value: v3(pal.muted) }, uInk: { value: v3(pal.ink) }, uPC: { value: new Vector3() }, uPR: { value: 32 }, uAlpha: { value: 1 }, uNightBack: nightBack },
   }));
 
   const planet = new Group();
@@ -816,7 +875,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       const mm = moonMats[mo].uniforms;
       const mat = new ShaderMaterial({
         vertexShader: MOON_VS, fragmentShader: MOON_FS, side: DoubleSide, transparent: true, depthWrite: false,
-        uniforms: { ...PU, uMoon: mm.uMoon, uMuted: mm.uMuted, uInk: mm.uInk, uPC: mm.uPC, uPR: mm.uPR, uAlpha: { value: 1 } },
+        uniforms: { ...PU, uMoon: mm.uMoon, uMuted: mm.uMuted, uInk: mm.uInk, uPC: mm.uPC, uPR: mm.uPR, uAlpha: { value: 1 }, uNightBack: nightBack },
       });
       const mesh = new Mesh(undefined, mat);
       mesh.frustumCulled = false; mesh.visible = false; mesh.rotation.order = 'XYZ';
@@ -826,8 +885,9 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     return it;
   };
   const hideFx = () => {
-    for (const row of shardPool) for (const it of row) if (it) it.mesh.visible = false;
-    for (const f of flashes) f.visible = false;
+    // (by index: this runs every frame the planet is whole, and nothing is made in a frame)
+    for (let r = 0; r < shardPool.length; r++) { const row = shardPool[r]; for (let k = 0; k < row.length; k++) { const it = row[k]; if (it) it.mesh.visible = false; } }
+    for (let k = 0; k < flashes.length; k++) flashes[k].visible = false;
     dust.visible = false;
   };
   const applyFx = (pf: PlanetFrame) => {
@@ -916,15 +976,17 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   const frameMs: number[] = [];
   const dbg: { frameMs: number[]; renderer: WebGLRenderer; planet?: PlanetFrame | null; rocket?: RocketFrame | null; pin?: Partial<RocketFrame> & { dx?: number; dy?: number; z?: number; bank?: number; pitch?: number }; bank?: number; rz?: number; lean?: number; parts?: RocketParts['debug'] } = { frameMs, renderer };
   dbg.parts = parts.debug;
-  // (Not gated on dev: starfield3d reads `rocket` from it for the shade the star field dims by.)
-  (window as unknown as { __planet3d?: unknown }).__planet3d = dbg;
+  // For captures and checks, in a development build only. (What the star field needs of this drawing it is handed through core/frames `handed`, below.)
+  if (process.env.NODE_ENV !== 'production') (window as unknown as { __planet3d?: unknown }).__planet3d = dbg;
   (dbg as { draw?: () => void }).draw = () => { stale = true; paint(); };
   const tmpW = new Vector3(), tmpP = new Vector3(), tmpE = new Vector3(), tmpN = new Vector3(), tmpA = new Vector3(), Z = new Vector3(0, 0, 1);
   const qb = new Quaternion(), qh = new Quaternion(), ql = new Quaternion();
 
   // What else is going on round the planet (the saucer, satellites and their pieces, something out of the hatch, a broken moon): the rare quiet events
   // (here and in the star field) wait for none of it. Asked only when one of them might start, not every frame.
-  (dbg as { busy?: () => boolean }).busy = () => !!saucerF || (!!satsS && swarmBusy(satsS)) || parts.deployed() || !!planetF?.fx;
+  const says: PlanetSays = { rocket: null, busy: () => !!saucerF || (!!satsS && swarmBusy(satsS)) || parts.deployed() || !!planetF?.fx };
+  (dbg as { busy?: () => boolean }).busy = says.busy;
+  handed.planet = says;
 
   // ---- the planet's reflection on the ship's steel (assets/small-details, planetEcho) ----
   // On a close pass in front of the planet, with the steel side toward the eye, a pale bowed limb crosses the steel once (a sweep of under a second), at most
@@ -1011,6 +1073,9 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       PU.uL.value.set(-Math.cos(dz), 0.3, Math.sin(dz)).normalize();
       U.uSteps.value = Math.max(2, Math.round(pf.steps));
       U.uTerm.value = pf.termOn ? 1 : 0;
+      PU.uDayEdge.value = Math.min(1, Math.max(0, pf.dayEdge ?? 0));
+      const mu = moonMats[0].uniforms;
+      nightBack.value = pf.moonNight ? MOON_NIGHT.ink - moonNightInk(pf.moonNight, grey(mu.uMoon.value), grey(sphereMat.uniforms.uLit.value), grey(mu.uInk.value), pf.lift ?? 0) : 0;
       U.uContrast.value = pf.ringContrast * (1 - 0.8 * (pf.pale ?? 0));   // in the pale morning the ring's bands are nearer one grey; they are clear by the first third
       planet.visible = true;
       planet.position.set(0, 0, pf.zp);
@@ -1164,7 +1229,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   // and more in a browser that has never seen the page. A flight that starts first paints nothing here and keeps the flat ship (`ready`, asked by
   // flight/draw) for those frames; the planet is still far off the screen then. Not with motion reduced (the warm-up stands still there, and the planet's
   // still picture must not wait for it), and not under a motion-trace harness, which replays as it always has.
-  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  const calm = orGrounded(matchMedia('(prefers-reduced-motion: reduce)'));
   let warming = false, drew = false, linkedAll = '__trace' in window;
   const hold = () => !linkedAll && !calm.matches;
   const later = (f: () => void) => setTimeout(() => { if (window.requestIdleCallback) window.requestIdleCallback(f, { timeout: 200 }); else f(); }, 16);
@@ -1249,15 +1314,18 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
         const target = Math.max(-BANK_MAX, Math.min(BANK_MAX, f.vx * BANK_K));
         bankS += (target - bankS) * (1 - Math.exp(-dt / BANK_TAU));
       } else lastRT = -1;
-      rocketF = f; dbg.rocket = f; mark();
+      rocketF = f; dbg.rocket = says.rocket = f; mark();
     },
     ready: () => !hold(),
     setSaucer(f) { saucerF = f; },
     setSats(s) { satsS = s; },
     setBooster(f, later) { if (!f && !boosterF) return; boosterF = f; if (!later) mark(); },
     dispose() {
-      const held = window as unknown as { __planet3d?: unknown };
-      if (held.__planet3d === dbg) delete held.__planet3d;
+      if (handed.planet === says) handed.planet = null;
+      if (process.env.NODE_ENV !== 'production') {
+        const held = window as unknown as { __planet3d?: unknown };
+        if (held.__planet3d === dbg) delete held.__planet3d;
+      }
       canvas.removeEventListener('webglcontextlost', lost);
       calm.removeEventListener('change', onCalm); warmRun++;
       flush.disconnect(); stale = dirty = false;

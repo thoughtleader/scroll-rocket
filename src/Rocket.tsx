@@ -5,13 +5,16 @@ import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useSt
 import { RocketFlame, RocketHalo, RocketPlasma, RocketRollBody } from './RocketArt';
 import { scrollTarget } from './ScrollTarget';
 import type { RocketAnchors } from './anchors';
-import { eventFlight, heldHome } from './core/asks';
+import { eventFlight, heldHome, homeOwed, shipWhole } from './core/asks';
+import { shipFrames } from './core/frames';
 import { createGeometry } from './core/geometry';
 import { orbitDrop, orbitSettled, orbitTurning } from './core/orbit';
 import { clamp } from './core/math';
+import { GROUNDED, GROUND_SETTLE, groundedHolds, groundedHome, orGrounded } from './grounded';
 import { mayLand, mayLaunch } from './core/pad';
 import { createPhysics } from './core/physics';
 import { createCount, createMind, createShip, createVapor, createWorld } from './core/state';
+import { lastTurn } from './core/swarm';
 import { createAlien } from './flight/alien';
 import { BoosterAlone, BoosterRide, BoosterRim, createBooster } from './flight/booster';
 import { arcLow, arcPlanet } from './core/arc';
@@ -34,7 +37,7 @@ import { type PadHost, createPadHost } from './stage/padHost';
 
 export type { RocketAnchors };
 export type { RocketCue, RocketEvent, RocketEventName, RocketHandle, RocketPhase } from './flight/rig';
-export { ROCKET_EVENTS } from './flight/rig';
+export { ROCKET_CUES, ROCKET_EVENTS } from './flight/rig';
 
 const REDUCED = '(prefers-reduced-motion: reduce)';
 /** With no rocket there is no orbit for the planet's track to keep clear of the button (ScrollTarget `drop`). */
@@ -51,7 +54,7 @@ const noDrop = (_r: number) => 0;
  * It is shy of the pointer (RCS jinks), flinches on the pad, and does a manoeuvre when clicked in flight. One rAF loop, only while it moves.
  * It flies at any window width from the breakpoint up (even over content); below it, or under reduced motion, it is the icon alone.
  */
-export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, onEvent, ref }: {
+export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, onEvent, grounded = false, ref }: {
   /** Whatever the pill opens is open: the rocket is home. */
   open: boolean;
   /** The pill has grown round the glyph. */
@@ -66,6 +69,13 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
   pad?: PadHost;
   /** Told of each public moment of a flight (flight/rig `ROCKET_EVENTS`; experimental), just after the frame it happened in. The window event `rocket:event` carries the same. */
   onEvent?: (e: RocketEvent) => void;
+  /**
+   * The reader's own switch: a ship that is out flies home at its own pace and no scroll calls it back; once it is down and the pad is quiet the page is as
+   * under reduced motion (the native scrollbar, no planet or stars, the stack standing still, no timer), marked `html[data-rocket-grounded]`. Off again, the
+   * next scroll launches. Nothing is stored: keeping the reader's choice is the host's. A host that keeps it may set that mark on <html> itself before the
+   * flight is up, so the page is so from its first paint: the flight takes the mark for its own when it comes up with `grounded` on.
+   */
+  grounded?: boolean;
   /** `launch()`, `home()` and `cue(name)` (experimental). */
   ref?: Ref<RocketHandle>;
 }) {
@@ -86,10 +96,17 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
   const arrivedRef = useRef(arrived);
   const padSync = useRef<(() => void) | null>(null);
   const halt = useRef<(() => void) | null>(null);
+  const groundedRef = useRef(grounded);
+  const ground = useRef<(() => void) | null>(null);
   const routed = useRef<(() => void) | null>(null);
   // What the host asks through the ref goes to the flight once it is up (before then, and where it never flies, each answers false).
   const asks = useRef<RocketHandle | null>(null);
-  useImperativeHandle(ref, () => ({ launch: () => asks.current?.launch() ?? false, home: () => asks.current?.home() ?? false, cue: (name) => asks.current?.cue(name) ?? false }), []);
+  // (a host may call from inside a frame callback of its own: a start there takes no other loop's frame back, core/frames)
+  useImperativeHandle(ref, () => ({
+    launch: () => shipFrames.fromHost(() => asks.current?.launch() ?? false),
+    home: () => shipFrames.fromHost(() => asks.current?.home() ?? false),
+    cue: (name) => shipFrames.fromHost(() => asks.current?.cue(name) ?? false),
+  }), []);
   const at = useRef(anchors);
   const padRef = useRef(pad);
   const [hasBooster] = useState(() => !!pad?.s.booster);
@@ -111,6 +128,10 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     pillRef.current = pill; arrivedRef.current = arrived;
     padSync.current?.();
   }, [pill, arrived]);
+  useEffect(() => {
+    groundedRef.current = grounded;
+    ground.current?.();
+  }, [grounded]);
 
   // The parent's `onMount` is a new function each render; read fresh, it is not a dependency, so the rocket below is built
   // once and never rebuilt (listeners, rAF, flight state) when the parent re-renders.
@@ -120,7 +141,11 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     const layerEl = layer.current, rocketEl = rocket.current, flameEl = flame.current, plasmaEl = plasma.current, splashEl = splash.current, clipEl = clip.current, hullEl = hull.current;
     if (!layerEl || !rocketEl || !flameEl || !plasmaEl || !splashEl || !clipEl || !hullEl) return;
     const docEl = document.documentElement;
-    const blocked = () => matchMedia(REDUCED).matches || matchMedia('(hover: none)').matches;
+    // What keeps it on the pad. `cannot`: reduced motion (or the grounded mark, which stands for it) or a touch screen. `blocked` (the rig's): that, or
+    // grounded with the ship home, before the mark is set. A grounded ship that is out is not blocked: its flight home is flown like any other.
+    const calm = orGrounded(matchMedia(REDUCED), docEl);
+    const cannot = () => calm.matches || matchMedia('(hover: none)').matches;
+    const blocked = () => cannot() || (groundedRef.current && ship.phase === 'pad');
     const dbg = window as unknown as Dbg;
 
     // A clock that dev checks can slow down (window.__rocketTimeScale), so a 300ms flip can be photographed.
@@ -159,10 +184,15 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     const boost = rim.current && ride.current && rideFlame.current && alone.current && aloneFlame.current
       ? { halo: rim.current, stack: ride.current, flame: rideFlame.current, fall: alone.current, fallFlame: aloneFlame.current } : null;
     sea.use(now);
+    // A flight home the host asked for while the booster was still up (when, on the flight's clock; -1: none).
+    let homeHeld = -1;
+    // The ship is whole: not lost, and not struck and turning before it comes apart (core/asks). Only a whole ship is called home.
+    const whole = () => shipWhole(ship.lostT, lastTurn.ms);
     // The parts, each built on the ones before it (they reach the later ones through the rig).
     const rig = {
       els: { layerEl, rocketEl, flameEl, plasmaEl, splashEl, clipEl, hullEl, boost, puffEls: puffEls.current },
       docEl, at, openRef, pillRef, arrivedRef, blocked, dbg, time, now, logEv, tell: (name) => say(momentNamed(name)), cues: {}, ship, world, mind, vap, cnt, loop, seq, sea, start: () => start(),
+      homeOwed: () => homeOwed(ship.landWanted, homeHeld >= 0, groundedRef.current, ship.phase !== 'pad'),
     } as Rig;
     const geo = (rig.geo = createGeometry({ ship, world, sky: scrollTarget, booster: () => seq.s.booster, stacked: () => seq.s.stacked }));
     const fx = (rig.fx = createParticles(rig));
@@ -173,8 +203,10 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     const count = (rig.count = createCountdown(rig));
     const flight = (rig.flight = createFlight(rig));
     const booster = (rig.booster = createBooster(rig));
-    const crew = createCrew(rig), sats = createSats(rig), alien = createAlien(rig, sats);
-    const input = createInput(rig);
+    // (what a flight leaves round the planet, and the sky, go as after any flight, grounded or not; and a grounded reader's scroll reaches no flight, in the air either)
+    const leaving = { ...rig, blocked: cannot };
+    const crew = createCrew(rig), sats = createSats(leaving), alien = createAlien(leaving, sats);
+    const input = createInput({ ...rig, blocked: () => cannot() || groundedRef.current });
     routed.current = () => input.navigated('route');
 
     const { puffs, anyPuff, renderPuffs } = fx;
@@ -189,11 +221,12 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     scrollTarget.arcs = seq.s.booster;
     // (the planet's track ends where the ship's lowest orbit is clear of the corner button: the planet asks how low that is)
     scrollTarget.drop = orbitDrop;
-    const padDepth = createPadDepth(rig), atmos = createAtmos(rig);
+    const padDepth = createPadDepth(rig), atmos = createAtmos(leaving);
     // (a flight's first paints, made in the page's quiet moments, with the 3D up, this loop at rest, nothing at work on the pad and a flight possible
     // here; what the way home needs and a flight already up still lacks, in its steady orbit: flight/prime. Not where the layer is never shown, and
-    // not while a motion-trace harness drives the page: its pictures stay as they were recorded)
-    const unprime = blocked() || '__trace' in window ? () => {} : primePaints(layerEl, plasmaEl, {
+    // not while a motion-trace harness drives the page: its pictures stay as they were recorded. The grounded mark does not count here: it can be on
+    // <html> before the flight is up and go without a new mount, and the primer waits it out itself)
+    const unprime = matchMedia(REDUCED).matches || matchMedia('(hover: none)').matches || '__trace' in window ? () => {} : primePaints(layerEl, plasmaEl, {
       up: () => !!scrollTarget.gl?.ready(), also: atmos.prime,
       flying: () => ship.phase !== 'pad' || !!seq.s.pre,
       rest: () => !loop.raf && world.eligible && !seq.s.work,
@@ -203,11 +236,16 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
       sea: () => !!seq.s.booster && world.tune.barge > 0,
     });
 
-    // A flight home the host asked for while the booster was still up (when, on the flight's clock; -1: none), and the flight home as a host's ask makes it.
-    let homeHeld = -1;
-    const wantHome = () => { homeHeld = -1; ship.landWhy = 'host'; ship.landQuick = false; ship.landWanted = true; };
+    // The flight home as a host's ask makes it (a held one is then no longer held).
+    const wantHome = (why = 'host') => { homeHeld = -1; ship.landWhy = why; ship.landQuick = false; ship.landWanted = true; };
+    // Grounded: whether the mark is on <html> and the flight's to take off, and when the pad last changed. The flight sets the mark; a host that keeps the
+    // reader's choice may have set it before the flight was up (`hosted`), so that the page is grounded from its first paint. Coming up grounded, the flight
+    // takes that mark for its own, with no beat to wait: nothing has been drawn that could jump. Coming up not grounded, it takes it off: the prop decides.
+    const found = docEl.hasAttribute(GROUNDED), hosted = found && groundedRef.current;
+    let down = hosted, padAt = 0;
+    if (found && !hosted) docEl.removeAttribute(GROUNDED);
     const pace = () => { const k = dbg.__rocketTimeScale; return typeof k === 'number' && k > 0 ? k : 1; };
-    const frame = (ts: number) => {
+    const frame = shipFrames.frame((ts: number) => {
       loop.raf = 0;
       const t = now();
       // (how long after the frame's own time the clock was read, on the flight's clock: the ship is drawn where it is at the frame's time, flight/draw `leadTo`)
@@ -224,9 +262,11 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
       sats.frame(t, dt, alien.busy());
       stepTouches(rig, t); // before the ship is drawn, so the probe's puffs go out in the same frame
       if (homeHeld >= 0) {
-        const how = heldHome(homeHeld, ship.phase === 'chase', ship.lostT < 0, ship.landWanted, Math.max(mind.lastScroll, mind.engageT), mayLand(seq.s));
+        const how = heldHome(homeHeld, ship.phase === 'chase', whole(), ship.landWanted, Math.max(mind.lastScroll, mind.engageT), mayLand(seq.s));
         if (how === 'go') wantHome(); else if (how === 'drop') homeHeld = -1;
       }
+      // (a ship that was struck is not sent home: it comes apart where it is, and the stack the truck then brings stays on its pad)
+      if (groundedRef.current && groundedHome(ship.phase === 'chase', whole(), ship.landWanted, mayLand(seq.s))) wantHome('grounded');
       // (a ship that has been hit is neither flown nor drawn: flight/sats ends its flight)
       if (ship.phase === 'chase') { if (ship.lostT < 0) frameChase(t, dt); }
       else if (ship.phase === 'land') frameLand(t, dt);
@@ -238,15 +278,25 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
       scrollTarget.near = ship.phase === 'chase' && ship.arc.s < 1 ? arcPlanet(ship.arc.s) : 1;
       scrollTarget.flying = ship.phase === 'chase' && !(ship.lostT >= 0 && t - ship.lostT > LOST_MS - 800); // the planet (ScrollTarget) is out only while the rocket chases it
       renderPuffs(t, dt);
-      if (ship.phase === 'pad' && !anyPuff() && !atmos.busy() && !fueling(t) && cnt.cd === 'idle' && !seq.s.pre && !seq.s.launchQueued && !booster.busy() && !sats.busy() && !alien.busy()) { layerEl.dataset.show = '0'; setShiver(false); drop3d(); alien.reset(); sats.reset(); return; }
+      if (ship.phase === 'pad' && !anyPuff() && !atmos.busy() && !fueling(t) && cnt.cd === 'idle' && !seq.s.pre && !seq.s.launchQueued && !booster.busy() && !sats.busy() && !alien.busy()) {
+        layerEl.dataset.show = '0'; setShiver(false); drop3d(); alien.reset(); sats.reset();
+        // Grounded and home: once the pad has stood quiet for a beat the mark goes on <html> and every part is still. This loop keeps that beat's time
+        // (no timer); a pad still at work wakes it when it is done (`seq.watch` below).
+        if (!groundedRef.current || down || !groundedHolds(seq.s)) return;
+        if (performance.now() - padAt < GROUND_SETTLE) { loop.raf = requestAnimationFrame(frame); return; }
+        down = true; docEl.setAttribute(GROUNDED, '');
+        return;
+      }
       // Staying out for good (idle 0) and drifting to a stop: nothing left to animate.
       if (ship.phase === 'chase' && world.tune.idle <= 0 && ship.ctl.station && Math.abs(ship.vy) < 3 && Math.abs(ship.vx) < 3 && world.tune.orbit <= 0 && !anyPuff() && !ship.man && !seq.s.stacked && !booster.busy() && !alien.busy() && !sats.busy()) return;
       if (!loop.raf) loop.raf = requestAnimationFrame(frame); // (a launch queued during this frame has started the loop again already)
-    };
+    });
     const start = () => {
       if (loop.raf) return;
       loop.last = now();
       loop.raf = requestAnimationFrame(frame);
+      // (this loop's frame comes first in a frame the planet's and the stars' loops share, whichever a scroll woke first: core/frames)
+      shipFrames.started();
     };
 
     halt.current = () => {
@@ -262,6 +312,8 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     // What changes the pad from outside the flight: a launch queued on its work (the loop must be up to take it), and everything being
     // brought home at once (the window crossing a breakpoint) while the rocket is away.
     const unwatch = seq.watch((s, was) => {
+      padAt = performance.now();
+      if (groundedRef.current && !down && groundedHolds(s)) start(); // (grounded, and the pad is quiet now)
       if (s.snaps !== was.snaps) { booster.reset(); padDepth.near(); if (ship.phase !== 'pad') finishLand('pad reset'); }
       if (s.launchQueued && !was.launchQueued) start();
       if (homeHeld >= 0 && mayLand(s) && !mayLand(was)) start(); // (a held flight home: the pad is clear for the ship now)
@@ -283,7 +335,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
         return true;
       },
       home: () => {
-        if (ship.phase !== 'chase' || ship.lostT >= 0) return false;
+        if (ship.phase !== 'chase' || !whole()) return false;
         // (with the booster still up the ask is held and the booster is not hurried home for it: the frame passes it on once the pad is clear, core/asks)
         if (!ship.landWanted) { if (mayLand(seq.s)) wantHome(); else homeHeld = now(); }
         start();
@@ -293,6 +345,8 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     };
 
     padSync.current = () => { measure(now()); crew.sync(); if (ship.phase !== 'pad') start(); };
+    // The switch was turned. On: the loop is up to send a ship that is out home, or to see the pad quiet. Off: the mark goes, and the pad is a pad again.
+    ground.current = () => { if (!groundedRef.current && down) { down = false; docEl.removeAttribute(GROUNDED); } measure(now()); crew.sync(); start(); };
     page.readTune();
     rocketEl.style.visibility = 'hidden';
     docEl.dataset.rocketPhase = phase;
@@ -300,7 +354,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     measure(now());
     mounted();
     crew.sync(); // the pad may be parked already
-    if (seq.s.launchQueued) start(); // the page was scrolled before the flight was up
+    if (seq.s.launchQueued || groundedRef.current) start(); // the page was scrolled before the flight was up, or it is grounded from the start
     // Debug hook for captures and checks: `next dev` only (NODE_ENV is production in every `next build`, previews included).
     // Dev checks only: put a number of flights home on the ship's tiles.
     if (process.env.NODE_ENV !== 'production') dbg.__shipWear = (n: number) => { ship.scorch = ship.scorchTo = n; };
@@ -338,6 +392,9 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
       drop3d();
       halt.current = null;
       padSync.current = null;
+      ground.current = null;
+      // (a mark the host had set is left as it was found while `grounded` is still on: the host's word for the page with no flight up, and for the next one)
+      if (down && !(hosted && groundedRef.current)) docEl.removeAttribute(GROUNDED);
       delete dbg.__rocket;
     };
   }, [sea]);
