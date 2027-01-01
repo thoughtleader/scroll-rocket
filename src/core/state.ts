@@ -45,9 +45,9 @@ export const createWorld = (vh: number, cw: number, sh: number): World => ({
 /** The ship: where it is, what it is doing and what its engines were asked for. The flight physics works on this and nothing else of its own. */
 export const createShip = () => ({
   phase: 'pad' as 'pad' | 'chase' | 'land', stage: 'flop' as 'flop' | 'flip' | 'bounce',
-  x: 0, y: 0, vx: 0, vy: 0, ang: 0, angV: 0, sCur: 1, liftT: -1, launchT: -1e9, acc: 0, rising: false, goAround: false, inLane: false, thrNow: 0, plasmaCur: 0, scorch: 0, scorchTo: 0, visited: false, lostT: -1, poise: 0 as 0 | 1, poiseK: 0,
+  x: 0, y: 0, vx: 0, vy: 0, ang: 0, angV: 0, sCur: 1, liftT: -1, launchT: -1e9, acc: 0, rising: false, goAround: false, returning: false, inLane: false, thrNow: 0, plasmaCur: 0, scorch: 0, scorchTo: 0, visited: false, lostT: -1, poise: 0 as 0 | 1, poiseK: 0,
   // coming home (`landRound`: it was called out of an orbit, so the fall begins with the turn's beat; the flight sets it at every call)
-  landWanted: false, landWhy: 'idle', landQuick: false, landRound: true, homing: false, holdY: -1, x0: 0, y0: 0, yFlip: 0, vTerm: 600, landT: 0, anchorY: 0, bounceT: 0, touched: false, stowWaitT: -1,
+  landWanted: false, landWhy: 'idle', landQuick: false, landRound: true, landShade: -1, homing: false, holdY: -1, x0: 0, y0: 0, yFlip: 0, vTerm: 600, landT: 0, anchorY: 0, bounceT: 0, touched: false, stowWaitT: -1,
   man: null as Man | null, manCount: 0, fxNow: NO_FX, jinkT: -1e9, near: 0,
   // The shy sidestep: the home point shifts (eased) away from a resting cursor and stays there; one sidestep per cooldown.
   shyOff: 0, shyTgt: 0, shyCool: -1e9, Tact: 0, Rx: 0, Ry: 0, rcsT: { r: -1e9 }, trailT: -1e9, homeAskT: -1e9,
@@ -98,7 +98,8 @@ export const createShip = () => ({
   // The way up with a booster (core/arc): how far along (1: over, or none), when the booster parted (clock ms, -1 not yet), how long the rest takes (s) and the share of that gone by.
   orbit: createOrbit(), shown: 1, homeSize: 1, // round the planet (core/orbit); its size as last drawn, whatever its depth, and as it was when it left for home
   // (`from`: how far along it was when the booster parted, where that was short of the usual place: the rest of the way starts there)
-  // (`pace`: the share of its planned pace it flies that way at, 1 or less: where the plan would have it faster than it may go, the way takes longer instead)
+  // (`pace`: how fast the way's own clock runs on this step: 1 as planned; under 1 where the plan would have the ship faster than it may go, so the way takes
+  // longer; over 1 where it would all but stand over the top, core/arc overPace)
   arc: { s: 1, t0: -1, T: 0, q: 0, up: 0, out: 0, low: 0, from: 0, pace: 1 },
 });
 export type Ship = ReturnType<typeof createShip>;

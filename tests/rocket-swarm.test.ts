@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ASIDE, HIT_WAIT, HUNT, NEAR, PIECES, QUIET, SALVAGE, SATS, SHIP, STRUCK, ahead, blow, createFates, createSwarm, dealFate, hunt, launch, letGo, returnFate, stepSwarm, strikeLead, swarmBusy, throwRock, type Swarm } from '../src/core/swarm';
+import { ASIDE, HIT_WAIT, HUNT, NEAR, PIECES, QUIET, SALVAGE, SATS, SHIP, STRUCK, ahead, blow, cardBack, createFates, createSwarm, dealFate, hunt, launch, letGo, putBack, returnFate, stepSwarm, strikeLead, swarmBusy, throwRock, type Fate, type Fates, type Swarm, salvageDraw } from '../src/core/swarm';
 import { orbitPoint } from '../src/core/orbit';
 
 const R = 46, H = 1 / 60, LIE = { far: 3, inc: 24, ax: 17, th: 3.4 }, FROM = { x: -110, y: -20, z: 30 };
@@ -156,6 +156,65 @@ describe('the deck a cloud of wreckage is dealt from', () => {
     expect(again[1]).toBe(STRUCK);
     expect(again[0]).not.toBe(STRUCK);
   });
+
+  it('puts a card nobody saw back for the next cloud (--rocket-card-keep), never one that came to pass, and the ship\'s end as it always did', () => {
+    for (const card of [NEAR, SALVAGE, ASIDE]) expect([cardBack(card, false, false, true), cardBack(card, true, false, true), cardBack(card, false, false, false)]).toEqual([true, false, false]);
+    for (const keep of [true, false]) expect([cardBack(STRUCK, true, false, keep), cardBack(STRUCK, false, true, keep), cardBack(QUIET, false, false, keep), cardBack(-1, false, false, keep)]).toEqual([true, false, false, false]);
+  });
+
+  it('keeps the ship\'s end the second or third card dealt however many clouds of a first deck end unseen', () => {
+    for (let seed = 1; seed <= 200; seed++) {
+      const d = createFates(), rnd = seeded(seed), seen = seeded(seed + 1000), played: number[] = [];
+      for (let cloud = 0; cloud < 100; cloud++) {
+        const card = dealFate(d, rnd, 50, 50, 60, 50);
+        if (card === STRUCK) break;
+        played.push(card);
+        if (cardBack(card, seen() < 0.5, false, true)) putBack(d, card);
+      }
+      expect([1, 2]).toContain(new Set(played).size);
+    }
+  });
+
+  it('puts one unseen card a deck back and never moves the ship\'s end past the third cloud: loss by cloud 3 at the latest', () => {
+    // (a first deck after another, all drawn from one run of numbers; the four weights as shipped and with one or two kinds taken out, and from none of the
+    // other cards ever seen to every one)
+    const rnd = seeded(12345), seen = seeded(54321), clouds = new Map<number, number>();
+    for (const [near, salvage, aside] of [[50, 50, 60], [0, 50, 60], [50, 0, 60], [50, 50, 0], [0, 50, 0], [0, 0, 0], [5, 100, 5]]) {
+      for (const share of [0, 0.25, 0.5, 1]) for (const keep of [true, false]) for (let n = 0; n < 500; n++) {
+        const d = createFates();
+        let cloud = 1;
+        for (; cloud < 20; cloud++) {
+          const card = dealFate(d, rnd, near, salvage, aside, 50);
+          if (card === STRUCK) break;
+          if (cardBack(card, seen() < share, false, keep)) putBack(d, card);
+        }
+        clouds.set(cloud, (clouds.get(cloud) ?? 0) + 1);
+      }
+    }
+    expect([...clouds.keys()].sort()).toEqual([2, 3]);
+    expect([...clouds.values()].reduce((a, b) => a + b)).toBe(28000);
+  });
+
+  it('puts an unseen card back where the ship\'s end still comes by the third cloud, once a deck, and the ship\'s own card as often as it is asked', () => {
+    const rnd = seeded(5), deck = (...cards: Fate[]): Fates => ({ cards, n: cards.length, at: 0, decks: 1, back: 0 });
+    const deal = (d: Fates) => dealFate(d, rnd, 50, 50, 60, 50);
+    const unseen = (d: Fates) => { const card = deal(d); putBack(d, card); return card; };
+    // the end second in the deck: the card before it comes again, once
+    let d = deck(NEAR, STRUCK, SALVAGE, ASIDE);
+    expect([unseen(d), unseen(d), deal(d)]).toEqual([NEAR, NEAR, STRUCK]);
+    // the end third: nothing before it goes back
+    d = deck(NEAR, SALVAGE, STRUCK, ASIDE);
+    expect([unseen(d), unseen(d), deal(d)]).toEqual([NEAR, SALVAGE, STRUCK]);
+    // the end already dealt: a card of what is left goes back once, and the ship's own still does as often as it is asked
+    d = deck(STRUCK, NEAR, SALVAGE, ASIDE);
+    expect([unseen(d), unseen(d), unseen(d), deal(d), deal(d), deal(d)]).toEqual([STRUCK, STRUCK, STRUCK, STRUCK, NEAR, SALVAGE]);
+    d = deck(STRUCK, NEAR, SALVAGE, ASIDE);
+    deal(d);
+    expect([unseen(d), unseen(d), deal(d)]).toEqual([NEAR, NEAR, SALVAGE]);
+    // and the next deck may again
+    Object.assign(d, { cards: [ASIDE, STRUCK, NEAR, SALVAGE], at: 0, decks: 2 });
+    expect([unseen(d), unseen(d), deal(d)]).toEqual([ASIDE, ASIDE, STRUCK]);
+  });
 });
 
 
@@ -306,5 +365,36 @@ describe('the piece that ends the ship is seen coming', () => {
     for (struck = 0; t < HUNT + 1 && !(struck & SHIP); t += H) struck = stepSwarm(sw, H, R, [], [], mark);
     expect(struck & SHIP).toBe(SHIP);
     expect(t).toBeLessThan(HUNT);
+  });
+});
+
+describe('which clouds have a salvage', () => {
+  // (a draw that counts its calls: at --rocket-salvage-late 0 no number may be taken that was not taken before)
+  const draws = (v: number) => { let n = 0; return { rnd: () => { n++; return v; }, n: () => n }; };
+  it('at --rocket-salvage-late 0 only the salvage card has one, answered at the first look, with no draw', () => {
+    for (const card of [QUIET, NEAR, SALVAGE, ASIDE, STRUCK]) for (const doomed of [false, true]) {
+      const d = draws(0);
+      expect(salvageDraw(card, doomed, false, 50, 0, d.rnd)).toBe(card === SALVAGE && !doomed);
+      expect(d.n()).toBe(0);
+    }
+  });
+  it('above 0 a cloud whose piece goes by answers once that piece has gone, and then by its chance', () => {
+    for (const card of [NEAR, ASIDE]) {
+      expect(salvageDraw(card, true, false, 50, 45, () => 0)).toBe(null);
+      expect(salvageDraw(card, false, false, 50, 45, () => 0.44)).toBe(true);
+      expect(salvageDraw(card, false, false, 50, 45, () => 0.46)).toBe(false);
+    }
+  });
+  it('never a second on a flight, never with the ship to be ended, never with --rocket-salvage at 0', () => {
+    for (const card of [QUIET, NEAR, SALVAGE, ASIDE, STRUCK]) expect(salvageDraw(card, false, true, 50, 100, () => 0)).toBe(false);
+    expect(salvageDraw(STRUCK, true, false, 50, 100, () => 0)).toBe(false);
+    expect(salvageDraw(STRUCK, false, false, 50, 100, () => 0)).toBe(false);
+    for (const card of [NEAR, ASIDE]) expect(salvageDraw(card, false, false, 0, 100, () => 0)).toBe(false);
+    expect(salvageDraw(QUIET, false, false, 50, 100, () => 0)).toBe(false);
+  });
+  it('with no deck (--rocket-loss at 100) it is --rocket-salvage\'s chance, as it was', () => {
+    expect(salvageDraw(-1, false, false, 50, 45, () => 0.49)).toBe(true);
+    expect(salvageDraw(-1, false, false, 50, 45, () => 0.51)).toBe(false);
+    expect(salvageDraw(-1, true, false, 50, 45, () => 0)).toBe(false);
   });
 });

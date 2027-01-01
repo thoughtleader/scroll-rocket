@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { closeThin, flameWhole } from '../src/assets/flames';
 import { PLUME, delugeOn, plumeGap } from '../src/core/scene';
 import { DEFAULTS, type Tuned, readTune } from '../src/core/tune';
+import { thinLook, type Weights, wholeLook } from '../src/flame3d';
 
 /** The plume of a launch (core/scene.ts): when the deluge runs, and the channel the smoke leaves round the stack. */
 describe('the deluge', () => {
@@ -50,5 +52,44 @@ describe('the channel between the two banks of smoke', () => {
     expect(plumeGap(wake - 25, wake)).toBeLessThan(plumeGap(wake - 25));
     expect(plumeGap(wake - PLUME.shut - 10, wake)).toBe(0);
     expect(plumeGap(20, wake)).toBe(0);
+  });
+});
+
+/** The flames drawn whole (flame3d `wholeLook`): which flame gets which, and the values that give the flames as they were. */
+describe('the flames drawn whole', () => {
+  const only = (k: keyof Weights): Weights => ({ air: 0, high: 0, brake: 0, landing: 0, [k]: 1 });
+
+  it('closes the booster\'s core in air and at the landing burn, and nothing of the ship\'s', () => {
+    for (const k of ['air', 'landing'] as const) {
+      expect(wholeLook(true, only(k), 0.7, 1, 1).close).toBeCloseTo(0.91);
+      expect(wholeLook(false, only(k), 0.7, 1, 1)).toEqual({ close: 0, open: 0 });
+    }
+  });
+
+  it('opens the ship\'s plume out of its nozzle above the clouds, and not the booster\'s', () => {
+    expect(wholeLook(false, only('high'), 0.7, 1, 1)).toEqual({ close: 0, open: 1 });
+    expect(wholeLook(true, only('high'), 0.7, 1, 1)).toEqual({ close: 0, open: 0 });
+  });
+
+  it('leaves the braking burn as it was', () => {
+    for (const booster of [true, false]) expect(wholeLook(booster, only('brake'), 1, 1, 1)).toEqual({ close: 0, open: 0 });
+  });
+
+  it('gives the flames as they were at 0, and one shape where the looks are off', () => {
+    for (const k of ['air', 'high', 'landing'] as const) for (const booster of [true, false]) expect(wholeLook(booster, only(k), 0, 0, 1)).toEqual({ close: 0, open: 0 });
+    expect(wholeLook(false, only('high'), 0.7, 1, 0).open).toBe(0);
+    const world = {} as Tuned;
+    readTune((_, d) => d, world);
+    expect(flameWhole).toEqual({ close: DEFAULTS.flameClose, bell: DEFAULTS.plumeBell });
+    readTune((name, d) => (name === '--rocket-flame-close' || name === '--rocket-plume-bell' ? 0 : d), world);
+    expect(flameWhole).toEqual({ close: 0, bell: 0 });
+    readTune((_, d) => d, world);
+  });
+
+  it('takes a flame under about 12 px wide as too narrow for two colours', () => {
+    expect(thinLook(closeThin[0] - 2)).toBe(1);
+    expect(thinLook(closeThin[1] + 2)).toBe(0);
+    expect(thinLook(11.5)).toBeGreaterThan(0.3);
+    expect(thinLook(11.5)).toBeLessThan(0.7);
   });
 });

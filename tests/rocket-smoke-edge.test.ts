@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS, type Tuned, readTune } from '../src/core/tune';
-import { farAt } from '../src/core/view';
-import { puffOwn, smokeHang, smokeStops, topLeft, topVary } from '../src/flight/atmos';
+import { puffOwn, smokeStops, topLeft, topVary } from '../src/flight/atmos';
 
-/** The edge of the launch smoke (flight/atmos.ts): its own stamp, the pale tops that differ, what hangs behind, and the off value that is the smoke as it was. */
+/** The edge of the launch smoke (flight/atmos.ts): its own stamp, the pale tops that differ, and the off value that is the smoke as it was. */
 /* It ships off; these are held at the half strength it was drawn and looked at with. */
 const HALF = 0.5;
 describe('the edge of the launch smoke', () => {
@@ -57,18 +56,7 @@ describe('the edge of the launch smoke', () => {
     expect(bare / 600).toBeGreaterThan(0.26); expect(bare / 600).toBeLessThan(0.4);
   });
 
-  it('changes nothing at 0: every top as it was, and all of the smoke left', () => {
+  it('changes nothing at 0: every top as it was', () => {
     for (const own of [0, 0.2, 0.5, 0.99]) { expect(topVary(own, 0)).toBe(1); expect(topLeft(own, 0)).toBe(1); }
-    for (const far of [1, 0.8, 0.6, DEFAULTS.padFar]) expect(smokeHang(far, DEFAULTS.padFar, 0)).toBe(1);
-  });
-
-  it('thins what hangs behind only once the stack has gone, and with the pad', () => {
-    const edge = HALF, small = DEFAULTS.padFar;
-    // (smoke is made until the stack is 150 px up: all of it is there until then, so the tower is as covered as it was)
-    for (const up of [0, 12, 43, 116, 150]) expect(smokeHang(farAt(up, small), small, edge)).toBe(1);
-    const mid = smokeHang(farAt(330, small), small, edge), end = smokeHang(small, small, edge);
-    expect(mid).toBeLessThan(1); expect(end).toBeLessThan(mid); expect(end).toBeCloseTo(0.5, 9);
-    // (a pad that never recedes: nothing to thin by, and no division by nothing)
-    expect(smokeHang(1, 1, edge)).toBe(1);
   });
 });

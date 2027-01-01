@@ -37,6 +37,28 @@ export function leadTo(L: Lead, n: number, mx: number, my: number, ma: number, a
   L.x = L.mx * L.f; L.y = L.my * L.f; L.a = L.ma * L.f;
 }
 
+/**
+ * The same for the planet's way in, which is read from how far along the ship's arc is (`ship.arc.s`, stepped with it; core/arc `arcPlanet`): the planet comes
+ * on a quarter more or less from one frame to the next unless what it is handed is the arc at the frame's own time. `was`: the arc at the last frame, as
+ * stepped; `s`: what was handed on for it.
+ */
+export type ArcLead = { lead: Lead; was: number; s: number };
+export const newArcLead = (s = 1): ArcLead => ({ lead: newLead(), was: s, s });
+/** A step that added more than this to the arc put it there (the parting does); and the most that is handed on while the way is not over. */
+const ARC_JUMP = 0.01, ARC_SHORT = 0.9999;
+/**
+ * The arc to hand on for a frame: `s` as stepped, `n` steps after the last frame, `acc` and `late` as `leadTo` takes them. What a step added is taken as the
+ * mean of the frame's steps. It never goes back, and never says the way is over before the arc does. Off (`on` false), on a new stretch of flight (`fresh`),
+ * with the way over or the arc set back for another flight, it is `s` itself.
+ */
+export function arcLead(A: ArcLead, on: boolean, fresh: boolean, s: number, n: number, acc: number, late: number) {
+  const back = s < A.was, step = n > 0 ? (s - A.was) / n : 0;
+  A.was = s;
+  if (!on || fresh || back || s >= 1) { leadNone(A.lead); return (A.s = s); }
+  leadTo(A.lead, n, step > 0 && step < ARC_JUMP ? step : 0, 0, 0, acc, late);
+  return (A.s = Math.max(A.s, Math.min(s + A.lead.x, ARC_SHORT)));
+}
+
 export function createDraw(r: Rig) {
   const { ship, world, seq, logEv, at } = r;
   const { rocketEl, flameEl, plasmaEl, splashEl, hullEl } = r.els;
@@ -51,6 +73,8 @@ export function createDraw(r: Rig) {
     rollArm: false, rollT0: -1, rollFrom: 0, rollTo: 0, rollDur: 800, rollV: 0, phi: 0, phiDrawn: 0,
     // even frames (`leadTo`): what this frame's drawing adds to the stepped ship, and how long after the frame's own time its clock was read (ms; Rocket's frame)
     lead: newLead(), late: 0,
+    // and the arc as the planet is told it (`arcLead`)
+    arc: newArcLead(),
     // quiet laps (flight/flight `quietLap`): a slow roll out from the home angle and back (deg and deg/s) and the salute's bank (deg), each on top of the roll
     // program's angle in the frame sent to the 3D ship and nowhere else; 0 is home, and 0 is all they ever are under a motion trace
     lap: { a: 0, v: 0 }, wag: 0,
@@ -59,19 +83,23 @@ export function createDraw(r: Rig) {
   // Off while a motion-trace harness drives the page (it sets window.__trace): what it recorded is the ship drawn at its steps.
   const even = !('__trace' in window);
   let leadPh = ship.phase;
-  /** No lead: the ship is drawn at its step (it has just been put somewhere: the pad, a liftoff). */
-  const still = () => leadNone(art.lead);
+  /** No lead: the ship is drawn at its step (it has just been put somewhere: the pad, a liftoff), and the arc is handed on as it stands. */
+  const still = () => { leadNone(art.lead); art.arc = newArcLead(ship.arc.s); };
   /**
    * The frame's lead, once its steps are taken (flight/flight): `n` of them, the last from (`x0`, `y0`) heading `a0`. Nothing is carried over a change of phase
    * (the frame it changes in is drawn at its step), and nothing is added once it is down: on the pad it stands where its step has it.
    */
   const lead = (n: number, x0: number, y0: number, a0: number) => {
-    const L = art.lead, changed = ship.phase !== leadPh;
+    const L = art.lead, changed = ship.phase !== leadPh, was = leadPh;
     leadPh = ship.phase;
+    // (--target-even: the planet's own switch, whatever the ship's is)
+    arcLead(art.arc, even && world.tune.targetEven >= 0.5, changed, ship.arc.s, n, ship.acc, art.late / 1000);
     if (!even || world.tune.smooth < 0.5 || (ship.phase === 'land' && ship.stage === 'bounce')) { leadNone(L); return; }
-    if (changed) leadNone(L);
+    // (but for the way home's first frame, --rocket-handover: the ship goes on from where it is, and dropping the lead there was a step in what is seen)
+    const fresh = changed && !(was === 'chase' && ship.phase === 'land' && world.tune.handover >= 0.5);
+    if (fresh) leadNone(L);
     leadTo(L, n, ship.x - x0, ship.y - y0, wrap(ship.ang - a0), ship.acc, art.late / 1000);
-    if (changed) L.f = L.x = L.y = L.a = 0;
+    if (fresh) L.f = L.x = L.y = L.a = 0;
   };
   // The re-entry streaks flick (the stylesheet's rocket-flick) only while the heat shows: an animation on SVG paths repaints the page's root layer every frame,
   // seen or not, so it is paused (data-live="0") whenever the plasma is at 0.
@@ -196,7 +224,10 @@ export function createDraw(r: Rig) {
     const gl3 = scrollTarget.gl, xw = ship.x + ship.fxNow.ox;
     const edge = scrollTarget.glLeft + (ship.r3d ? 8 : 36);
     // (and its programs linked: a flight begun in the first moment after a cold load flies flat for the frames that takes, rather than stop for them)
-    const want3d = world.r3dCfg >= 0.5 && !!gl3 && gl3.ready() && (ship.phase === 'chase' || ship.phase === 'land') && (ship.orbit.on || (xw > edge && xw < world.dims.cw - 8));
+    // (a flight home that left from over the far side at the window's edge drifts on past it, core/orbit orbitLeavesOver: it stays the 3D one, and keeps the
+    // orbit's shade, which only lessens from there, on the way back and with time (the pad may stand at that edge too), so it lights up and not all at once)
+    const drift = ship.r3d && ship.phase === 'land' && ship.landShade >= 0;
+    const want3d = world.r3dCfg >= 0.5 && !!gl3 && gl3.ready() && (ship.phase === 'chase' || ship.phase === 'land') && (ship.orbit.on || (xw > edge && (xw < world.dims.cw - 8 || drift)));
     if (want3d !== ship.r3d) { ship.r3d = want3d; rocketEl.dataset.r3d = want3d ? '1' : '0'; }
     // Its depth follows the flight: the share of the way from the pad to the planet's lane it has covered (0 on the pad, 1 at the lane), eased. Continuous in x, y, so it never snaps.
     const sp3 = scrollTarget.pos;
@@ -305,7 +336,7 @@ export function createDraw(r: Rig) {
           // (a launch is looked at from close in, world.zoom: bigger, and that much farther from the pad's foot)
           // (`show` is what the gear, a relay, a salvage and a look through the porthole wait for: never with the hull off its home angle, `art.lap` and `art.wag`,
           // which belong to an orbit and are not drawn out of one)
-          x: world.dims.pad.x + (xw + ld.x - world.dims.pad.x) * world.zoom, y: artY(29.56) + (ship.y + ship.fxNow.oy + ld.y - artY(29.56)) * world.zoom, u: (size / 24) * ship.sCur * world.zoom, a: a + ld.a, roll: art.phi + (ship.orbit.on ? art.lap.a + art.wag : 0), vx: ship.vx, vy: ship.vy, shade, wear: ship.hull.wear, hull: ship.hull, park: ship.orbit.on ? orbitSettled(ship.orbit) && !ship.visited : undefined, show: !ship.orbit.on || (art.lap.a === 0 && art.wag === 0 && orbitSettled(ship.orbit) && orbitSeen(ship.orbit, scrollTarget.pos.r, GEAR_VIEW, world.dims.cw, world.dims.vh, ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.5 * scrollTarget.pos.r)), dim: ship.orbit.on ? orbitShade(ship.orbit, ship.x, ship.y, scrollTarget.pos.r, world.dims.cw) : 0, alarm: ship.alarm, flinch: world.tune.dodgeFlinch,
+          x: world.dims.pad.x + (xw + ld.x - world.dims.pad.x) * world.zoom, y: artY(29.56) + (ship.y + ship.fxNow.oy + ld.y - artY(29.56)) * world.zoom, u: (size / 24) * ship.sCur * world.zoom, a: a + ld.a, roll: art.phi + (ship.orbit.on ? art.lap.a + art.wag : 0), vx: ship.vx, vy: ship.vy, shade, wear: ship.hull.wear, hull: ship.hull, park: ship.orbit.on ? orbitSettled(ship.orbit) && !ship.visited : undefined, show: !ship.orbit.on || (art.lap.a === 0 && art.wag === 0 && orbitSettled(ship.orbit) && orbitSeen(ship.orbit, scrollTarget.pos.r, GEAR_VIEW, world.dims.cw, world.dims.vh, ship.orbit.z > 0 && ship.x < scrollTarget.pos.cx - 0.5 * scrollTarget.pos.r)), dim: ship.orbit.on ? orbitShade(ship.orbit, ship.x, ship.y, scrollTarget.pos.r, world.dims.cw) : drift ? (ship.landShade = Math.min(ship.landShade, orbitShade(ship.orbit, ship.x, ship.y, scrollTarget.pos.r, world.dims.cw), 1 - smooth(clamp((t - ship.landT - 700) / 800, 0, 1)))) : 0, alarm: ship.alarm, flinch: world.tune.dodgeFlinch,
           fx: sx, fy: sy, fo: flameOp * lit,
           fl3: { len: lenQ, wid: widBase, th, dying, e, brake: ship.fxNow.brake || burn, flick: world.tune.flameFlick, core: world.tune.flameCore, parts: world.tune.flameParts }, puffs: puffQ.splice(0),
           bare: ship.orbit.on, bankOn: world.r3dBankCfg >= 0.5 && !ship.orbit.on, depthOn: world.r3dDepthCfg >= 0.5 && !ship.orbit.on, zf: ship.zf, zN: ship.zN, zr: ship.zR, fade: world.r3dFadeCfg >= 0.5 ? 0.3 * ship.zf : 0, t: t / 1000, tilt: ship.orbit.on ? clamp((Math.atan2(ship.orbit.vz, Math.hypot(ship.vx, ship.vy)) * 180) / Math.PI, -50, 50) * smooth(clamp(ship.orbit.age / 0.6, 0, 1)) * Math.cos(Math.PI * smooth(ship.orbit.flip)) : ship.phase === 'chase' && ship.xf.ph !== 0 ? clamp(ship.angV * 0.06, -38, 38) : 0,

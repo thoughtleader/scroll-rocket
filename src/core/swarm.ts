@@ -534,6 +534,8 @@ export function stepSwarm(sw: Swarm, h: number, r: number, moons: readonly Obsta
     for (const c of clouds) if (c.r > 0 && within(s, c, c.r)) { blow(sw, i); break; }
   }
   for (const k of sw.rocks) if (k.live) moveRock(sw, k, h);
+  // (a step that begins with a piece held to its pass is given the real ship, and only that piece may strike it in it: also in the very step the pass ends)
+  const held = sw.pass.on;
   // (the step in which a piece that is to be seen coming was sent does not count toward its time: it is seen coming for the whole of it)
   // (nor is one on a way of its own waited for long past its time; while that time runs, the ship it was sent to meet goes on round beside the real one)
   if (sw.hunter >= 0) {
@@ -592,7 +594,7 @@ export function stepSwarm(sw: Swarm, h: number, r: number, moons: readonly Obsta
     }
     // A piece that is being seen coming strikes when its time is up and it is on the hull (one on a way of its own: when it has got there), and until then
     // nothing else can: a stray that drifts through the ship meanwhile goes on by. With no such piece out, whichever is first within the ship's reach strikes, as it always did.
-    if (ship && !sw.pass.on && !(struck & SHIP) && (sw.eta > 0 ? after && ship.r > 0 && sw.hunt >= sw.eta && (sw.aim.on <= 0 || within(p, ship, ship.r)) : within(p, ship, ship.r))) { p.live = false; struck |= SHIP; sw.hx = p.x - ship.x; sw.hy = p.y - ship.y; if (after) forget(sw); continue; }
+    if (ship && !held && !(struck & SHIP) && (sw.eta > 0 ? after && ship.r > 0 && sw.hunt >= sw.eta && (sw.aim.on <= 0 || within(p, ship, ship.r)) : within(p, ship, ship.r))) { p.live = false; struck |= SHIP; sw.hx = p.x - ship.x; sw.hy = p.y - ship.y; if (after) forget(sw); continue; }
     if (after) continue;
     for (let i = 0; i < SATS; i++) {
       const s = sw.sats[i];
@@ -641,9 +643,12 @@ export function dodgeDraw(rnd: () => number, chance: number, saved: number, lost
  */
 export const QUIET = 0, NEAR = 1, SALVAGE = 2, ASIDE = 3, STRUCK = 4;
 export type Fate = 0 | 1 | 2 | 3 | 4;
-/** The deck the cards are dealt from: the cards of the deck now out, how many they are, how many of them are dealt, and how many decks have been made. */
-export type Fates = { cards: Fate[]; n: number; at: number; decks: number };
-export const createFates = (): Fates => ({ cards: [QUIET, QUIET, QUIET, QUIET], n: 0, at: 0, decks: 0 });
+/**
+ * The deck the cards are dealt from: the cards of the deck now out, how many they are, how many of them are dealt, how many decks have been made, and the deck (by
+ * that count) that has had an unseen card put back (putBack).
+ */
+export type Fates = { cards: Fate[]; n: number; at: number; decks: number; back: number };
+export const createFates = (): Fates => ({ cards: [QUIET, QUIET, QUIET, QUIET], n: 0, at: 0, decks: 0, back: 0 });
 const KINDS: readonly Fate[] = [NEAR, SALVAGE, ASIDE, STRUCK], WEIGHT = [0, 0, 0, 0];
 /**
  * The next cloud's card. A deck holds each card whose weight is above 0 once, so none comes twice before all of them have; when it is used up a new one is
@@ -676,6 +681,36 @@ export function dealFate(d: Fates, rnd: () => number, near: number, salvage: num
 }
 /** The card last dealt was not played (the cloud burnt away, or the ship went home, before the piece that was to end it had): it is the next cloud's again. */
 export const returnFate = (d: Fates) => { if (d.at > 0) d.at--; };
+/**
+ * Whether the card of a cloud that is over is one to go back on the deck (putBack), to be the next cloud's. The ship's end does where no ship was lost to it
+ * (`landed`), as it always did. With `keep` (--rocket-card-keep) so does a near pass, a salvage or a step aside that nobody saw (`played`): no piece was held
+ * to its pass beside or past the ship, the arm went for no panel, and the ship was not struck. A quiet cloud has nothing to be seen; `card` below 0: none.
+ */
+export const cardBack = (card: number, played: boolean, landed: boolean, keep: boolean) => (card === STRUCK ? !landed : keep && card > QUIET && !played);
+/**
+ * Whether a cloud of pieces is to have a salvage, asked each frame until it answers: null, not yet. `card`: the cloud's (below 0: no deck, and `weight`,
+ * --rocket-salvage, is its chance in 100); `doomed`: a piece of it is still for the ship; `had`: the flight has had its salvage, or the gear takes none.
+ * The salvage card has one when no piece is for the ship. With `late` (--rocket-salvage-late) above 0 the clouds whose piece goes by the ship, near or stepped
+ * clear of, may have one too: that is drawn once the piece has gone by. Never with a piece that is to end the ship, and never with `weight` at 0.
+ */
+export const salvageDraw = (card: number, doomed: boolean, had: boolean, weight: number, late: number, rnd: () => number = Math.random): boolean | null => {
+  const after = (card === NEAR || card === ASIDE) && weight > 0 && late > 0;
+  if (after && doomed) return null;
+  return !had && !doomed && (card < 0 ? rnd() * 100 < weight : card === SALVAGE || (after && rnd() * 100 < late));
+};
+/**
+ * Puts such a card back. The ship's own goes back as often as no ship is lost to it. Another goes back once a deck at most, and not while the ship's end is still
+ * ahead as the deck's third card or a later one: put back then, the end would come a cloud after the third. So the end of a first deck is on its second cloud or
+ * its third whatever is seen. (Many clouds that are to be salvaged are over with the arm never out: such a card is then spent unseen.)
+ */
+export const putBack = (d: Fates, card: number) => {
+  if (card !== STRUCK) {
+    const end = d.cards.indexOf(STRUCK);
+    if (d.back === d.decks || (end > 1 && end >= d.at && end < d.n)) return;
+    d.back = d.decks;
+  }
+  returnFate(d);
+};
 
 /**
  * Whether the strike has been held back for a fit piece for as long as it may be (`--rocket-hit-hold`): wreckage must be able to end a ship, so a strike

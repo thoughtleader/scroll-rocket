@@ -94,6 +94,8 @@ export function createBirdPlan(rand: () => number = Math.random) {
 }
 /** How often the sky is drawn while nothing else moves (ms), and the gap (s) after which it is a new sky. */
 const IDLE_MS = 90, NEW_SKY = 4;
+/** How often the host's ink and paper are looked at again, ms (from the timer that draws the resting sky, never from a frame). */
+const INK_MS = 400;
 /** The most the view may move a cloud sideways from its own place, px: the ones far out to the side are not flung about as the rocket goes by. */
 const SIDE = 26;
 /** The most smoke at once, the most streaks of the deluge's water, and how many heads each bank of smoke stands up in. */
@@ -106,10 +108,8 @@ const THUMPS = [0.2, 0.9, 1.7], BOOMS = [0.3, 0.5];
  * have moved at 1), and the pale top stays soft, so a bank of smoke has an outline and no hard pale rounds inside it. `first`, `last`: the shades of that
  * set the smoke's shade can take (in 25ths of the way from paper to ink), each made ahead while nothing moves. `vary`: by how much the pale top of one puff
  * differs from the next one's in size and in place, at 1. `bare`: the share of puffs that have no pale top (wholly bare from a strength of a half up).
- * `hang`: how much of what still hangs over the pad is taken away once the pad is as small as it gets, and `from`: the share of the pad's way there at
- * which that begins (the last smoke is made a little before).
  */
-const EDGE = { mid: 0.3, rim: 0.15, first: 3, last: 13, vary: 0.5, bare: 1 / 3, hang: 0.5, from: 0.5 } as const;
+const EDGE = { mid: 0.3, rim: 0.15, first: 3, last: 13, vary: 0.5, bare: 1 / 3 } as const;
 /** Where the two inner stops of a puff's stamp are (of its radius) at a strength of the smoke's edge: the clouds' own at 0. */
 export const smokeStops = (edge: number): [number, number] => [0.5 + EDGE.mid * edge, 0.78 + EDGE.rim * edge];
 /**
@@ -122,12 +122,42 @@ export const topVary = (own: number, edge: number) => 1 + EDGE.vary * edge * (2 
 /** How much of a puff's pale top is drawn: one puff in three loses it as the strength goes to a half, so the tops do not line up like beads. */
 export const topLeft = (own: number, edge: number) => (own < EDGE.bare ? 1 - Math.min(1, 2 * edge) : 1);
 /**
- * How much of the smoke that still hangs there is left as the pad falls away: `far` is the pad's size now, `padFar` its smallest. All of it until the stack
- * has gone, then less with the pad's size, so that what is left behind does not stand as big dark rounds beside a small tower. All of it at a strength of 0.
+ * How the smoke that still hangs over the pad thins once the stack has gone (the tune's `smokeThin`): `over` is how long that takes from the parting, s,
+ * and `most` the share of it that is then gone at a strength of 1.
  */
-export const smokeHang = (far: number, padFar: number, edge: number) => {
-  const away = padFar < 1 ? clamp((1 - far) / (1 - padFar), 0, 1) : 0;
-  return 1 - EDGE.hang * Math.min(1, 2 * edge) * smooth(clamp((away - EDGE.from) / (1 - EDGE.from), 0, 1));
+const THIN = { over: 1.5, most: 0.65 } as const;
+/**
+ * How much of the smoke that was there at the parting is left, `gone` s after it: all of it for as long as the stack is there (`gone` 0), so the tower is
+ * covered as ever, then less, eased, so that what is left behind does not stand as big dark rounds beside a small tower. All of it at a strength of 0.
+ */
+export const smokeThin = (gone: number, thin: number) => 1 - Math.min(1, THIN.most * thin) * smooth(clamp(gone / THIN.over, 0, 1));
+
+/** A puff of the landing burn: how long it lasts, ms, and how big it is at its first and at its last (times the pool's puff, 7 px across). */
+export const BURN_PUFF = { life: 750, s0: 0.8, s1: 2.3 } as const;
+/**
+ * `push`: how fast a puff of the landing burn is sent off the ship's axis by the end of the burn, px/s in the middle of the lot, over the scatter it has
+ * anyway; `uneven`: by what share one puff's push differs from that, either way; `short`: by what share the slowest of the puffs held back over the button
+ * stops short of the fastest (never slower than the ship for that). Without the two shares they line up as two arches of beads.
+ */
+const BURN = { push: 50, uneven: 0.75, short: 0.35 } as const;
+/**
+ * How fast a puff of the landing burn goes sideways, px/s: `u` is its own chance (0 to 1), `done` how far the burn has come (0 as high as the ship
+ * turns upright, 1 where it comes to rest), `k` the tune's `burnSmoke`. The push is to the side its scatter already takes it, and grows with `done`;
+ * how hard is the puff's own too (drawn out of the same chance: a further draw would move every chance after it).
+ */
+export const burnPuffVx = (u: number, done: number, k: number) => (u - 0.5) * 60 + (u < 0.5 ? -k : k) * BURN.push * done * (1 + BURN.uneven * (2 * ((u * 7) % 1) - 1));
+/**
+ * How fast it goes down, px/s. Of itself it leaves at 30 to 70 (`u`, its own chance); a ship that falls faster than that ran down through its own smoke,
+ * so it also takes the ship's fall (`fall`, px/s, none while the ship still rises). Close over the button it is held back so that its way ends short of it
+ * (`room`: the px its lower edge may still travel, none if it is there already); the ship is braking by then and barely gains on it. `zK`: what the pool
+ * multiplies a speed by (the ship's depth); `fall` and `room` are in window px. At `k` 0 it is its own speed and no more.
+ */
+export const burnPuffVy = (u: number, fall: number, room: number, zK: number, k: number) => {
+  const own = 30 + u * 40;
+  if (!(k > 0)) return own;
+  const ship = Math.max(0, fall) / zK, most = Math.max(0, room) / ((BURN_PUFF.life / 1000) * zK);
+  const to = Math.min(own + ship, Math.max((1 - BURN.short * (1 - u)) * most, Math.min(most, ship)));
+  return own + k * (to - own);
 };
 
 /**
@@ -171,7 +201,7 @@ export function createAtmos(r: Rig) {
   const { ship, world, seq, geo, cnt, time } = r;
   const { layerEl } = r.els;
   let canvas: HTMLCanvasElement | null = null, g: CanvasRenderingContext2D | null = null, dpr = 1, W = 0, H = 0, left = 0, top = 0;
-  let on = false, clear = 1, age = 1e9, owed = 0, thumps = 0, booms = 0, seenLaunch = -1e9, zoomed = 1;
+  let on = false, clear = 1, age = 1e9, gone = 0, owed = 0, thumps = 0, booms = 0, seenLaunch = -1e9, zoomed = 1;
   let lx = NaN, lf = NaN, lw = NaN, drawnAt = -1e9, sky: Cloud[] = [], stale = false, swell = 0, eye = NaN, blank = true;
   let ink = [28, 27, 25], paper = [252, 251, 247], inkCss = '#1c1b19';
   let pulses: Pulse[] = [], ringsDue = false;
@@ -205,16 +235,19 @@ export function createAtmos(r: Rig) {
   };
   /** A soft round puff per shade (0 paper to 1 ink), drawn once and stamped: solid in the middle, gone at its edge. `mid` and `rim`: where its two inner stops are. */
   const puffs = new Map<number, HTMLCanvasElement>();
+  const dab = (c: HTMLCanvasElement, k: number, mid: number, rim: number) => {
+    const x = c.getContext('2d');
+    if (!x) return;
+    x.clearRect(0, 0, 96, 96);
+    const gr = x.createRadialGradient(48, 48, 0, 48, 48, 48);
+    gr.addColorStop(0, tone(k, 1)); gr.addColorStop(mid, tone(k, 0.86)); gr.addColorStop(rim, tone(k, 0.34)); gr.addColorStop(1, tone(k, 0));
+    x.fillStyle = gr; x.fillRect(0, 0, 96, 96);
+  };
   const disc = (into: Map<number, HTMLCanvasElement>, shade: number, mid: number, rim: number) => {
     const k = Math.round(shade * 25) / 25, had = into.get(k);
     if (had) return had;
     const c = document.createElement('canvas'); c.width = c.height = 96;
-    const x = c.getContext('2d');
-    if (x) {
-      const gr = x.createRadialGradient(48, 48, 0, 48, 48, 48);
-      gr.addColorStop(0, tone(k, 1)); gr.addColorStop(mid, tone(k, 0.86)); gr.addColorStop(rim, tone(k, 0.34)); gr.addColorStop(1, tone(k, 0));
-      x.fillStyle = gr; x.fillRect(0, 0, 96, 96);
-    }
+    dab(c, k, mid, rim);
     into.set(k, c);
     return c;
   };
@@ -234,17 +267,39 @@ export function createAtmos(r: Rig) {
   /** Ink over paper at a strength, as a solid colour (under 0: whiter than the paper). */
   const tone = (k: number, a: number) => `rgba(${ink.map((v, i) => clamp(Math.round(lerp(paper[i], v, k)), 0, 255)).join(',')},${a.toFixed(3)})`;
 
+  /** The host's ink and paper as the stamps were last made from them, and when they were last looked at. */
+  let inkSeen = '', inkAt = 0;
+  /** Reads them; true where they are not what they were. */
+  const readInk = () => {
+    const cs = getComputedStyle(r.docEl), i = cs.getPropertyValue('--ink') || '#1c1b19', p = cs.getPropertyValue('--paper') || '#fcfbf7';
+    if (`${i}|${p}` === inkSeen) return false;
+    inkSeen = `${i}|${p}`;
+    ink = rgb(i, ink); paper = rgb(p, paper); inkCss = tone(1, 1);
+    // (water is the brightest thing here: whiter than a light page; on a dark one it is the ink's side that is bright)
+    const day = paper[0] + paper[1] + paper[2] > ink[0] + ink[1] + ink[2];
+    white = day ? -0.04 : 0.84; haze = day ? 0.24 : 0.5;
+    return true;
+  };
+  /**
+   * The host's colours may change while the page is open: where they have, every stamp made so far is painted again in the new ones, into its own canvas.
+   * All of them at once and between two frames (the few dozen there are cost about a frame's smallest part), so no draw finds half of them old and none
+   * in flight has to make them.
+   */
+  const reInk = (t: number) => {
+    if (!canvas || t - inkAt < INK_MS) return;
+    inkAt = t;
+    if (!readInk()) return;
+    for (const [k, c] of puffs) dab(c, k, 0.5, 0.78);
+    for (const [k, c] of firms) dab(c, k, firmStops[0], firmStops[1]);
+  };
+
   /** The canvas over the strip, laid out afresh whenever the pad has moved. */
   const layout = () => {
     if (!canvas) {
       canvas = document.createElement('canvas'); canvas.className = 'rocket__air';
       layerEl.prepend(canvas); g = canvas.getContext('2d');
-      const cs = getComputedStyle(r.docEl);
-      ink = rgb(cs.getPropertyValue('--ink') || '#1c1b19', ink); paper = rgb(cs.getPropertyValue('--paper') || '#fcfbf7', paper);
-      puffs.clear(); firms.clear(); firmNext = EDGE.first; inkCss = tone(1, 1);
-      // (water is the brightest thing here: whiter than a light page; on a dark one it is the ink's side that is bright)
-      const day = paper[0] + paper[1] + paper[2] > ink[0] + ink[1] + ink[2];
-      white = day ? -0.04 : 0.84; haze = day ? 0.24 : 0.5;
+      inkSeen = ''; readInk();
+      puffs.clear(); firms.clear(); firmNext = EDGE.first;
     }
     const pad = world.dims.pad, foot = geo.artY(29.56);
     lx = pad.x; lf = foot; lw = world.dims.cw;
@@ -378,12 +433,14 @@ export function createAtmos(r: Rig) {
   const frame = (dt: number) => {
     drawnAt = performance.now();
     const launched = ship.phase === 'chase' && seq.s.booster && ship.launchT > -1e8;
-    if (launched && ship.launchT !== seenLaunch) { seenLaunch = ship.launchT; age = 0; owed = 0; thumps = booms = 0; wake = 0; heads(); if (flock) scare = 0; }
+    if (launched && ship.launchT !== seenLaunch) { seenLaunch = ship.launchT; age = 0; gone = 0; owed = 0; thumps = booms = 0; wake = 0; heads(); if (flock) scare = 0; }
     if (!seq.s.booster || seq.s.mode !== 'fly' || world.tune.atmos <= 0 || !world.dims.pad.ok || r.openRef.current) { if (on) end(); return; }
     if (!canvas || Math.abs(world.dims.pad.x - lx) > 0.5 || Math.abs(geo.artY(29.56) - lf) > 0.5 || world.dims.cw !== lw) layout();
     if (!g) return;
     if (!on) { on = true; clear = ship.phase === 'chase' ? 0 : 1; seed(); }
     age += dt; swell += dt;
+    // (how long since the stack parted: its smoke thins from there)
+    gone = seq.s.stacked ? 0 : gone + dt;
     if (canvas && zoomed !== world.zoom) { zoomed = world.zoom; canvas.style.transformOrigin = `${(world.dims.pad.x - left).toFixed(1)}px ${(geo.artY(29.56) - top).toFixed(1)}px`; canvas.style.scale = zoomed === 1 ? '' : zoomed.toFixed(4); }
     const k = world.tune.atmos, pad = world.dims.pad, foot = geo.artY(29.56), home = ship.phase === 'pad', stacked = seq.s.stacked && ship.phase === 'chase';
     // (the smoke's own stamps are for one strength of its edge: at another they are made again)
@@ -566,8 +623,9 @@ export function createAtmos(r: Rig) {
     nS = kept;
     // (the flame lights what is near it: paler, and from the flame's side)
     const glow = stacked ? smooth(clamp(age / 0.6, 0, 1)) : 0, bells = Math.max(0, up) / f, brink = world.dims.pill.ok ? world.dims.pill.l + OFF_EDGE.lead : -1e9;
-    // (with an edge to it: what the stack has left behind thins as the pad falls away; each puff's shade is stamped firm, and its pale top is its own, in size, in place, or not there)
-    const hang = smokeHang(f, world.tune.padFar, firmer);
+    // (with an edge to it, each puff's shade is stamped firm, and its pale top is its own, in size, in place, or not there)
+    // (what the stack has left behind thins; a puff made since it parted, a landing's vapour, is not of it)
+    const thinned = smokeThin(gone, world.tune.smokeThin);
     for (let i = 0; i < nS; i++) {
       const b = smoke[i], q = b.t / b.life, Rp = lerp(b.r0, b.r1, 1 - (1 - Math.min(1, b.t / (b.side ? 0.5 + b.r1 * 0.07 : 0.9))) ** 3) * (1 + 0.06 * b.t), R = Rp * f;
       if (b.side) {
@@ -576,7 +634,7 @@ export function createAtmos(r: Rig) {
       }
       push(axis + (b.x - pad.x) * f, base + (b.y - foot) * f);
       // (it stands on the button; left of the button's edge its floor rises away: offEdge)
-      const x = axis + (b.x - pad.x) * f + pX, ry = R * 1.3 * b.flat, y = Math.min(base + (b.y - foot) * f + pY, foot - ry - offEdge(brink - x, ry)), a = Math.min(1, b.t / 0.12) * (1 - q) ** 1.1 * hang;
+      const x = axis + (b.x - pad.x) * f + pX, ry = R * 1.3 * b.flat, y = Math.min(base + (b.y - foot) * f + pY, foot - ry - offEdge(brink - x, ry)), a = Math.min(1, b.t / 0.12) * (1 - q) ** 1.1 * (b.t >= gone ? thinned : 1);
       const lit = glow * clamp(1 - Math.hypot(b.x - pad.x, foot - b.y - bells) / 60, 0, 1), to = b.side || (b.x < pad.x ? -1 : 1);
       let topR = R * 0.86, topOff = 1, topA = 0.76 * a;
       if (firmer > 0) { topR *= topVary(puffOwn(b.life, b.tone, 0), firmer); topOff = topVary(puffOwn(b.life, b.tone, 1), firmer); topA *= topLeft(puffOwn(b.life, b.tone, 2), firmer); }
@@ -653,6 +711,7 @@ export function createAtmos(r: Rig) {
   // hidden tab, with motion reduced (no timer runs then) or where the rocket does not fly. After a long gap it is a new sky, but not after reduced motion.
   const quiet = quietTicker(() => {
     const t = performance.now(), gap = (t - drawnAt) / 1000;
+    reInk(t);
     if (gap < 0.06) return;
     if (r.blocked()) { if (on) end(); drawnAt = t; return; }
     if (gap > NEW_SKY) stale = true;

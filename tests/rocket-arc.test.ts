@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { rocketRollArt } from '../src/RocketArt';
-import { arcClimb, arcCruise, arcPlanet, arcRoll, arcSize, cruisePush, cruiseTime, LAP_EASE, LAP_LEAD, LAP_LEAST, LAP_MOST, LAP_SLACK, type LapCard, lapBegins, lapDeal, lapDeck, lapHomeTime, lapOut, lapShuffle, LEAVE_HOLD, LOOK_EASE, LOOK_HOLD, LOOK_QUICK, LOOK_QUICK_ACC, LOOK_RATE, lookBegins, lookSide, lullClear, PART_AT, PLANET_FROM, planetLeave, planetSize, planetWay, rollRate, rollStep, turnStep, turnTime } from '../src/core/arc';
+import { arcClimb, arcCruise, arcPlanet, arcRoll, arcSize, cruisePush, cruiseTime, LAP_EASE, LAP_LEAD, LAP_LEAST, LAP_MOST, LAP_SLACK, type LapCard, lapBegins, lapDeal, lapDeck, lapHomeTime, lapMoveMay, lapOut, lapShuffle, LEAVE_HOLD, LOOK_EASE, LOOK_HOLD, LOOK_QUICK, LOOK_QUICK_ACC, LOOK_RATE, lookBegins, lookSide, lullClear, lullFlight, PART_AT, PLANET_FROM, PREC_DEG, PREC_T, wobbleOpen, WORLD_ACT_CLEAR, WORLD_ACT_LET, WORLD_ACT_S, worldActAt, worldActHold, worldActMay, worldActState, worldActStep, type WorldAct, planetLeave, planetSize, planetWay, rollRate, rollStep, turnStep, turnTime } from '../src/core/arc';
 import { CLOUDS, CLOUD_SWEEP, cloudsLeft, farAt, seen, type View } from '../src/core/view';
 import { DEFAULTS } from '../src/core/tune';
 
@@ -384,5 +384,121 @@ describe('quiet laps are dealt', () => {
     expect(lullClear(9.9, 60, 10)).toBe(false);
     expect(lullClear(60, 9.9, 10)).toBe(false);
     expect(lullClear(60, Infinity, 10)).toBe(true);
+  });
+});
+
+describe("a world's own small act", () => {
+  const ACTS: WorldAct[] = ['tip', 'storm', 'sweep'], DT = 1 / 60;
+
+  it("holds the ship's salvage off while it plays and for WORLD_ACT_CLEAR s after it", () => {
+    let held = worldActHold(0, true, DT);
+    expect(held).toBe(WORLD_ACT_CLEAR);
+    for (let s = 1; s < WORLD_ACT_CLEAR; s++) held = worldActHold(held, false, 1);
+    expect(held).toBeGreaterThan(0);
+    expect(worldActHold(held, false, 1)).toBe(0);
+    expect(worldActHold(0, false, 1)).toBe(0);
+  });
+  /** Runs `a` for `s` s with the quiet as given; returns how strong it was at each frame. */
+  const play = (a: ReturnType<typeof worldActState>, s: number, o: { kind?: WorldAct; fit?: boolean; ready?: boolean; flight?: number; since?: number; ahead?: number; hull?: number } = {}) => {
+    const { kind = 'tip', fit = true, ready = true, flight = 1, since = 30, ahead = 60, hull = 0 } = o;
+    return Array.from({ length: Math.round(s / DT) }, () => { worldActStep(a, DT, kind, fit, ready, flight, since, ahead, hull); return a.k; });
+  };
+
+  it('eases in, holds and eases out over eight to twelve seconds, at rest at both ends', () => {
+    for (const kind of ACTS) {
+      const dur = WORLD_ACT_S[kind];
+      expect(dur).toBeGreaterThanOrEqual(8); expect(dur).toBeLessThanOrEqual(12);
+      expect([worldActAt(0, dur), worldActAt(dur / 2, dur), worldActAt(dur, dur), worldActAt(dur + 1, dur)]).toEqual([0, 1, 0, 0]);
+      const k = play(worldActState(), dur + 1, { kind });
+      expect(Math.max(...k)).toBe(1); expect(k[k.length - 1]).toBe(0);
+      expect(k.filter((v) => v === 1).length * DT).toBeGreaterThan(2);
+      for (let i = 1; i < k.length; i++) expect(Math.abs(k[i] - k[i - 1])).toBeLessThan(0.01); // (no jump from one frame to the next)
+      expect(k[0]).toBeLessThan(0.001);
+    }
+  });
+
+  it('plays once a flight, and again on the next one', () => {
+    const a = worldActState();
+    expect(Math.max(...play(a, 15))).toBe(1);
+    expect(Math.max(...play(a, 60))).toBe(0);
+    expect(Math.max(...play(a, 15, { flight: 2 }))).toBe(1);
+  });
+
+  it('stays the one act of a flight whose landing is called off: only a liftoff begins another', () => {
+    const a = worldActState(), CALLED_OFF = -1e9;
+    let flight = lullFlight(0, 5000, 5016); // (the liftoff at 5000)
+    expect(Math.max(...play(a, 15, { flight }))).toBe(1);
+    flight = lullFlight(flight, CALLED_OFF, 90000); // (called home, and a scroll mid-landing)
+    expect(Math.max(...play(a, 60, { flight }))).toBe(0);
+    flight = lullFlight(flight, CALLED_OFF, 150000); // (and once more)
+    expect(Math.max(...play(a, 60, { flight }))).toBe(0);
+    flight = lullFlight(flight, 200000, 200016); // (landed, and off again)
+    expect(Math.max(...play(a, 15, { flight }))).toBe(1);
+  });
+
+  it("does not begin for ten seconds after the ship's roll or look", () => {
+    const a = worldActState();
+    let hull = worldActHold(0, true, DT); // (the hull turned)
+    expect(Math.max(...play(a, 3, { hull }))).toBe(0);
+    for (let s = 1; s < WORLD_ACT_CLEAR; s++) { hull = worldActHold(hull, false, 1); expect(Math.max(...play(a, 0.5, { hull }))).toBe(0); }
+    hull = worldActHold(hull, false, 1);
+    expect(Math.max(...play(a, 15, { hull }))).toBe(1);
+  });
+
+  it('has the ship begin no roll or look while it plays, nor for ten seconds after', () => {
+    const a = worldActState();
+    let held = 0;
+    expect(lapMoveMay(held)).toBe(true);
+    const frame = () => { worldActStep(a, DT, 'tip', true, true, 1, 30, 60, 0); held = worldActHold(held, a.s >= 0, DT); };
+    frame();
+    while (a.s >= 0) { expect(lapMoveMay(held)).toBe(false); frame(); }
+    for (let s = 0; s < WORLD_ACT_CLEAR - 0.5; s += DT) { frame(); expect(lapMoveMay(held)).toBe(false); }
+    for (let s = 0; s < 1; s += DT) frame();
+    expect(lapMoveMay(held)).toBe(true);
+  });
+
+  it('keeps ten seconds from any other act, before and after', () => {
+    const dur = WORLD_ACT_S.tip;
+    expect(WORLD_ACT_CLEAR).toBe(10);
+    expect(worldActMay(10, dur + 10, dur)).toBe(true);
+    expect(worldActMay(9.9, 60, dur)).toBe(false);
+    expect(worldActMay(60, dur + 9.9, dur)).toBe(false);
+    expect(Math.max(...play(worldActState(), 5, { since: 9 }))).toBe(0);
+    expect(Math.max(...play(worldActState(), 5, { ahead: dur + 9 }))).toBe(0);
+  });
+
+  it('does not begin on a world with none, out of sight, or at the wrong moment', () => {
+    const a = worldActState();
+    for (const o of [{ fit: false }, { ready: false }]) expect(Math.max(...play(a, 3, o))).toBe(0);
+    worldActStep(a, DT, undefined, true, true, 1, 30, 60, 0);
+    expect([a.s, a.had]).toEqual([-1, -1]); // (and its flight is not spent)
+  });
+
+  it('called off, it eases away from where it is and is gone, with no jump', () => {
+    for (const how of [{ since: 0 }, { fit: false }]) {
+      for (const at of [2, 5.5]) { // (still coming up, and held)
+        const a = worldActState(), before = play(a, at), after = play(a, WORLD_ACT_LET + 0.5, how);
+        const k = [...before, ...after];
+        for (let i = 1; i < k.length; i++) expect(Math.abs(k[i] - k[i - 1])).toBeLessThan(0.02);
+        expect(after[after.length - 1]).toBe(0);
+        expect(a.s).toBe(-1);
+        expect(Math.max(...play(a, 15))).toBe(0); // (that was its one)
+      }
+    }
+  });
+
+  it('a tip holds the wobble back while it has the ring, so it opens again to an open ring, and only begins with the ring open', () => {
+    // (where it may begin, the ring is at least as open as at its rest, and it is no less open than that when the tip is over)
+    const opening = (t: number) => PREC_DEG * Math.sin((2 * Math.PI * t) / PREC_T);
+    for (let t = 0; t < 2 * PREC_T; t += 0.05) {
+      if (!wobbleOpen(t)) continue;
+      expect(opening(t)).toBeGreaterThanOrEqual(-1e-9);
+      const a = worldActState();
+      play(a, WORLD_ACT_S.tip + 0.5);
+      expect(opening(t + WORLD_ACT_S.tip - a.lag)).toBeGreaterThanOrEqual(0);
+    }
+    const s = worldActState();
+    play(s, 20, { kind: 'storm' });
+    expect(s.lag).toBe(0);
   });
 });

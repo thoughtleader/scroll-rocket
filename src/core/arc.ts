@@ -125,11 +125,70 @@ export function lapDeal(d: LapDeck, rand: () => number, roll: boolean, look: boo
 /**
  * What the sky is told of the quiet (flight/flight writes it each frame of an orbit; the star field waits on it for its far meteor): seconds since the ship or
  * anything round its planet last did something (an act, the salute), and seconds to the next act that can be told ahead (the idle's call home, satellites
- * coming due, the bay's next opening, the turn up over the poles, a salute that is due; 0 while a quiet lap's own roll or look is under way).
+ * coming due, the bay's next opening, the turn up over the poles, a salute that is due; 0 while a quiet lap's own roll or look is under way). And which flight
+ * this is (lullFlight): the planet's own act is given once to each (worldActStep). Two holds run the other way, s, above 0 while their thing is on and for
+ * WORLD_ACT_CLEAR s after it (worldActHold). `act`: that act plays (the planet writes it); meanwhile the ship goes after no drifting panel (flight/sats) and
+ * begins no quiet lap's roll or look (lapMoveMay). `hull`: a roll or a look has the hull turned (flight/flight writes it); meanwhile no act begins.
  */
-export const lull = { since: 0, ahead: 0 };
+export const lull = { since: 0, ahead: 0, flight: 0, act: 0, hull: 0 };
+/**
+ * `lull.flight` where the ship's launch time has changed (`launchT`, at `t` now). A flight runs from a liftoff to its landing, so only a liftoff begins another:
+ * a landing that is called off has no launch of its own (flight/input puts `launchT` far back) and stays the flight it was.
+ */
+export const lullFlight = (flight: number, launchT: number, t: number) => (launchT > -1e8 ? t : flight);
+/** Whether a quiet lap may begin its roll or its look, by `lull.act`: not while a world's act is out, nor for WORLD_ACT_CLEAR s after it. */
+export const lapMoveMay = (act: number) => act <= 0;
 /** Whether a far meteor may run: nothing has been going on for `need` s, and nothing is known to be due for as long. */
 export const lullClear = (since: number, ahead: number, need: number) => since >= need && ahead >= need;
+
+/**
+ * A world's own small act (core/tune `World.act`), played by the planet (ScrollTarget) on a quiet lap: 'tip', the ring tips from its rest to edge-on, thins to a
+ * line and opens again; 'storm', the weather in the pink band runs up and settles by itself; 'sweep', the glint on the ring's outer edge widens into one slow
+ * bright sweep along the near half. Each takes WORLD_ACT_S seconds, WORLD_ACT_EASE of them coming up and as many going back, plays at most once a flight, and
+ * starts only WORLD_ACT_CLEAR s or more after anything else was going on (a quiet lap's roll or look included), with as long to spare after its end before
+ * anything that can be told ahead.
+ * Called off (something began, or the planet is leaving), it is gone WORLD_ACT_LET s later.
+ */
+export type WorldAct = 'tip' | 'storm' | 'sweep';
+export const WORLD_ACT_S: Record<WorldAct, number> = { tip: 11, storm: 12, sweep: 10 };
+export const WORLD_ACT_EASE = 0.35, WORLD_ACT_CLEAR = 10, WORLD_ACT_LET = 2.5;
+/** How strong an act of `dur` s is `s` seconds in, 0 to 1: up from nothing, held, and back, at rest at both ends. */
+export const worldActAt = (s: number, dur: number) => smooth(clamp(Math.min(s, dur - s) / (WORLD_ACT_EASE * dur), 0, 1));
+/** Whether one of `dur` s may begin, by what `lull` says. */
+export const worldActMay = (since: number, ahead: number, dur: number) => since >= WORLD_ACT_CLEAR && ahead >= dur + WORLD_ACT_CLEAR;
+/** One of `lull`'s two holds a frame of `dt` s on: all of WORLD_ACT_CLEAR while its thing is `playing`, and running down once it is not. */
+export const worldActHold = (held: number, playing: boolean, dt: number) => (playing ? WORLD_ACT_CLEAR : Math.max(0, held - dt));
+
+/** The wobble of the planet's axis, on which its ring is seen to open and close: deg each way, and the seconds a turn of it takes (planet3d draws it). */
+export const PREC_DEG = 6, PREC_T = 18;
+/** Whether the ring stands at least as open as at its rest at `t` s on the wobble's clock, and is still opening: where a tip begins, so that there is something to
+ * tip from, and the ring stands no less open than at rest when the tip is over. */
+export const wobbleOpen = (t: number) => { const w = (2 * Math.PI * t) / PREC_T; return Math.sin(w) >= 0 && Math.cos(w) >= 0; };
+
+/**
+ * The act as it stands. `s`: seconds in (-1: none is playing); `off`: seconds since it was called off (-1: it was not); `had`: the flight that has had its one;
+ * `k`: how strong it is now; `lag`: how far it has held the wobble's clock back, s (a tip holds the axis still while it has the ring, so that it opens again
+ * to an open ring, not to where the wobble would have got to meanwhile). `forced`: started by a check, whatever is going on.
+ */
+export type WorldActState = { kind: WorldAct; s: number; off: number; had: number; k: number; lag: number; forced: boolean };
+export const worldActState = (): WorldActState => ({ kind: 'tip', s: -1, off: -1, had: -1, k: 0, lag: 0, forced: false });
+/**
+ * One frame of `dt` s. `kind`: the act of the world on show (none: it has none). `fit`: it may be seen (the planet stands, drawn in 3D, the ship out, the switch
+ * on). `ready`: and this is a moment to begin one (the page still, and for a tip the ring open). `flight`, `since`, `ahead`, `hull`: from `lull`. Writes into `a`.
+ */
+export function worldActStep(a: WorldActState, dt: number, kind: WorldAct | undefined, fit: boolean, ready: boolean, flight: number, since: number, ahead: number, hull: number) {
+  if (a.s < 0) {
+    if (!kind || !fit || !ready || hull > 0 || a.had === flight || !worldActMay(since, ahead, WORLD_ACT_S[kind])) return;
+    a.kind = kind; a.s = 0; a.off = -1; a.had = flight; a.forced = false;
+  }
+  const dur = WORLD_ACT_S[a.kind];
+  if (a.off >= 0) a.off += dt;
+  else if (!fit || (since <= 0 && !a.forced)) a.off = 0;
+  a.s += dt;
+  a.k = worldActAt(a.s, dur) * (a.off < 0 ? 1 : 1 - smooth(clamp(a.off / WORLD_ACT_LET, 0, 1)));
+  if (a.s >= dur || a.off >= WORLD_ACT_LET) { a.s = -1; a.k = 0; }
+  else if (a.kind === 'tip') a.lag += a.k * dt;
+}
 
 /**
  * The salute at the page's end (flight/flight `quietLap`): once a visit the ship rocks its wings, SALUTE_DEG one way, as far the other, and level. It turns no
@@ -188,6 +247,33 @@ export const arcLow = (y: number, catchY: number, vh: number) => { const h = top
 /** A bow laid over the way to the planet, out and back: 0 and at rest at both ends, 1 in the middle; and its slope. */
 export const bow = (q: number) => 16 * q * q * (1 - q) * (1 - q);
 export const bowRate = (q: number) => 32 * q * (1 - q) * (1 - 2 * q);
+/**
+ * Over the top with way on (`--rocket-over-top`, `over` 0 to 1; `low` how low the planet is, arcLow). With the planet low the way up goes over a top and comes down to
+ * meet it, and there the ship all but stood in mid window, its flame at full, its nose swinging half round on the spot. It is cured from two sides. The sideways bow
+ * is widest sooner (`overEarly`, the `early` of bowOut: up to 2.6) and wider (`overWide`, what it adds to the tuned width, times: up to 1.4), so that the ship comes
+ * round the top instead of turning on it; both grow with the square of `low`, as half way down the window a bow that is early throws the way round too sharply. And
+ * where the plan still has the ship under a share of its parting speed (`overFloor`) the way's own clock runs quicker (`overPace`). A window with little height over
+ * the parting has no room to go over: there the quicker bow and clock made a jolt of the top, so `over` is held back (`overRoom`), none at OVER_VH[0] px high, all of
+ * it from OVER_VH[1] up. A planet high in the window is flown to as ever, and at `over` 0 every flight is exactly what it was.
+ */
+export const OVER_VH = [600, 900] as const;
+export const overRoom = (vh: number) => smooth(clamp((vh - OVER_VH[0]) / (OVER_VH[1] - OVER_VH[0]), 0, 1));
+export const overEarly = (low: number, over: number) => low * (1 + 1.6 * over * low);
+export const overWide = (low: number, over: number) => (0.4 + over * low) * low;
+/**
+ * The share of its parting speed under which the clock is quickened, and the `low` from which that is all of it (less below, down to none for a planet at the top of the
+ * arc or over it); the most the clock is quickened, times; and the most its rate rises in a second.
+ */
+export const OVER_FLOOR = 0.75, OVER_LOW = 0.25, OVER_MOST = 2.5, OVER_GATHER = 3;
+export const overFloor = (low: number, over: number) => OVER_FLOOR * over * clamp(low / OVER_LOW, 0, 1);
+/**
+ * The rate of the way's clock where the plan asks for `plan` px/s and the ship should not be seen under `floor`: `rate` is the rate it would have (1, or less where it
+ * is held to its top speed) and `was` the last step's. At or over the floor it is `rate`, as it was; under it the clock runs quicker, up to OVER_MOST times, gathering
+ * that by no more than OVER_GATHER a second. It lets go as fast as the plan picks up, so the clock never pushes the ship past the floor (let go as gently as it was
+ * gathered, the ship surged from 50 to 205 px/s where its way turns back on itself in a very tall window).
+ */
+export const overPace = (plan: number, floor: number, rate: number, was: number, h: number) =>
+  plan > 1e-6 && plan < floor ? Math.min(floor / plan, OVER_MOST, Math.max(was, rate) + OVER_GATHER * h) : rate;
 /** The sideways bow: the farther `early` is above 0 the sooner it is widest, so that over the top of an arc it is on its way back and noses over toward the planet. */
 export function bowOut(q: number, early: number) {
   const n = 2 + 2 * early, a = 2 / (2 + n), k = 1 / (a * a * (1 - a) ** n);

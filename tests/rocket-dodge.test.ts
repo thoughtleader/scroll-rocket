@@ -177,6 +177,54 @@ describe('the step aside from a piece of wreckage', () => {
   });
 });
 
+/**
+ * Two flights that lost the ship to a stray on the first cloud, at the step the piece it had stepped clear of was let go: how far that flight's ship could be
+ * struck from, and where the stray lay from its middle, px.
+ */
+const LOST = [{ flight: 17, r: 10.81, x: 6.05, y: -1.4 }, { flight: 199, r: 10.06, x: 3.01, y: 1.01 }];
+
+describe('a stray, on the step the pass ends', () => {
+  /** A ship that has stepped clear of the piece held to its pass, and another piece of the same cloud; `strayOn` puts that one `at` from the ship's middle on the step asked. */
+  const passing = (r: number) => {
+    const sw = createSwarm(seeded(3)), way: Pivot = { x: 100, y: 0, z: 0, ax: 0, ay: -1 }, mark = { x: 100, y: 0, z: 0, r };
+    launch(sw, { far: 3.2, inc: 0, ax: 0, th: 0 }, { x: 150, y: -60, z: 0 }, R);
+    for (let t = 0; t < 1; t += H) stepSwarm(sw, H, R);
+    blow(sw, 0);
+    for (let t = 0; t < 1; t += H) stepSwarm(sw, H, R);
+    expect(stalk(sw, way, 60)).toBe(true);
+    for (let t = 0; t < 3.2 && !onLine(sw, r); t += H) stepSwarm(sw, H, R, [], [], { ...mark, r: 0 }, way);
+    expect(commit(sw)).toBe(true);
+    mark.x += 40; // (stepped aside)
+    // (one later in the list than the piece held to its pass: the ones before it are looked at while the pass still stands)
+    const stray = sw.pieces.findIndex((p, i) => i > sw.hunter && p.live);
+    expect(stray).toBeGreaterThan(sw.hunter);
+    const p = sw.pieces[stray];
+    const strayOn = (at: { x: number; y: number }) => {
+      p.ox += mark.x + at.x - p.x; p.oy += mark.y + at.y - p.y; p.oz += mark.z - p.z; p.vx = p.vy = p.vz = 0;
+      return stepSwarm(sw, H, R, [], [], mark, way);
+    };
+    const step = () => stepSwarm(sw, H, R, [], [], mark, way);
+    return { sw, step, strayOn, hunter: sw.hunter };
+  };
+
+  it.each(LOST)('lets the ship be, as flight $flight did not', ({ r, x, y }) => {
+    const { sw, step, strayOn } = passing(r);
+    while (sw.pass.ms + H * 1000 < dodge.releaseMs) expect(step() & (SHIP | PAST)).toBe(0);
+    expect(strayOn({ x, y }) & (SHIP | PAST)).toBe(PAST);
+    expect(sw.pass.on).toBe(false);
+  });
+
+  it('lets the ship be where the pass ends for the held piece burning away', () => {
+    const { sw, step, strayOn, hunter } = passing(RAD);
+    step();
+    sw.pieces[hunter].age = sw.pieces[hunter].life;
+    step(); // (it goes out in this step, and the pass still stands)
+    expect([sw.pieces[hunter].live, sw.pass.on]).toEqual([false, true]);
+    expect(strayOn({ x: 2, y: 0 }) & SHIP).toBe(0);
+    expect(sw.pass.on).toBe(false);
+  });
+});
+
 describe('the ship\'s end, seen coming', () => {
   /**
    * The card that ends the ship, as flight/sats plays it with no step aside. The ship goes round inside a cloud of pieces (one of them always within its reach),

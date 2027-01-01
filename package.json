@@ -11,6 +11,7 @@
     "./pad": "./src/stage/padStage.ts",
     "./flight": "./src/Rocket.tsx",
     "./names": "./src/names.ts",
+    "./remote": "./src/remote.ts",
     "./styles.css": "./styles.css"
   },
   "scripts": {

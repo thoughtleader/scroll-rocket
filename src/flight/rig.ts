@@ -18,9 +18,10 @@ export type Dbg = { __rocketTimeScale?: number; __rocket?: () => unknown; __ship
 
 /**
  * What a host is told of and may ask for (experimental: the names may still change). The moments, in the order a flight has them; a flight has only
- * some of them. They are sent to `<Rocket onEvent>` and as the window event `rocket:event` (the same object is its `detail`).
+ * some of them. They are sent to `<Rocket onEvent>` and as the window event `rocket:event` (the same object is its `detail`). One is the page's own:
+ * `section`, as the reader reaches a heading or a section the host has marked with `data-rocket-cue` (flight/sections).
  */
-export const ROCKET_EVENTS = ['countdown', 'liftoff', 'staging', 'booster-caught', 'booster-on-barge', 'orbit', 'quiet-lap', 'satellites', 'relay', 'rocks', 'debris', 'polar-turn', 'salute', 'manoeuvre', 'ship-lost', 'heading-home', 'go-around', 'landed', 'stack-ready'] as const;
+export const ROCKET_EVENTS = ['countdown', 'liftoff', 'staging', 'booster-caught', 'booster-on-barge', 'orbit', 'quiet-lap', 'satellites', 'relay', 'rocks', 'debris', 'polar-turn', 'salute', 'manoeuvre', 'ship-lost', 'heading-home', 'go-around', 'landed', 'stack-ready', 'section'] as const;
 export type RocketEventName = (typeof ROCKET_EVENTS)[number];
 /** Where the flight is, as `html[data-rocket-phase]` has it. */
 export type RocketPhase = 'pad' | 'climb' | 'orbit' | 'home';
@@ -39,7 +40,8 @@ export type RocketEvent = {
    * `relay`: how the dish's relay through the satellites ended: 'round' or 'missed'.
    * `debris`: 'incoming' (a piece of the wreckage is on its way to the ship, or to go by it), then how that ended: 'near-pass', 'stepped-aside' or 'struck';
    * and a drifting panel the arm went after: 'salvaged' or 'salvage-missed'.
-   * `salute`: 'host' where a host asked for it (`cue('salute')`); none for the visit's own, at the page's end.
+   * `salute`: 'host' where a host asked for it (`cue('salute')`, or a marked section); none for the visit's own, at the page's end.
+   * `section`: its name (the `data-rocket-mark` value, or the heading's words).
    */
   detail?: string;
 };

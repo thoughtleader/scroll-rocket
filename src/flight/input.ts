@@ -24,6 +24,7 @@ export function createInput(r: Rig) {
 
   const markEng = (src: string, t: number) => {
     mind.lastEng = { src, t };
+    // For a look from the console in a dev build, which is the only one with this object on the window (planet3d): nothing reads it, and in production it is not there.
     const p = (window as unknown as { __planet3d?: { lastEng?: unknown } }).__planet3d;
     if (p) p.lastEng = mind.lastEng;
   };

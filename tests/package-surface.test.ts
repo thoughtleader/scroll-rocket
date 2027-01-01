@@ -16,6 +16,18 @@ describe('what the package shows a host', () => {
     expect(text).not.toMatch(/export (type|const|function) [Mm]ark/);
   });
 
+  it('the `./remote` entry exports the commands, the phase and the moments, is marked experimental, and brings nothing with it but itself', async () => {
+    expect(pkg.exports['./remote']).toBe('./src/remote.ts');
+    const remote = await import('../src/remote');
+    expect(Object.keys(remote).sort()).toEqual(['cue', 'home', 'launch', 'on', 'phase', 'register']);
+    const text = read('src/remote.ts');
+    // (no React, no three and nothing of the flight: every import and re-export of a file is of its types alone)
+    expect([...text.matchAll(/^(?:import|export)\s+(?!type\b)[^;]*?from\s+'([^']+)';/gm)]).toEqual([]);
+    expect(text).not.toContain('import(');
+    expect(text.split('*/')[0]).toContain('experimental');
+    expect(text.slice(0, text.indexOf('export const register')).split('/**').pop()).toContain('@internal');
+  });
+
   it('a host made from Vite\'s starter can type-check the entries: its settings, no Node types, and the check is part of `npm run typecheck`', () => {
     const cfg = JSON.parse(read('tsconfig.host.json')) as { compilerOptions: Record<string, unknown>; files: string[] };
     expect(cfg.compilerOptions.types).toEqual(['vite/client']);

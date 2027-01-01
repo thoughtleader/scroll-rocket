@@ -1,7 +1,7 @@
 /// <reference path="./env.d.ts" />
 'use client';
 
-import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from 'react';
+import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { RocketFlame, RocketHalo, RocketPlasma, RocketRollBody } from './RocketArt';
 import { scrollTarget } from './ScrollTarget';
 import type { RocketAnchors } from './anchors';
@@ -10,6 +10,7 @@ import { shipFrames } from './core/frames';
 import { createGeometry } from './core/geometry';
 import { orbitDrop, orbitSettled, orbitTurning } from './core/orbit';
 import { clamp } from './core/math';
+import { pageFlies } from './core/tune';
 import { GROUNDED, GROUND_SETTLE, groundedHolds, groundedHome, orGrounded } from './grounded';
 import { mayLand, mayLaunch } from './core/pad';
 import { createPhysics } from './core/physics';
@@ -32,7 +33,9 @@ import { PUFFS, createParticles } from './flight/particles';
 import { primePaints } from './flight/prime';
 import { type Dbg, type Moment, type Rig, type RocketEvent, type RocketHandle, type RocketPhase, momentNamed, momentOf } from './flight/rig';
 import { Sea, createSea } from './flight/sea';
+import { createSections } from './flight/sections';
 import { createVaporFx } from './flight/vapor';
+import { register } from './remote';
 import { type PadHost, createPadHost } from './stage/padHost';
 
 export type { RocketAnchors };
@@ -76,7 +79,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
    * flight is up, so the page is so from its first paint: the flight takes the mark for its own when it comes up with `grounded` on.
    */
   grounded?: boolean;
-  /** `launch()`, `home()` and `cue(name)` (experimental). */
+  /** `launch()`, `home()` and `cue(name)` (experimental). The `./remote` entry asks the same of the mounted flight, with no ref. */
   ref?: Ref<RocketHandle>;
 }) {
   const layer = useRef<HTMLDivElement>(null);
@@ -99,20 +102,30 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
   const groundedRef = useRef(grounded);
   const ground = useRef<(() => void) | null>(null);
   const routed = useRef<(() => void) | null>(null);
+  const cued = useRef<(() => void) | null>(null);
   // What the host asks through the ref goes to the flight once it is up (before then, and where it never flies, each answers false).
   const asks = useRef<RocketHandle | null>(null);
+  // The one handle, for the ref and for the `./remote` entry alike.
   // (a host may call from inside a frame callback of its own: a start there takes no other loop's frame back, core/frames)
-  useImperativeHandle(ref, () => ({
+  const [handle] = useState((): RocketHandle => ({
     launch: () => shipFrames.fromHost(() => asks.current?.launch() ?? false),
     home: () => shipFrames.fromHost(() => asks.current?.home() ?? false),
     cue: (name) => shipFrames.fromHost(() => asks.current?.cue(name) ?? false),
-  }), []);
+  }));
+  useImperativeHandle(ref, () => handle, [handle]);
   const at = useRef(anchors);
   const padRef = useRef(pad);
   const [hasBooster] = useState(() => !!pad?.s.booster);
   const rim = useRef<SVGGElement>(null), ride = useRef<SVGGElement>(null), rideFlame = useRef<SVGGElement>(null), alone = useRef<HTMLDivElement>(null), aloneFlame = useRef<SVGGElement>(null);
   const boostRefs = { halo: rim, stack: ride, flame: rideFlame, fall: alone, fallFlame: aloneFlame };
   const lastPath = useRef(pathname);
+  // The section cues are told of a page change as soon as the new page is in the document, ahead of their own report of what was added to it.
+  const cuePath = useRef(pathname);
+  useLayoutEffect(() => {
+    if (cuePath.current === pathname) return;
+    cuePath.current = pathname;
+    cued.current?.();
+  }, [pathname]);
   // A client-side page change is more activity, never a reason to land: the rocket (this same instance) carries on and re-targets the new page's thumb.
   useEffect(() => {
     if (lastPath.current === pathname) return;
@@ -163,6 +176,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     let flights = 0, phase: RocketPhase = 'pad', live = true;
     const say = (m: Moment) => {
       if (m.phase && m.phase !== phase) docEl.dataset.rocketPhase = phase = m.phase;
+      sections.told(m.name, phase);
       if (!m.name) return;
       if (m.name === 'liftoff') flights++;
       // (the clock as it stands at this moment, read without moving it: a moment told on the pad, with the frame loop at rest, is not given the last frame's time)
@@ -176,6 +190,15 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
 
     const ship = createShip(), world = createWorld(innerHeight, docEl.clientWidth, docEl.scrollHeight), mind = createMind(), vap = createVapor(), cnt = createCount();
     const loop = { last: 0, raf: 0 };
+    // The headings and sections the host marked `data-rocket-cue` (flight/sections): each asks for its act through the ref's own handle, as the reader reaches it.
+    const sections = createSections({
+      off: () => cannot() || groundedRef.current,
+      // (read as it stands, not from `world.tune`: that is read again only while the flight's loop runs)
+      switchedOff: () => parseFloat(getComputedStyle(docEl).getPropertyValue('--rocket-section-cues')) < 0.5,
+      page: () => cuePath.current,
+      ask: (cue) => handle.cue(cue),
+      tell: (name) => say({ name: 'section', phase: null, detail: name }),
+    });
     // The pad sequencer (core/pad.ts) is the only writer of the catch tower. With a booster it is the host's, already under way
     // (stage/padStage draws it); without one it is made here and runs the tower alone (RocketArt CatchTower, the stylesheet).
     const seq = padRef.current ?? createPadHost({ root: docEl, booster: false });
@@ -207,7 +230,8 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     const leaving = { ...rig, blocked: cannot };
     const crew = createCrew(rig), sats = createSats(leaving), alien = createAlien(leaving, sats);
     const input = createInput({ ...rig, blocked: () => cannot() || groundedRef.current });
-    routed.current = () => input.navigated('route');
+    routed.current = () => { input.navigated('route'); };
+    cued.current = sections.look;
 
     const { puffs, anyPuff, renderPuffs } = fx;
     const { pillDist, earthOf, parkY, sPad } = geo;
@@ -275,7 +299,8 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
       atmos.frame(dt);
       scrollTarget.arcs = seq.s.booster;
       scrollTarget.low = seq.s.booster ? arcLow(ship.ctl.ty0, rig.geo.catchY(), world.dims.vh) : 0;
-      scrollTarget.near = ship.phase === 'chase' && ship.arc.s < 1 ? arcPlanet(ship.arc.s) : 1;
+      // (where the planet is on its way in is read at the frame's own time, as the ship is drawn: flight/draw `arcLead`)
+      scrollTarget.near = ship.phase === 'chase' && ship.arc.s < 1 ? arcPlanet(art.arc.s) : 1;
       scrollTarget.flying = ship.phase === 'chase' && !(ship.lostT >= 0 && t - ship.lostT > LOST_MS - 800); // the planet (ScrollTarget) is out only while the rocket chases it
       renderPuffs(t, dt);
       if (ship.phase === 'pad' && !anyPuff() && !atmos.busy() && !fueling(t) && cnt.cd === 'idle' && !seq.s.pre && !seq.s.launchQueued && !booster.busy() && !sats.busy() && !alien.busy()) {
@@ -327,7 +352,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
         if (ship.phase !== 'pad' || openRef.current || blocked() || document.hidden || seq.s.pre || seq.s.launchQueued) return false;
         const t = now();
         measure(t);
-        if (!world.eligible || world.dims.sh <= world.dims.vh + 4 || (scrollY <= 0 && !mayLaunch(seq.s))) return false;
+        if (!world.eligible || !pageFlies(world.dims.sh, world.dims.vh, world.tune.shortPage) || (scrollY <= 0 && !mayLaunch(seq.s))) return false;
         mind.hoverHold = !!mind.mouse && pillDist(mind.mouse.x, mind.mouse.y) < world.tune.home; // (a pointer at the button does not call it straight home again)
         if (seq.askLaunch()) { if (scrollY > 0 && seq.s.tower === 'off' && world.tune.towerPre > 0 && towerShown()) preStart(t); else liftoff(t); }
         else if (!seq.s.launchQueued) return false;
@@ -346,13 +371,15 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
 
     padSync.current = () => { measure(now()); crew.sync(); if (ship.phase !== 'pad') start(); };
     // The switch was turned. On: the loop is up to send a ship that is out home, or to see the pad quiet. Off: the mark goes, and the pad is a pad again.
-    ground.current = () => { if (!groundedRef.current && down) { down = false; docEl.removeAttribute(GROUNDED); } measure(now()); crew.sync(); start(); };
+    ground.current = () => { if (!groundedRef.current && down) { down = false; docEl.removeAttribute(GROUNDED); } sections.look(); measure(now()); crew.sync(); start(); };
     page.readTune();
     rocketEl.style.visibility = 'hidden';
     docEl.dataset.rocketPhase = phase;
     const unlisten = input.listen();
     measure(now());
+    const leave = register(handle, () => phase); // (the `./remote` entry answers from here on, so a host may ask from its `onMount`)
     mounted();
+    sections.look(); // (after `onMount`, so a host that listens from there hears of the section it loads in)
     crew.sync(); // the pad may be parked already
     if (seq.s.launchQueued || groundedRef.current) start(); // the page was scrolled before the flight was up, or it is grounded from the start
     // Debug hook for captures and checks: `next dev` only (NODE_ENV is production in every `next build`, previews included).
@@ -367,8 +394,10 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
       roll: { phi: art.phi, arm: art.rollArm, active: art.rollT0 >= 0 }, cd: { state: cnt.cd, ui: cnt.cdUi, dwellMs: cnt.cd === 'dwell' ? time.clock - cnt.cdDwell0 : null, countMs: cnt.cd === 'count' || cnt.cdUi ? time.clock - cnt.cd0 : null, graceLeft: cnt.cdGraceEnd >= 0 ? cnt.cdGraceEnd - time.clock : null, block: cnt.cdBlock, hold: mind.hoverHold, heat: cnt.heat }, fuel: { hover: mind.hoverPill, lvl: vap.fuelLvl, vm: vap.vm, vapor: vaporLive(), on: fueling(time.clock) },
     });
     return () => {
+      leave();
+      sections.dispose();
       unlisten();
-      routed.current = null;
+      routed.current = cued.current = null;
       unwatch();
       cancelAnimationFrame(loop.raf);
       scrollTarget.flying = false;
@@ -397,7 +426,7 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
       if (down && !(hosted && groundedRef.current)) docEl.removeAttribute(GROUNDED);
       delete dbg.__rocket;
     };
-  }, [sea]);
+  }, [sea, handle]);
 
   return (
     <>

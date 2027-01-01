@@ -19,5 +19,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "files": ["src/RocketArt.tsx", "src/ScrollTarget.tsx", "src/stage/padStage.ts", "src/Rocket.tsx", "src/names.ts"]
+  "files": ["src/RocketArt.tsx", "src/ScrollTarget.tsx", "src/stage/padStage.ts", "src/Rocket.tsx", "src/names.ts", "src/remote.ts"]
 }

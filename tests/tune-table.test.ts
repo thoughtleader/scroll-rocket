@@ -163,15 +163,25 @@ const DEFAULTS_WAS = {
  */
 type Added = [...was: Required<Was>, step: number, group: string];
 const ADDED: Added[] = [
-  ['--rocket-burn-even', 'tune', 'burnEven', 0.7, 'range', 0, 1, 0.05, 'home'],
+  ['--rocket-burn-even', 'tune', 'burnEven', 1, 'range', 0, 1, 0.05, 'home'],
   ['--rocket-nose-lead', 'tune', 'noseLead', 1, 'range', 0, 1, 0.05, 'climb'],
   ['--rocket-join-keep', 'tune', 'joinKeep', 0.75, 'range', 0, 1, 0.05, 'climb'],
+  ['--rocket-over-top', 'tune', 'overTop', 1, 'range', 0, 1, 0.05, 'climb'],
+  ['--rocket-over-push', 'tune', 'overPush', 1140, 'range', 0, 2400, 60, 'climb'],
+  ['--rocket-over-short', 'tune', 'overShort', 1, 'range', 0, 1, 0.05, 'climb'],
+  ['--rocket-push-ease', 'tune', 'pushEase', 1, 'range', 0, 1, 0.05, 'climb'],
+  ['--rocket-home-over', 'tune', 'homeOver', 1, 'switch', 0, 1, 1, 'home'],
+  ['--rocket-arch-way', 'tune', 'archWay', 61, 'range', 0, 120, 1, 'home'],
+  ['--rocket-go-up', 'tune', 'goUp', 1, 'switch', 0, 1, 1, 'home'],
+  ['--rocket-handover', 'tune', 'handover', 1, 'switch', 0, 1, 1, 'home'],
+  ['--rocket-call-turn', 'tune', 'callTurn', 1, 'switch', 0, 1, 1, 'home'],
+  ['--rocket-seen-cap', 'tune', 'seenCap', 1, 'switch', 0, 1, 1, 'orbit'],
   ['--rocket-truck-pace', 'tune', 'truckPace', 2, 'range', 1, 3, 0.25, 'pad'],
   ['--rocket-booster-turn', 'tune', 'boosterTurn', 150, 'range', 0, 300, 10, 'climb'],
   ['--rocket-hit-lead', 'tune', 'hitLead', 2.5, 'range', 0, 4, 0.1, 'orbit'],
   ['--rocket-act-hold', 'tune', 'actHold', 0, 'range', 0, 12, 1, 'orbit'],
   ['--rocket-batches', 'tune', 'batches', 1, 'range', 1, 3, 1, 'orbit'],
-  ['--rocket-opens', 'tune', 'opens', 2, 'range', 0, 2, 1, 'orbit'],
+  ['--rocket-opens', 'tune', 'opens', 3, 'range', 0, 3, 1, 'orbit'],
   ['--rocket-wait-jitter', 'tune', 'waitJitter', 1, 'range', 0, 1, 0.05, 'orbit'],
   ['--rocket-strike-ring', 'tune', 'strikeRing', 0.4, 'range', 0, 1, 0.05, 'orbit'],
   ['--rocket-orbit-dwell', 'tune', 'orbitDwell', 0.5, 'range', 0, 4, 0.1, 'orbit'],
@@ -192,6 +202,17 @@ const ADDED: Added[] = [
   ['--rocket-hit-pale', 'tune', 'hitPale', 0.5, 'range', 0, 1, 0.05, 'orbit'],
   ['--rocket-lap-look-hold', 'tune', 'lapLookHold', 0.6, 'range', 0, 4, 0.1, 'orbit'],
   ['--rocket-hit-hold', 'tune', 'hitHold', 8, 'range', 0, 30, 0.5, 'orbit'],
+  ['--rocket-flame-close', 'tune', 'flameClose', 0.7, 'range', 0, 1, 0.05, 'climb'],
+  ['--rocket-plume-bell', 'tune', 'plumeBell', 1, 'range', 0, 1, 0.05, 'climb'],
+  ['--rocket-burn-smoke', 'tune', 'burnSmoke', 1, 'range', 0, 1, 0.05, 'home'],
+  ['--rocket-smoke-thin', 'tune', 'smokeThin', 1, 'range', 0, 1.5, 0.05, 'pad'],
+  ['--rocket-burn-waits', 'tune', 'burnWaits', 2, 'range', 0, 4, 1, 'orbit'],
+  ['--rocket-card-keep', 'tune', 'cardKeep', 1, 'switch', 0, 1, 1, 'orbit'],
+  ['--rocket-low-arch', 'tune', 'lowArch', 140, 'range', 0, 400, 10, 'home'],
+  ['--rocket-short-page', 'tune', 'shortPage', 0, 'switch', 0, 1, 1, 'host'],
+  ['--rocket-section-cues', 'tune', 'sectionCues', 1, 'switch', 0, 1, 1, 'host'],
+  ['--target-even', 'tune', 'targetEven', 1, 'switch', 0, 1, 1, 'planet'],
+  ['--rocket-salvage-late', 'tune', 'salvageLate', 45, 'range', 0, 100, 1, 'orbit'],
 ]; // (the end of what was added)
 /*
  * Added since and read where it is used, not by the readers above (the planet with its own layout, the primer): its shipped value, how it is held, the
@@ -200,6 +221,11 @@ const ADDED: Added[] = [
 const ADDED_APART: [name: string, def: number, hold: TuneRow['hold'], lo: number, hi: number, step: number, group: string][] = [
   ['--rocket-prime-wait', 0, 'free', 0, 10000, 100, 'host'],
   ['--target-marks-rest', 1, 'switch', 0, 1, 1, 'planet'],
+  ['--target-world-apart', 1, 'switch', 0, 1, 1, 'planet'],
+  ['--target-shadow-soft', 0.8, 'range', 0, 2, 0.1, 'planet'],
+  ['--target-ink-fade', 400, 'range', 0, 2000, 50, 'planet'],
+  ['--target-ring-over-moon', 0.7, 'range', 0, 1, 0.05, 'planet'],
+  ['--target-world-act', 1, 'switch', 0, 1, 1, 'planet'],
 ]; // (the end of what was added apart)
 /* The rows there were before any was added. A new row is one line in one of the two lists above; this number stays. */
 const ROWS_BEFORE = 188;
@@ -317,9 +343,9 @@ describe('the tune table against the code that reads its own properties', () => 
 
   it('the planet: every value it reads with its layout', () => {
     const text = read('src/ScrollTarget.tsx'), got = reads(text);
-    // (one of them is the flight's: the size of the far pad, whose place the moons keep clear of)
-    expect(got.length).toBe(35);
-    expect(got.filter((g) => !/^--(target|moon)-/.test(g.name)).map((g) => g.name)).toEqual(['--rocket-pad-far']);
+    // (two of them are the flight's: the size of the far pad, whose place the moons keep clear of, and the switch for a page with no scroll range)
+    expect(got.length).toBe(41);
+    expect(got.filter((g) => !/^--(target|moon)-/.test(g.name)).map((g) => g.name)).toEqual(['--rocket-pad-far', '--rocket-short-page']);
     for (const g of got) same(g);
     // its switches that are on unless set off
     const on = [...text.matchAll(/\bsw\('(--[\w-]+)'\)/g)].map((m) => m[1]);
@@ -335,7 +361,7 @@ describe('the tune table against the code that reads its own properties', () => 
 
   it('the star field and the primer', () => {
     const stars = reads(read('src/starfield3d.ts'));
-    expect(stars.map((g) => g.name)).toEqual(['--stars-on', '--stars-density', '--stars-fall', '--stars-twinkle', '--stars-parallax']);
+    expect(stars.map((g) => g.name)).toEqual(['--stars-on', '--stars-density', '--stars-fall', '--stars-twinkle', '--stars-parallax', '--target-ink-fade']);
     for (const g of stars) same(g);
     const prime = [...read('src/flight/prime.ts').matchAll(/\btune\('(--[\w-]+)', (-?[\d.]+)\)/g)];
     expect(new Set(prime.map((m) => m[1]))).toEqual(new Set(['--rocket-prime', '--rocket-busy', '--rocket-prime-wait']));
@@ -413,7 +439,7 @@ describe('the tune table as a slider reads it', () => {
   });
 
   it('says which properties the planet has to be told of', () => {
-    for (const r of TUNE) expect(tuneResnaps(r.name), r.name).toBe(/^--(target|moon)-/.test(r.name) || ['--rocket-echo', '--stars-pass', '--stars-meteor', '--rocket-pad-far'].includes(r.name));
+    for (const r of TUNE) expect(tuneResnaps(r.name), r.name).toBe(/^--(target|moon)-/.test(r.name) || ['--rocket-echo', '--stars-pass', '--stars-meteor', '--rocket-pad-far', '--rocket-short-page'].includes(r.name));
     expect(TUNE.filter((r) => tuneResnaps(r.name)).length).toBeGreaterThan(50);
     expect(tuneResnaps('--rocket-flame')).toBe(false);
   });
@@ -434,7 +460,7 @@ describe('the tune table in a page', () => {
     expect(asked((n) => readTune(n, world())).sort()).toEqual([...flight].sort());
     expect(asked((n) => { readSky(n, { ...SKY }); readPageEnd(n, { ...PAGE_END }); readWorlds(n, { ...WORLD_SET }); }).sort()).toEqual([...sky].sort());
     // (what is left is read where it is used: the tests above hold each of those to its row)
-    expect(own.length).toBe(64);
+    expect(own.length).toBe(69);
   });
 
   it('ships the values its rows have: what is written out is what a reader gets where nothing is set', async () => {

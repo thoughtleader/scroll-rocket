@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { hatchAsk } from '../src/core/asks';
 import { createGeometry } from '../src/core/geometry';
 import { HOME_ROOM, HOME_WAIT, createOrbit, flipRoom, orbitCalm, orbitLeaves, orbitRejoin, orbitView } from '../src/core/orbit';
 import { DEORBIT, createPhysics, deorbitMs, fallSpeed, flopSway, swayAt } from '../src/core/physics';
@@ -6,7 +7,7 @@ import { createMind, createShip, createWorld } from '../src/core/state';
 
 const H = 1 / 240;
 const wrap = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180;
-type Row = { s: number; x: number; y: number; v: number; rate: number; turned: number; orbit: boolean; thrust: number; seen: boolean };
+type Row = { s: number; x: number; y: number; v: number; rate: number; turned: number; orbit: boolean; thrust: number; seen: boolean; flame: number; off: number; returning: boolean };
 /**
  * A flight in the demo page's window (1440 by 900) with the planet at `cy`, stepped with the package's physics. `fly` steps it on its way (launch, climb, orbit),
  * `land` begins the way home as the flight's own beginLand does, `fall` steps that, and `relight` calls it off as a scroll does (flight/input). A row is one
@@ -33,7 +34,7 @@ function flight(cy: number, seed = 1, r = 55) {
     time.clock += H * 1000; sec += H; const was = ship.ang;
     if (land) phys.stepLand(H); else phys.stepChase(H);
     const o = ship.orbit, hid = !land && o.on && o.z < 0 && Math.hypot(ship.x - pos.cx, ship.y - pos.cy) < 0.6 * r;
-    rows.push({ s: sec, x: ship.x, y: ship.y, v: Math.hypot(ship.x - px, ship.y - py) / H, rate: ship.angV, turned: wrap(ship.ang - was), orbit: !land && o.on, thrust: o.on ? o.thrust : 0, seen: ship.x < cw - 6 && !hid });
+    rows.push({ s: sec, x: ship.x, y: ship.y, v: Math.hypot(ship.x - px, ship.y - py) / H, rate: ship.angV, turned: wrap(ship.ang - was), orbit: !land && o.on, thrust: o.on ? o.thrust : 0, seen: ship.x < cw - 6 && !hid, flame: ship.Tact, off: o.on ? Math.abs(wrap(o.dir - ship.ang)) : 0, returning: ship.returning });
     px = ship.x; py = ship.y;
   };
   /** Into orbit and `stay` s round it. */
@@ -181,6 +182,53 @@ describe('a way home called off by a scroll', () => {
       // (the orbit's middle begins where it puts the ship at the ship's own place, and comes in to its planet from there no faster than the top speed)
       expect(Math.hypot(o.cvx, o.cvy)).toBeLessThanOrEqual(212 + 1e-9);
     }
+  });
+});
+
+describe('the engine and the hatch on the way back', () => {
+  it('the ship says it is on its way back from the scroll until its nose is round and it is there, and never before', () => {
+    let runs = 0, arrived = 0;
+    for (const c of CASES) {
+      const g = called(c); if (!g) continue;
+      runs++;
+      expect(g.rows.slice(0, g.at).some((q) => q.returning), `${c}`).toBe(false);
+      const from = g.rows.findIndex((q, i) => i >= g.at && q.returning);
+      expect(from, `${c}`).toBeGreaterThanOrEqual(g.at);
+      // (from the step it rejoins its orbit, with no gap until it is over)
+      const to = g.rows.findIndex((q, i) => i > from && !q.returning);
+      if (to > 0) { arrived++; expect(g.rows.slice(to).some((q) => q.returning), `${c}`).toBe(false); }
+    }
+    expect(arrived).toBeGreaterThanOrEqual(runs - 2);
+  });
+
+  it('the flame waits for the nose: none comes up while it is more than a few degrees off the way it goes', () => {
+    let dark = 0, lit = 0;
+    for (const c of CASES) {
+      const g = called(c); if (!g) continue;
+      const most = g.world.tune.main * 0.075;
+      for (let i = g.at + 1; i < g.rows.length; i++) {
+        const q = g.rows[i], was = g.rows[i - 1];
+        if (!q.orbit || !was.orbit || !q.returning) continue;
+        // (a step's grace: the flame is set by the heading of the step before)
+        if (q.off > 6 && was.off > 6) { expect(q.flame, `${c} +${((i - g.at) * H).toFixed(3)} s`).toBeLessThanOrEqual(was.flame + 1e-9); dark++; }
+        if (q.flame > 0.5 * most) { expect(q.off, `${c} +${((i - g.at) * H).toFixed(3)} s`).toBeLessThan(6); lit++; }
+      }
+    }
+    // (both are there to be seen: long stretches with the nose coming round, and burns once it has)
+    expect(dark).toBeGreaterThan(2000);
+    expect(lit).toBeGreaterThan(200);
+  });
+
+  it('the hatch is never asked open on the way back, whatever else wants it', () => {
+    for (const letting of [false, true]) for (const upright of [false, true]) for (const holding of [false, true]) for (const spoken of [false, true]) {
+      expect(hatchAsk(true, true, letting, upright, holding, spoken)).toBe(1);
+      expect(hatchAsk(false, true, letting, upright, holding, spoken)).toBe(0);
+    }
+    expect(hatchAsk(true, false, true, true, false, false)).toBe(2);
+    expect(hatchAsk(true, false, true, false, false, false)).toBe(1);
+    expect(hatchAsk(true, false, false, false, true, false)).toBe(2);
+    expect(hatchAsk(true, false, false, false, false, true)).toBe(1);
+    expect(hatchAsk(true, false, false, false, false, false)).toBe(0);
   });
 });
 

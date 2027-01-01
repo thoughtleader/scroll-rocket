@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { Window } from 'happy-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ASKS, type AskState, cueWhy } from '../example/TunePanel';
 import { LAP_EASE, LAP_LEAD, LAP_LEAST, LAP_SLACK, LOOK_EASE, LOOK_RATE, lapBegins } from '../src/core/arc';
-import { eventFlight, gearTurn, hatchHolds, heldHome, homeOwed, lookFits, mayGear, mayLap, mayRocks, maySalute, maySats, mayTurn, rocksHeld, rocksWait, rocksWord, rollFits, satsCalm, shipWhole } from '../src/core/asks';
+import { AGAIN_MOST, actBusy, eventFlight, gearTurn, hatchHolds, heldHome, homeOwed, keptAsks, lookFits, mayGear, mayLap, mayRocks, maySalute, maySats, mayTurn, rocksHeld, rocksWait, rocksWord, rollFits, satsCalm, shipWhole } from '../src/core/asks';
 import { createOrbit, orbitJoin, orbitMove, orbitSettled, orbitStart, orbitTurnAgain } from '../src/core/orbit';
 import { initialPad } from '../src/core/pad';
-import { DEFAULTS } from '../src/core/tune';
+import { DEFAULTS, pageFlies, pageScrolls } from '../src/core/tune';
 import { ROCKET_CUES, momentOf } from '../src/flight/rig';
 import { groundedHolds, groundedHome, notGrounded, orGrounded } from '../src/grounded';
 
@@ -111,7 +112,7 @@ describe('a flight home that is owed: no cue is taken', () => {
     const UP = { inOrbit: true, whole: true, homeward: homeOwed(false, false, true, true), shown: true };
     expect(maySats({ flying: true, whole: true, homeward: UP.homeward, asked: false, coming: 0, live: 0 })).toBe(false);
     expect(mayRocks({ inOrbit: true, whole: true, homeward: UP.homeward, asked: false, live: 3 })).toBe(false);
-    expect([mayGear({ ...UP, out: false, asked: false }), mayLap({ ...UP, tuned: true, asked: false, moving: false, room: true }), mayTurn({ ...UP, tuned: true, asked: false, turning: false }), maySalute({ ...UP, tuned: true, asked: false, rocking: false })]).toEqual([false, false, false, false]);
+    expect([mayGear({ ...UP, out: false, asked: false }), mayLap({ ...UP, tuned: true, asked: false, moving: false, busy: false, room: true }), mayTurn({ ...UP, tuned: true, asked: false, turning: false }), maySalute({ ...UP, tuned: true, asked: false, rocking: false })]).toEqual([false, false, false, false]);
   });
 });
 
@@ -191,7 +192,7 @@ describe("cue('satellites') against the paints the primer still owes a flight", 
 describe("the ship's own acts, cued: gear, roll, look, turn, salute", () => {
   /** The ship whole in its orbit, not called home, with the act there to be had. */
   const UP = { inOrbit: true, whole: true, homeward: false, shown: true };
-  const GEAR = { ...UP, out: false, asked: false }, LAP = { ...UP, tuned: true, asked: false, moving: false, room: true }, TURN = { ...UP, tuned: true, asked: false, turning: false }, SALUTE = { ...UP, tuned: true, asked: false, rocking: false };
+  const GEAR = { ...UP, out: false, asked: false }, LAP = { ...UP, tuned: true, asked: false, moving: false, busy: false, room: true }, TURN = { ...UP, tuned: true, asked: false, turning: false }, SALUTE = { ...UP, tuned: true, asked: false, rocking: false };
 
   it('each is taken in orbit, and refused on the pad or the way down, called home, lost, or where there is nothing to show it', () => {
     expect([mayGear(GEAR), mayLap(LAP), mayTurn(TURN), maySalute(SALUTE)]).toEqual([true, true, true, true]);
@@ -206,7 +207,7 @@ describe("the ship's own acts, cued: gear, roll, look, turn, salute", () => {
   });
 
   it('roll and look: not tuned off, not with one asked for, not with the hull already off its home angle', () => {
-    for (const no of [{ tuned: false }, { asked: true }, { moving: true }, { room: false }]) expect(mayLap({ ...LAP, ...no }), Object.keys(no)[0]).toBe(false);
+    for (const no of [{ tuned: false }, { asked: true }, { moving: true }, { busy: true }, { room: false }]) expect(mayLap({ ...LAP, ...no }), Object.keys(no)[0]).toBe(false);
   });
 
   it('look: not where no pass of the orbit has had room for it as it is tuned, its angle and the wait at its end', () => {
@@ -264,16 +265,37 @@ describe("the ship's own acts, cued: gear, roll, look, turn, salute", () => {
     for (const no of [{ tuned: false }, { asked: true }, { rocking: true }]) expect(maySalute({ ...SALUTE, ...no }), Object.keys(no)[0]).toBe(false);
   });
 
+  it('roll and look: refused while satellites, rocks or wreckage have the ship', () => {
+    const free = { hatch: false, coming: false, standing: false, rocks: false, job: false };
+    expect(actBusy(free)).toBe(false);
+    for (const k of Object.keys(free)) expect(actBusy({ ...free, [k]: true }), k).toBe(true);
+    expect(src('flight/sats.ts')).toMatch(/r\.flight\.act\.busy = \(\) => !off && actBusy\(/);
+  });
+
+  it('roll and look, once taken: a small change of orbit waits until the move is over, and the gear starts no turn before it begins', () => {
+    const flight = src('flight/flight.ts');
+    expect(flight).toContain("ship.orbit.put = scrollTarget.stow.busy || quiet.want !== null || (quiet.cued && (quiet.card === 'roll' || quiet.card === 'look'));");
+    expect(flight).toMatch(/\(quiet\.want !== null \|\| ob\.burn > 0\) && !scrollTarget\.stow\.busy && scrollTarget\.stow\.cargo === 0 && gear\.ask === 0\) scrollTarget\.stow\.req = true;/);
+  });
+
+  it('a wreckage card counts as played at a strike, at a piece held to its near pass or step aside, and where the arm goes for a panel', () => {
+    const sats = src('flight/sats.ts');
+    expect(sats).toMatch(/const strike = \(t: number\) => \{\n\s+played = true;/);
+    expect(sats.match(/passing = played = true;/g)?.length).toBe(2);
+    expect(sats).toContain('played ||= taken === 2;');
+    expect(sats).toMatch(/if \(cardBack\(card, played, landed, world\.tune\.cardKeep > 0\)\) putBack\(fates, card\);/);
+  });
+
   it('a cue begins nothing itself: it leaves word, and the frame takes the act up on its own terms (so it is home before a hatch, a gear job or a call home)', () => {
     const flight = src('flight/flight.ts'), sats = src('flight/sats.ts');
     // the ground they share: in orbit, whole, not called home, and never under a replayed flight (`quiet.on`, `off`) or a rocket that is not let fly
     expect(flight).toMatch(/const up = \(\) => \(\{ inOrbit: ship\.phase === 'chase' && ship\.orbit\.on, whole: ship\.lostT < 0 && lastTurn\.ms < 0, homeward: r\.homeOwed\(\), shown: quiet\.on && !!ship\.r3d && !r\.blocked\(\) \}\);/);
     expect(sats).toMatch(/r\.cues\.gear = \(\) => \{\n\s+if \(!mayGear\(\{ inOrbit: ship\.phase === 'chase' && ship\.orbit\.on, whole: ship\.lostT < 0 && hitAt < 0, homeward: r\.homeOwed\(\), shown: !off && !!ship\.r3d && !!scrollTarget\.gl && !blocked\(\), out: bay\.busy, asked: gear\.force > 0 \}\)\) return false;\n\s+gear\.force = gearTurn\(gearCues\+\+\); geared = true; r\.start\(\); return true;/);
-    expect(flight).toMatch(/if \(!mayLap\(\{ \.\.\.up\(\), tuned, asked: quiet\.want !== null, moving: !level\(\) \|\| quiet\.wagT >= 0 \|\| quiet\.card === 'roll' \|\| quiet\.card === 'look', room \}\)\) return false;\n\s+quiet\.want = card; r\.start\(\); return true;/);
+    expect(flight).toMatch(/if \(!mayLap\(\{ \.\.\.up\(\), tuned, asked: quiet\.want !== null, moving: !level\(\) \|\| quiet\.wagT >= 0 \|\| quiet\.card === 'roll' \|\| quiet\.card === 'look', busy: act\.busy\(\), room \}\)\) return false;\n\s+quiet\.want = card; r\.start\(\); return true;/);
     expect(flight).toMatch(/if \(!mayTurn\(\{ \.\.\.up\(\), tuned: world\.tune\.polarTurn > 0, asked: ask\.turn, turning: orbitTurning\(ship\.orbit\) \}\)\) return false;\n\s+ask\.turn = true; r\.start\(\); return true;/);
     expect(flight).toMatch(/if \(!maySalute\(\{ \.\.\.up\(\), tuned: world\.tune\.salute >= 0\.5, asked: quiet\.hail, rocking: quiet\.wagT >= 0 \|\| art\.wag !== 0 \}\)\) return false;\n\s+quiet\.hail = true; r\.start\(\); return true;/);
     // a cued move is a quiet lap's own: it waits for the same quiet, the same clear view and the same room, and only the rest between moves and the deck's choice are set aside
-    expect(flight).toMatch(/&& !due && !ask\.back && quiet\.wagT < 0 && art\.wag === 0 && quiet\.calm >= seen && quiet\.still >= LAP_CALM\n\s+&& \(quiet\.want !== null \|\| \(\(quiet\.moveT < 0 \|\| t - quiet\.moveT >= world\.tune\.lapRest \* 1000\) && \(!dealt \|\| \(!quiet\.dealt && quiet\.seen <= seen \+ LAP_FRESH\)\)\)\) && ob\.thrust === 0 && ob\.burn === 0/);
+    expect(flight).toMatch(/&& !due && !ask\.back && quiet\.wagT < 0 && art\.wag === 0 && quiet\.calm >= seen && quiet\.still >= LAP_CALM\n\s+&& \(quiet\.want !== null \|\| \(\(quiet\.moveT < 0 \|\| t - quiet\.moveT >= world\.tune\.lapRest \* 1000\) && \(!dealt \|\| \(!quiet\.dealt && quiet\.seen <= seen \+ LAP_FRESH\)\)\)\) && lapMoveMay\(lull\.act\) && ob\.thrust === 0 && ob\.burn === 0/);
     expect(flight).toMatch(/const card = want \? \(\(want === 'roll' \? room : lookBegins\(quiet\.clear, nod, nodHold\)\) \? want : null\) : dealt \? lapDeal\(deck, Math\.random, room, lookBegins\(quiet\.clear, nod, nodHold\)\)/);
     expect(flight).toMatch(/if \(want && card\) \{ quiet\.want = null; deck\.last = deck\.hull = card; \}/);
     // a cued salute is the salute, with its clear view, its room from the button and the engine dark; it is not the visit's own unless the page stands at its end
@@ -423,5 +445,563 @@ describe('grounded: the reader keeps the rocket on its pad', () => {
     const css = readFileSync(join(__dirname, '..', 'styles.css'), 'utf8');
     expect(css).toMatch(/html\[data-rocket-grounded\] \{ scrollbar-width: auto; \}/);
     expect(css).toMatch(/html\[data-rocket-failed\] \.scroll-target__marks \{ display: none !important; \}/);
+  });
+});
+
+describe('the `./remote` entry: the mounted flight asked with no ref', () => {
+  /** A page of its own with the entry fresh on it: its registry is a module's, so each test takes its own copy. */
+  const page = async () => {
+    const win = new Window();
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('document', win.document);
+    vi.stubGlobal('Element', win.Element);
+    vi.resetModules();
+    const remote = await import('../src/remote');
+    const added = vi.spyOn(win.document, 'addEventListener'), removed = vi.spyOn(win.document, 'removeEventListener');
+    /** The click listeners that stand on the document. */
+    const listening = () => added.mock.calls.filter(([n]) => n === 'click').length - removed.mock.calls.filter(([n]) => n === 'click').length;
+    const click = (sel: string) => (win.document.querySelector(sel) as unknown as { click(): void }).click();
+    return { win, remote, listening, click };
+  };
+  const flight = (yes = true) => ({ launch: vi.fn(() => yes), home: vi.fn(() => yes), cue: vi.fn((_: string) => yes) });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('with no flight mounted every command is false, there is no phase, and no listener is on the page', async () => {
+    const { remote, listening } = await page();
+    expect([remote.launch(), remote.home(), remote.cue('salute'), remote.phase()]).toEqual([false, false, false, null]);
+    expect(listening()).toBe(0);
+  });
+
+  it('answers what the ref answers, and gives the phase of the mounted flight', async () => {
+    const { remote } = await page();
+    const no = flight(false);
+    const leave = remote.register(no, () => 'orbit');
+    expect([remote.launch(), remote.home(), remote.cue('rocks'), remote.phase()]).toEqual([false, false, false, 'orbit']);
+    expect(no.cue).toHaveBeenCalledWith('rocks');
+    leave();
+    const leaveYes = remote.register(flight(), () => 'pad');
+    expect([remote.launch(), remote.home(), remote.cue('rocks'), remote.phase()]).toEqual([true, true, true, 'pad']);
+    leaveYes();
+  });
+
+  it('a Strict Mode double mount leaves one live handle and one listener', async () => {
+    const { remote, listening, win, click } = await page();
+    win.document.body.innerHTML = '<button data-rocket-ask="launch">Go</button>';
+    const first = flight(), second = flight();
+    remote.register(first, () => 'pad')(); // (mounted and taken down at once)
+    const leave = remote.register(second, () => 'pad');
+    expect(listening()).toBe(1);
+    click('button');
+    expect(first.launch).not.toHaveBeenCalled();
+    expect(second.launch).toHaveBeenCalledTimes(1);
+    leave();
+    expect(listening()).toBe(0);
+    click('button');
+    expect(second.launch).toHaveBeenCalledTimes(1);
+    expect(remote.launch()).toBe(false);
+  });
+
+  it('two mounts: the later one answers alone, and whichever goes, the one still up answers; one listener until the last is gone', async () => {
+    const { remote, listening } = await page();
+    const a = flight(), b = flight();
+    let leaveA = remote.register(a, () => 'pad'), leaveB = remote.register(b, () => 'climb');
+    expect(listening()).toBe(1);
+    remote.home();
+    expect([a.home.mock.calls.length, b.home.mock.calls.length, remote.phase()]).toEqual([0, 1, 'climb']);
+    leaveA(); leaveA(); // (the older goes first, and twice does no more than once)
+    expect([listening(), remote.phase()]).toEqual([1, 'climb']);
+    leaveB();
+    expect([listening(), remote.phase()]).toEqual([0, null]);
+    leaveA = remote.register(a, () => 'pad'); leaveB = remote.register(b, () => 'climb');
+    leaveB(); // (the newer goes first)
+    expect([listening(), remote.phase(), remote.home()]).toEqual([1, 'pad', true]);
+    expect(a.home).toHaveBeenCalledTimes(1);
+    leaveA();
+    expect(listening()).toBe(0);
+  });
+
+  it('a plain button asks by its attribute, wherever in it the press lands and whenever it was added; a disabled one asks for nothing', async () => {
+    const { remote, win, click } = await page();
+    const ship = flight();
+    const leave = remote.register(ship, () => 'orbit');
+    win.document.body.innerHTML = '<button data-rocket-ask="home"><span>Home</span></button><button id="cue" data-rocket-ask="satellites">S</button>'
+      + '<button id="off" data-rocket-ask="launch" disabled>L</button><button id="other">no</button><p data-rocket-cue="rocks">words</p>';
+    click('span');
+    click('#cue');
+    click('#off');
+    click('#other');
+    click('p');
+    expect(ship.home).toHaveBeenCalledTimes(1);
+    expect(ship.cue.mock.calls).toEqual([['satellites']]);
+    expect(ship.launch).not.toHaveBeenCalled();
+    leave();
+  });
+
+  it('`on` hears the moments of its own name, from before a flight is up, until it is ended', async () => {
+    const { remote, win } = await page();
+    const heard = vi.fn();
+    const off = remote.on('liftoff', heard);
+    const tell = (name: string) => win.dispatchEvent(new win.CustomEvent('rocket:event', { detail: { name, flight: 1, phase: 'climb', t: 5 } }));
+    tell('liftoff'); tell('orbit');
+    expect(heard.mock.calls).toEqual([[{ name: 'liftoff', flight: 1, phase: 'climb', t: 5 }]]);
+    off();
+    tell('liftoff');
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  it('the flight gives the entry the very handle of its ref, before the host is told it has mounted, and takes it back on unmount', () => {
+    const rocket = src('Rocket.tsx');
+    expect(rocket).toContain('useImperativeHandle(ref, () => handle, [handle]);');
+    expect(rocket).toMatch(/const leave = register\(handle, \(\) => phase\);[^\n]*\n\s+mounted\(\);/);
+    expect(rocket).toMatch(/return \(\) => \{\n\s+leave\(\);/);
+  });
+});
+
+describe('a page that fits the window', () => {
+  it('is flown on only where the host says so (`--rocket-short-page`); one that scrolls is flown on either way', () => {
+    // (under 5 px of range there is no thumb to chase)
+    expect([900, 904, 905].map((sh) => pageScrolls(sh, 900))).toEqual([false, false, true]);
+    expect(pageFlies(900, 900, DEFAULTS.shortPage)).toBe(false);
+    expect(pageFlies(900, 900, 1)).toBe(true);
+    expect(pageFlies(5000, 900, 0)).toBe(true);
+  });
+
+  it('and the count, the queued count, `launch()`, the height the ship makes for and the planet all ask that one rule', () => {
+    expect(src('Rocket.tsx')).toContain('!pageFlies(world.dims.sh, world.dims.vh, world.tune.shortPage) ||');
+    expect(src('flight/countdown.ts')).toContain('const flies = () => pageFlies(world.dims.sh, world.dims.vh, world.tune.shortPage);');
+    expect(src('flight/page.ts')).toContain('!pageFlies(sh, vh, world.tune.shortPage)');
+    expect(src('ScrollTarget.tsx')).toContain('can = mq.matches && pageFlies(docEl.scrollHeight, innerHeight, cfg.short);');
+    // no scroll range, no scrollbar: the planet takes no drag there, and its moons are still picked
+    expect(src('ScrollTarget.tsx')).toContain("node.dataset.grab = scrollTarget.ready && scrolls ? '1' : '0';");
+    expect(src('ScrollTarget.tsx')).toContain('scrollTarget.dragging || !scrollTarget.ready) return -1;');
+  });
+});
+
+describe('a marked section\'s ask is kept (data-rocket-cue)', () => {
+  /** An asker that takes what `takes` lists, and says what it was asked. */
+  const flight = (takes: string[] = [...ROCKET_CUES]) => {
+    const asked: string[] = [];
+    return { asked, takes, ask: (cue: string) => { asked.push(cue); return takes.includes(cue); } };
+  };
+
+  it('is kept on the pad and in the climb, and passed on once the orbit has begun', () => {
+    const kept = keptAsks(), f = flight();
+    kept.reach(0, 'salute');
+    kept.pass(f.ask);
+    kept.told('liftoff', 'climb');
+    kept.reach(1, 'look');
+    kept.pass(f.ask);
+    expect([f.asked, kept.waiting()]).toEqual([[], false]);
+    kept.told('orbit', 'orbit');
+    expect(kept.waiting()).toBe(true);
+    kept.pass(f.ask);
+    expect([f.asked, kept.kept()]).toEqual([['salute', 'look'], []]);
+  });
+
+  it('stays kept where the flight refuses it, and the barge does not wait for the orbit', () => {
+    const kept = keptAsks(), f = flight(['barge']);
+    kept.reach(0, 'barge');
+    kept.pass(f.ask);
+    kept.told('orbit', 'orbit');
+    kept.reach(1, 'look');
+    kept.pass(f.ask);
+    kept.pass(f.ask);
+    expect([f.asked, kept.kept()]).toEqual([['barge', 'look', 'look'], ['look']]);
+    f.takes.push('look');
+    kept.pass(f.ask);
+    expect(kept.kept()).toEqual([]);
+  });
+
+  it('is dropped two marked sections further on, not one', () => {
+    const kept = keptAsks();
+    kept.reach(0, 'salute');
+    kept.reach(1, null);
+    expect(kept.kept()).toEqual(['salute']);
+    kept.reach(2, 'look');
+    expect(kept.kept()).toEqual(['look']);
+    // (back up the page is not further on)
+    kept.reach(0, null);
+    expect(kept.kept()).toEqual(['look']);
+  });
+
+  it('is dropped when the flight goes home, lands or is lost; one left on the way home waits for the orbit, if the ship does not land first', () => {
+    for (const [name, phase] of [['heading-home', 'home'], ['landed', 'pad'], ['ship-lost', 'orbit']] as const) {
+      const kept = keptAsks();
+      kept.told('liftoff', 'climb');
+      kept.reach(0, 'salute');
+      kept.told(name, phase);
+      expect(kept.kept(), name).toEqual([]);
+    }
+    const kept = keptAsks(), f = flight();
+    kept.told('heading-home', 'home');
+    kept.reach(0, 'salute');
+    kept.told('go-around', 'climb');
+    kept.told('orbit', 'orbit');
+    kept.pass(f.ask);
+    expect(f.asked).toEqual(['salute']);
+  });
+
+  it('asks for one batch of satellites a flight: a second heading is refused though the first batch has gone, and the next flight has its own', () => {
+    const kept = keptAsks(), f = flight();
+    kept.told('liftoff', 'climb');
+    kept.told('orbit', 'orbit');
+    kept.reach(0, 'satellites');
+    kept.pass(f.ask);
+    kept.reach(1, 'satellites');
+    kept.pass(f.ask);
+    expect([f.asked, kept.kept()]).toEqual([['satellites'], []]);
+    // (a go-around is the same flight)
+    kept.told('heading-home', 'home');
+    kept.told('go-around', 'climb');
+    kept.reach(2, 'satellites');
+    expect(kept.kept()).toEqual([]);
+    kept.told('heading-home', 'home');
+    kept.told('landed', 'pad');
+    kept.reach(3, 'satellites');
+    expect(kept.kept()).toEqual(['satellites']);
+    // (the flight's own batch counts as the one)
+    kept.told('liftoff', 'climb');
+    kept.told('satellites', 'orbit');
+    expect(kept.kept()).toEqual([]);
+    kept.reach(4, 'satellites');
+    expect(kept.kept()).toEqual([]);
+  });
+});
+
+describe('what of a section\'s ask is made again by the clock', () => {
+  const refuse = () => false;
+
+  it('asks a refused barge once: there is no booster to send, and nothing ticks for it or asks it again', () => {
+    for (const phase of ['pad', 'climb', 'orbit'] as const) {
+      const kept = keptAsks(), asked: string[] = [];
+      kept.told(null, phase);
+      kept.reach(0, 'barge');
+      kept.pass((c) => { asked.push(c); return false; });
+      kept.told(null, phase);
+      kept.pass((c) => { asked.push(c); return false; });
+      expect([asked, kept.kept(), kept.waiting(), kept.again()], phase).toEqual([['barge'], [], false, false]);
+    }
+  });
+
+  it('ticks only in orbit: not on the pad, in the climb or on the way home', () => {
+    const kept = keptAsks();
+    kept.reach(0, 'look');
+    expect(kept.again()).toBe(false);
+    kept.told('liftoff', 'climb');
+    expect(kept.again()).toBe(false);
+    kept.told('orbit', 'orbit');
+    expect(kept.again()).toBe(true);
+    kept.told('heading-home', 'home');
+    kept.reach(1, 'look');
+    expect([kept.kept(), kept.again()]).toEqual([['look'], false]);
+  });
+
+  it('stops the clock after AGAIN_MOST refusals, and keeps the ask for the moments of the flight', () => {
+    const kept = keptAsks();
+    kept.told('orbit', 'orbit');
+    kept.reach(0, 'look');
+    for (let i = 1; i < AGAIN_MOST; i++) kept.pass(refuse);
+    expect(kept.again()).toBe(true);
+    kept.pass(refuse);
+    expect([kept.again(), kept.waiting(), kept.kept()]).toEqual([false, true, ['look']]);
+    // (a later heading's ask has its own count)
+    kept.reach(1, 'roll');
+    expect(kept.again()).toBe(true);
+    kept.pass(() => true);
+    expect([kept.kept(), kept.again()]).toEqual([[], false]);
+  });
+});
+
+describe('the marked sections on a page (flight/sections)', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.resetModules(); });
+
+  /** A page of `html` with the module over it, and observers that report what a test says is above the line. */
+  const page = async (html: string) => {
+    vi.resetModules();
+    const win = new Window();
+    win.document.body.innerHTML = html;
+    const observers: { targets: Element[]; gone: boolean; root: string; above: (...ids: string[]) => void }[] = [];
+    class Observer {
+      targets: Element[] = [];
+      gone = false;
+      root: string;
+      private hear: (e: { target: Element; isIntersecting: boolean }[]) => void;
+      constructor(hear: Observer['hear'], options: { rootMargin: string }) { this.hear = hear; this.root = options.rootMargin; observers.push(this); }
+      observe(el: Element) { this.targets.push(el); }
+      disconnect() { this.gone = true; }
+      above(...ids: string[]) { this.hear(this.targets.map((target) => ({ target, isIntersecting: ids.includes(target.id) }))); }
+    }
+    vi.stubGlobal('document', win.document);
+    vi.stubGlobal('IntersectionObserver', Observer);
+    vi.stubGlobal('MutationObserver', win.MutationObserver);
+    vi.stubGlobal('matchMedia', (q: string) => win.matchMedia(q));
+    const { createSections, AGAIN_MS } = await import('../src/flight/sections');
+    const asked: string[] = [], told: string[] = [];
+    const set = { off: false, switchedOff: false, page: '/', takes: true };
+    const make = () => createSections({ off: () => set.off, switchedOff: () => set.switchedOff, page: () => set.page, ask: (c) => { asked.push(c); return set.takes; }, tell: (n) => told.push(n) });
+    /** What the page watch queued has been heard. */
+    const heard = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
+    const put = async (words: string) => { win.document.body.innerHTML = words; await heard(); };
+    /** The observer in use: the last made. */
+    const now = () => observers[observers.length - 1];
+    return { win, observers, asked, told, set, make, heard, put, now, AGAIN_MS };
+  };
+  const H = (id: string, cue: string | null, words = id) => `<h2 id="${id}"${cue === null ? '' : ` data-rocket-cue="${cue}"`}>${words}</h2>`;
+
+  it('makes no observer on a page with no such element, nor where the attributes are ignored', async () => {
+    const bare = await page(H('a', null));
+    bare.make().look();
+    expect(bare.observers.length).toBe(0);
+    const off = await page(H('a', 'salute'));
+    off.set.off = true;
+    off.make().look();
+    expect(off.observers.length).toBe(0);
+  });
+
+  it('tells the section the reader is in, by name, and asks for its act once in a page load', async () => {
+    const p = await page(H('a', 'salute', ' Thank \n you ') + `<section id="b" data-rocket-cue="look"><h3>Where we work</h3><p>words</p></section>` + H('c', ''));
+    const sections = p.make();
+    sections.told('orbit', 'orbit');
+    await Promise.resolve();
+    expect(p.observers[0].root).toBe('1000000px 0px -25% 0px');
+    p.observers[0].above('a');
+    // (a jump: both are above the line now, and only the one the reader lands in is reached)
+    p.observers[0].above('a', 'b', 'c');
+    p.observers[0].above('a');
+    expect(p.told).toEqual(['Thank you', 'c', 'Thank you']);
+    p.observers[0].above('a', 'b');
+    expect([p.told.at(-1), p.asked]).toEqual(['Where we work', ['salute', 'look']]);
+    // (a rocket that mounts again asks for nothing it has asked for)
+    sections.dispose();
+    expect(p.observers[0].gone).toBe(true);
+    const again = p.make();
+    again.told('orbit', 'orbit');
+    await Promise.resolve();
+    p.observers[1].above('a');
+    expect(p.asked).toEqual(['salute', 'look']);
+  });
+
+  it('asks a refused one again while it is kept, and stops when the flight goes home or the attributes are ignored', async () => {
+    const p = await page(H('a', 'look'));
+    vi.useFakeTimers();
+    p.set.takes = false;
+    const sections = p.make();
+    sections.look();
+    p.observers[0].above('a');
+    expect(p.asked).toEqual([]);
+    sections.told('orbit', 'orbit');
+    await Promise.resolve();
+    vi.advanceTimersByTime(p.AGAIN_MS * 2);
+    expect(p.asked).toEqual(['look', 'look', 'look']);
+    sections.told('heading-home', 'home');
+    await Promise.resolve();
+    vi.advanceTimersByTime(p.AGAIN_MS * 3);
+    expect([p.asked.length, vi.getTimerCount()]).toEqual([3, 0]);
+    p.set.off = true;
+    sections.look();
+    expect(p.observers[0].gone).toBe(true);
+  });
+
+  it('holds no timer for a refused barge, out of orbit, in a hidden tab, grounded, or past the bound', async () => {
+    const p = await page(H('a', 'barge') + H('b', 'look'));
+    vi.useFakeTimers();
+    p.set.takes = false;
+    let hidden = false;
+    Object.defineProperty(p.win.document, 'hidden', { configurable: true, get: () => hidden });
+    const see = (v: boolean) => { hidden = v; p.win.document.dispatchEvent(new p.win.Event('visibilitychange')); };
+    const sections = p.make();
+    const moment = async (name: 'orbit' | 'heading-home' | 'go-around', phase: 'orbit' | 'home' | 'climb') => { sections.told(name, phase); await Promise.resolve(); };
+    sections.look();
+    // on the pad, no booster to send
+    p.observers[0].above('a');
+    expect([p.asked, vi.getTimerCount()]).toEqual([['barge'], 0]);
+    p.observers[0].above('a', 'b');
+    expect([p.asked, vi.getTimerCount()]).toEqual([['barge'], 0]);
+    await moment('orbit', 'orbit');
+    expect([p.asked, vi.getTimerCount()]).toEqual([['barge', 'look'], 1]);
+    // home: gone at that moment, not a second later; and the next climb asks nothing
+    sections.told('heading-home', 'home');
+    expect(vi.getTimerCount()).toBe(0);
+    await moment('go-around', 'climb');
+    expect(vi.getTimerCount()).toBe(0);
+    // a fresh ask of the orbit's, with the tab hidden and shown
+    await moment('orbit', 'orbit');
+    p.observers[0].above('a');
+    p.set.page = '/b';
+    p.win.document.body.innerHTML = H('a', 'barge') + H('b', 'look');
+    sections.look();
+    p.observers[1].above('a', 'b');
+    expect(vi.getTimerCount()).toBe(1);
+    see(true);
+    expect(vi.getTimerCount()).toBe(0);
+    const before = p.asked.length;
+    vi.advanceTimersByTime(p.AGAIN_MS * 5);
+    expect(p.asked.length).toBe(before);
+    see(false);
+    expect([p.asked.length, vi.getTimerCount()]).toEqual([before + 1, 1]);
+    // grounded
+    p.set.off = true;
+    sections.look();
+    expect(vi.getTimerCount()).toBe(0);
+    // and the bound
+    p.set.off = false;
+    p.set.page = '/c';
+    p.win.document.body.innerHTML = H('a', 'barge') + H('b', 'look');
+    sections.look();
+    const from = p.asked.length;
+    p.observers[2].above('a', 'b');
+    vi.advanceTimersByTime(p.AGAIN_MS * (AGAIN_MOST + 20));
+    expect([p.asked.length - from, vi.getTimerCount()]).toEqual([AGAIN_MOST, 0]);
+    sections.dispose();
+    see(false);
+    expect(p.asked.length - from).toBe(AGAIN_MOST);
+  });
+
+  it('after a change of page whose words come late, asks the new page\'s headings and not the old page\'s again', async () => {
+    const p = await page(H('a', 'salute', 'Old one') + H('b', 'look', 'Old two'));
+    const sections = p.make();
+    sections.told('orbit', 'orbit');
+    await p.heard();
+    p.now().above('a');
+    expect([p.told, p.asked]).toEqual([['Old one'], ['salute']]);
+    // the path first: the old words are still there
+    p.set.page = '/b';
+    sections.look();
+    p.now().above('a');
+    expect([p.observers.length, p.told, p.asked]).toEqual([1, ['Old one'], ['salute']]);
+    // a fallback with no heading at all, and then the new words in new elements
+    await p.put('<p>loading</p>');
+    expect(p.observers[0].gone).toBe(true);
+    await p.put(H('c', 'roll', 'New one') + H('d', 'turn', 'New two'));
+    expect(p.now().targets.map((t) => t.id)).toEqual(['c', 'd']);
+    p.now().above('c');
+    p.now().above('c', 'd');
+    expect([p.told, p.asked]).toEqual([['Old one', 'New one', 'New two'], ['salute', 'roll', 'turn']]);
+    // and back: the first page's headings, in new elements, have been asked already
+    p.set.page = '/';
+    p.win.document.body.innerHTML = H('a', 'salute', 'Old one') + H('b', 'look', 'Old two');
+    sections.look();
+    p.now().above('a');
+    expect([p.told.at(-1), p.asked.length]).toEqual(['Old one', 3]);
+    sections.dispose();
+  });
+
+  it('takes an element the router reused as the new page\'s once its words change, however late', async () => {
+    const p = await page(H('a', 'salute', 'Section 1') + H('b', 'look', 'Section 2'));
+    const sections = p.make();
+    sections.told('orbit', 'orbit');
+    await p.heard();
+    p.now().above('a');
+    p.set.page = '/log';
+    sections.look();
+    const [a, b] = Array.from(p.win.document.querySelectorAll('h2'));
+    // one text node rewritten, as a renderer does, and the other later
+    (a.firstChild as unknown as Text).data = 'Entry 1';
+    await p.heard();
+    p.now().above('a');
+    expect([p.observers.length, p.told, p.asked]).toEqual([2, ['Section 1', 'Entry 1'], ['salute', 'salute']]);
+    (b.firstChild as unknown as Text).data = 'Entry 2';
+    await p.heard();
+    p.now().above('a', 'b');
+    expect([p.observers.length, p.told.at(-1), p.asked]).toEqual([3, 'Entry 2', ['salute', 'salute', 'look']]);
+    // (on its own page a heading that counts something is not told again each time the count changes)
+    (b.firstChild as unknown as Text).data = 'Entry 2 (3)';
+    await p.heard();
+    expect([p.observers.length, p.told.length]).toEqual([3, 3]);
+    sections.dispose();
+  });
+
+  it('watches the headings added and removed later, and drops what a removed one asked for', async () => {
+    const p = await page('<p>nothing yet</p>');
+    const sections = p.make();
+    sections.look();
+    expect(p.observers.length).toBe(0);
+    await p.put(H('a', 'salute'));
+    p.now().above('a');
+    expect([p.told, p.asked]).toEqual([['a'], []]); // (on the pad: kept)
+    const add = async (words: string) => { p.win.document.body.insertAdjacentHTML('afterbegin', words); await p.heard(); };
+    // one put in above it keeps what it asked for, at its new place
+    await add(H('x', 'gear'));
+    expect(p.now().targets.map((t) => t.id)).toEqual(['x', 'a']);
+    sections.told('orbit', 'orbit');
+    await p.heard();
+    expect(p.asked).toEqual(['salute']);
+    // taken out of the page, it takes what was kept with it
+    p.set.takes = false;
+    await p.put(H('b', 'look'));
+    p.now().above('b');
+    expect(p.asked).toEqual(['salute', 'look']);
+    await p.put(H('c', 'roll'));
+    p.set.takes = true;
+    sections.told('orbit', 'orbit');
+    await p.heard();
+    expect(p.asked).toEqual(['salute', 'look']);
+    // words that name no marked element are not a change of them
+    const made = p.observers.length;
+    await add('<p>more words</p>');
+    expect(p.observers.length).toBe(made);
+    // nothing is watched once the attributes are ignored
+    p.set.off = true;
+    sections.look();
+    await add(H('d', 'turn'));
+    expect([p.observers.length, p.now().gone]).toEqual([made, true]);
+    sections.dispose();
+  });
+
+  it('tells a heading again after a page with none, and does not ask it again', async () => {
+    const p = await page(H('a', 'salute'));
+    const sections = p.make();
+    sections.told('orbit', 'orbit');
+    await p.heard();
+    p.now().above('a');
+    p.set.page = '/plain';
+    p.win.document.body.innerHTML = '<p>no heading of it</p>';
+    sections.look();
+    p.set.page = '/';
+    p.win.document.body.innerHTML = H('a', 'salute');
+    sections.look();
+    p.now().above('a');
+    expect([p.told, p.asked]).toEqual([['a', 'a'], ['salute']]);
+    sections.dispose();
+  });
+
+  it('works again as soon as it is switched back on, at the heading the reader is at', async () => {
+    const p = await page(H('a', 'salute') + H('b', 'look') + H('c', 'roll'));
+    const sections = p.make();
+    const turn = async (on: boolean) => { p.set.switchedOff = !on; p.win.document.documentElement.setAttribute('style', `--rocket-section-cues: ${on ? 1 : 0}`); await p.heard(); };
+    // off from the start
+    p.set.switchedOff = true;
+    sections.told('orbit', 'orbit');
+    await p.heard();
+    p.now().above('a');
+    expect([p.told, p.asked]).toEqual([[], []]);
+    await turn(true);
+    expect([p.told, p.asked]).toEqual([['a'], ['salute']]);
+    // off, with the reader moving on meanwhile, and on again
+    await turn(false);
+    p.now().above('a', 'b');
+    expect([p.told, p.asked]).toEqual([['a'], ['salute']]);
+    await turn(true);
+    expect([p.told, p.asked]).toEqual([['a', 'b'], ['salute', 'look']]);
+    p.now().above('a', 'b', 'c');
+    expect(p.asked).toEqual(['salute', 'look', 'roll']);
+    // (what was asked before is not asked again)
+    await turn(false);
+    p.now().above('a');
+    await turn(true);
+    expect([p.told.at(-1), p.asked]).toEqual(['a', ['salute', 'look', 'roll']]);
+    // switched on by a stylesheet, with no mark on the root: at the next moment of the flight
+    await turn(false);
+    p.now().above('a', 'b');
+    p.set.switchedOff = false;
+    sections.told('orbit', 'orbit');
+    await p.heard();
+    expect(p.told.at(-1)).toBe('b');
+    sections.dispose();
+  });
+
+  it('runs nothing by the frame', () => {
+    expect(src('flight/sections.ts')).not.toMatch(/requestAnimationFrame|setInterval|addEventListener\('scroll'/);
+    expect(src('Rocket.tsx')).toMatch(/sections\.dispose\(\);/);
   });
 });

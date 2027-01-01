@@ -27,13 +27,21 @@
  * nothing between them. With a heart the hot middle stays a pale accent, the first third of the axis a little deeper, and a plume in vacuum keeps
  * a line of the accent just inside its rim near the nozzle (`heartLook`). Colour only: the shapes, the clocks and the meshes are as they were.
  *
+ * Drawn whole (assets/flames `flameWhole`, `wholeLook`): the booster's pale core, between two sides of accent, read as a fork at a reader's size, so in
+ * air and at the landing burn the core goes over into the skin's own colour down the flame (it is faded out over the skin, which is then what is seen
+ * there) and the skin is a little paler for it. The ship's plume above the clouds started wider than its engines, a square-cornered box: it now leaves
+ * the nozzle at the nozzle's own width and swells to its full width over the first third, never wider than it was anywhere, its rim line fading in.
+ *
  * Palette: ink, paper and accent only. Reduced motion: noise frozen, no wobble or ripple, no particles: a soft static flame.
  */
 import {
   DoubleSide, Float32BufferAttribute, Group, IcosahedronGeometry, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, BufferGeometry, Object3D, Quaternion,
   ShaderMaterial, Vector3,
 } from 'three';
-import { type Burn, coolValue, coolingGain, engineEnd, envelopes, flameMove, flameValue, heartEdge, heartLine } from './assets/flames';
+import {
+  type Burn, bellLine, bellTo, closeAt, closeFrom, closeThin, closeThinShare, closeTrim, coolValue, coolingGain, engineEnd, envelopes, flameMove,
+  flameValue, flameWhole, heartEdge, heartLine,
+} from './assets/flames';
 import { looks } from './assets/looks';
 import type { Palette } from './planet3d';
 
@@ -69,13 +77,17 @@ const GLSL_NOISE = /* glsl */ `
 
 const FLAME_VS = /* glsl */ `
   attribute float aS; attribute float aT;
-  uniform float uR, uL, uTime, uMove, uCore, uBell, uBase;
+  uniform float uR, uL, uTime, uMove, uCore, uBell, uBase, uOpen, uMouth;
   varying float vS; varying vec3 vN; varying vec3 vV; varying vec3 vP;
   ${GLSL_NOISE}
   // the envelope's profile: full radius at the nozzle, a slight belly, then a long taper to the tip. uBase is the nozzle's width as a share of
-  // the plume's (a lance narrows from it, a bell opens out of it), uBell rounds the far end off.
+  // the plume's (a lance narrows from it, a bell opens out of it), uBell rounds the far end off. By uOpen the near end instead leaves at uMouth, the
+  // nozzle's own width as a share of the plume's, and swells with a round shoulder to the full width, no wider anywhere than it is without.
   float prof(float s) {
-    return pow(max(1.0 - s, 0.0), mix(0.82, 0.56, uBell)) * (1.0 + 0.2 * sin(3.14159 * min(s * 2.4, 1.0))) * mix(uBase, 1.0, smoothstep(0.0, 0.3, s));
+    float body = pow(max(1.0 - s, 0.0), mix(0.82, 0.56, uBell)) * (1.0 + 0.2 * sin(3.14159 * min(s * 2.4, 1.0)));
+    float r = body * mix(uBase, 1.0, smoothstep(0.0, 0.3, s));
+    float open = min(r, mix(uMouth, body, sin(1.5708 * min(s / ${bellTo.toFixed(2)}, 1.0))));
+    return mix(r, open, uOpen);
   }
   void main() {
     float s = aS, th = aT, c = cos(th), sn = sin(th);
@@ -101,7 +113,7 @@ const FLAME_VS = /* glsl */ `
 const FLAME_FS = /* glsl */ `
   precision highp float;
   uniform vec3 uA, uB, uPaper;
-  uniform float uTime, uMove, uCore, uOpacity, uHeat, uFall, uDie, uL, uPale, uHeart, uEdge;
+  uniform float uTime, uMove, uCore, uOpacity, uHeat, uFall, uDie, uL, uPale, uHeart, uEdge, uOpen, uClose, uThin, uReach;
   varying float vS; varying vec3 vN; varying vec3 vV; varying vec3 vP;
   ${GLSL_NOISE}
   void main() {
@@ -123,6 +135,9 @@ const FLAME_FS = /* glsl */ `
       // soft shock bands in the core under a hard burn
       float band = 0.5 + 0.5 * cos(s * uL * 0.9 - tt * 6.0);
       a *= (0.72 + 0.28 * uHeat) * (1.0 + 0.3 * uHeat * band * band * band);
+      // the booster's: the pale core goes over into the skin under it down the flame (uReach puts the core's length in the flame's), and some of the
+      // way everywhere in a flame too narrow for two colours
+      a *= 1.0 - uClose * max(smoothstep(${closeFrom.toFixed(2)}, ${closeAt.toFixed(2)}, s * uReach), ${closeThinShare.toFixed(2)} * uThin);
     } else {
       // envelope: the accent, thinning toward a paler tip
       col = mix(uA, uB, smoothstep(0.3, 1.0, s));
@@ -130,7 +145,7 @@ const FLAME_FS = /* glsl */ `
       col = mix(col, uPaper, uPale * (0.45 + 0.55 * (1.0 - fac)));
       a *= 0.9 + 0.3 * uHeat;
       // in vacuum, with a heart: a line of the accent just inside the rim, firmest at the nozzle and gone by the plume's middle (uEdge is its opacity)
-      line = uEdge * smoothstep(0.04, 0.3, fac) * (1.0 - smoothstep(0.3, 0.64, fac)) * smoothstep(0.0, 0.05, s) * (1.0 - smoothstep(0.1, 0.45, s));
+      line = uEdge * smoothstep(0.04, 0.3, fac) * (1.0 - smoothstep(0.3, 0.64, fac)) * smoothstep(0.0, mix(0.05, ${bellLine.toFixed(2)}, uOpen), s) * (1.0 - smoothstep(0.1, 0.45, s));
       col = mix(col, uA, smoothstep(0.0, 0.2, line));
     }
     a = clamp(a * uOpacity + line, 0.0, 1.0);
@@ -358,6 +373,21 @@ export function heartLook(heart: number, w: Weights, opacity: number, out = { co
   return out;
 }
 
+/**
+ * What draws a flame whole, from the tuned strengths (`close` and `bell`, 0 for the flame as it was) and the settings' weights. `close` is how much of
+ * the booster's core goes over into its skin: only the booster's, and only in air and at the landing burn; it rises fast, so that the shipped 0.7 is
+ * all but closed. `open` is how far the near end of the ship's plume is a bell out of the nozzle: only the ship's, only above the clouds, and it goes
+ * with the looks by setting (`looksK`, 0 for one shape). The braking burn has neither.
+ */
+export function wholeLook(booster: boolean, w: Weights, close: number, bell: number, looksK: number, out = { close: 0, open: 0 }) {
+  const c = clamp(close, 0, 1);
+  out.close = booster ? c * (2 - c) * clamp(w.air + w.landing, 0, 1) : 0;
+  out.open = booster ? 0 : clamp(bell, 0, 1) * clamp(w.high, 0, 1) * clamp(looksK, 0, 1);
+  return out;
+}
+/** How much a flame `px` wide is one too narrow for two colours: 1 from `closeThin[0]` down, 0 from `closeThin[1]` up. */
+export const thinLook = (px: number) => ease((closeThin[1] - px) / (closeThin[1] - closeThin[0]));
+
 type P = { live: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; life: number; r0: number; r1: number; a: number; rcs: boolean; drag: number; m: number };
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
@@ -370,12 +400,13 @@ export interface Flame3D {
   /** The light left in the bells after cutoff. It hangs in `group`, its y = 0 at the nozzle face; a host whose bells are off the axis hangs it on what rolls. */
   glow: Mesh;
   setPalette(p: Palette): void;
-  /** Place and shade the flame for this frame. `base` = nozzle face y (model units); `noz` the lit nozzle's radius where it is not the ship's. */
+  /** Place and shade the flame for this frame. `base` = nozzle face y (model units); `noz` the lit nozzle's radius where it is not the ship's (so
+   * a flame given one is the booster's: `wholeLook`). */
   update(f: Flame3, opts: { t: number; opacity: number; reduced: boolean; base: number; noz?: number }): void;
   /** Out and cold (the host has put the engine away): the next light is a first one, and no glow is owed. */
   rest(): void;
   /** Dev checks: the look as last drawn, the settings' weights, and the glow. */
-  look(): { look: FlameLook; w: Weights; glow: number; igniteMs: number };
+  look(): { look: FlameLook; w: Weights; glow: number; igniteMs: number; whole: { close: number; open: number; thin: number } };
   /** Step the puffs once per new rocket frame, then write them (window px -> the rocket's scene). */
   tick(o: { t: number; f: Flame3; opacity: number; reduced: boolean; fz: number; rx: number; ry: number; ppu: number; rocket: Object3D; base: number; puffsIn?: Puff3[]; hide: boolean }): void;
   dispose(): void;
@@ -391,6 +422,7 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
       uR: { value: FLAME_R }, uL: { value: FLAME_LEN }, uTime: { value: 0 }, uMove: { value: 1 }, uCore: { value: core ? 1 : 0 },
       uA: { value: v3(a) }, uB: { value: v3(b) }, uPaper: { value: v3(pal.paper) }, uOpacity: { value: 0 }, uHeat: { value: 0 }, uFall: { value: core ? 0.9 : 1.25 }, uDie: { value: 0 },
       uBell: { value: 0 }, uBase: { value: 1 }, uPale: { value: 0 }, uHeart: { value: 0 }, uEdge: { value: 0 },
+      uOpen: { value: 0 }, uMouth: { value: 1 }, uClose: { value: 0 }, uThin: { value: 0 }, uReach: { value: 1 },
     },
   });
   const outerMat = mk(false, pal.accent, mix3(pal.accent, pal.paper, 0.55));
@@ -412,7 +444,7 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
 
   // ---- the look's clocks: all on the frame's own time, stepped once per new frame ----
   const w: Weights = { air: 1, high: 0, brake: 0, landing: 0 }, to: Weights = { air: 1, high: 0, brake: 0, landing: 0 }, hotW: Weights = { air: 1, high: 0, brake: 0, landing: 0 };
-  const lk: FlameLook = { ...PLAIN }, clocks = { igniteMs: -1, ign: 0, brakeMs: 0, landMs: 0, th: 0, len: 0, heat: 0, k: 1 }, cool = { a: 0, band: 1, hot: 0 }, heart = { core: 0, edge: 0 };
+  const lk: FlameLook = { ...PLAIN }, clocks = { igniteMs: -1, ign: 0, brakeMs: 0, landMs: 0, th: 0, len: 0, heat: 0, k: 1 }, cool = { a: 0, band: 1, hot: 0 }, heart = { core: 0, edge: 0 }, whole = { close: 0, open: 0 };
   let upT = NaN, on = false, offT = -Infinity, igT = -Infinity, hot = false, cutT = -Infinity, lenK = 1;
   /** The braking and the landing burn: lit now, when it began and when it last went out. */
   const spell = { brake: { on: false, t0: -Infinity, off: -Infinity }, landing: { on: false, t0: -Infinity, off: -Infinity } };
@@ -498,10 +530,15 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
       const u = outerMat.uniforms, c = coreMat.uniforms, Ro = R * lk.edge, Rc = R * lk.coreR * Math.pow(cr, 0.6);
       u.uR.value = Ro; c.uR.value = Rc;
       u.uL.value = L; c.uL.value = L * clamp(f.core * lk.coreLen, 0.15, 0.97);
-      u.uOpacity.value = clamp(o.opacity * (0.55 + 0.35 * clamp(f.th, 0, 1.25)) * (0.55 + 0.45 * f.e + 0.2), 0, 1.2) * lk.outer;
+      wholeLook(o.noz !== undefined, w, flameWhole.close, flameWhole.bell, looks.flame, whole);
+      c.uClose.value = whole.close; c.uReach.value = c.uL.value / L;
+      u.uOpacity.value = clamp(o.opacity * (0.55 + 0.35 * clamp(f.th, 0, 1.25)) * (0.55 + 0.45 * f.e + 0.2), 0, 1.2) * lk.outer * (1 - closeTrim * whole.close);
       c.uOpacity.value = clamp(o.opacity * (0.55 + 0.45 * clamp(f.th, 0, 1.25)), 0, 1.2) * lk.inner;
       // the nozzle end: the envelope leaves at the nozzle's width, the core at the same share of it as it has of the plume
       u.uBase.value = mixn(1, noz / Math.max(Ro, 0.01), lk.pin); c.uBase.value = mixn(1, noz / Math.max(R, 0.01), lk.pin);
+      // (a bell out of the nozzle: all the way to the nozzle's width, the core at the same share of it)
+      u.uMouth.value = Math.min(1, noz / Math.max(Ro, 0.01)); c.uMouth.value = Math.min(1, noz / Math.max(R, 0.01));
+      u.uOpen.value = c.uOpen.value = whole.open;
       u.uFall.value = 1.25 + 0.95 * lk.soft; u.uPale.value = lk.pale;
       u.uBell.value = c.uBell.value = lk.bell; u.uTime.value = c.uTime.value = time; u.uMove.value = c.uMove.value = still ? 0 : lk.move;
       u.uHeat.value = c.uHeat.value = heat; u.uDie.value = c.uDie.value = still ? 0 : Math.max(f.dying, lk.die);
@@ -517,12 +554,14 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
       group.visible = outer.visible || (glow.visible && glow.parent === group);
     },
     rest() { rest(); glow.visible = false; glowMat.uniforms.uCool.value = 0; },
-    look: () => ({ look: { ...lk }, w: { ...w }, glow: cool.a, igniteMs: clocks.igniteMs }),
+    look: () => ({ look: { ...lk }, w: { ...w }, glow: cool.a, igniteMs: clocks.igniteMs, whole: { ...whole, thin: coreMat.uniforms.uThin.value as number } }),
     tick(o) {
       const { f, fz, rx, ry, ppu } = o;
       const dt = lastT < 0 ? 0 : clamp(o.t - lastT, 0, 0.1);
       const fresh = o.t !== lastT;
       lastT = o.t;
+      // how wide the flame is on screen, which only this call knows (`ppu`); the frame is drawn after it
+      coreMat.uniforms.uThin.value = thinLook(2 * (outerMat.uniforms.uR.value as number) * ppu);
       if (o.hide || o.reduced) { for (const p of pool) p.live = false; mesh.count = 0; mesh.visible = false; acc = 0; return; }
       if (fresh) {
         // age and move

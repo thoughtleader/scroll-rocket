@@ -1,6 +1,6 @@
-import { engineEnd } from '../assets/flames';
+import { engineEnd, flameWhole } from '../assets/flames';
 import { looks } from '../assets/looks';
-import { LAP_MOST } from './arc';
+import { LAP_MOST, type WorldAct } from './arc';
 import { fallLook, turnLook } from './boosterPath';
 import { clamp } from './math';
 
@@ -56,9 +56,11 @@ const FLIGHT_ROWS = {
   '--rocket-truck-pace': [2, 1, 3, RANGE, inPad],
   // the booster's extras: catches until a clean one (0: never marked)
   '--rocket-reuse': [5, 0, 8, RANGE, inPad],
-  // how firm the edge of the launch smoke is drawn: the shade of its puffs stays solid further out, their pale tops are no longer all alike, and what still
-  // hangs there once the stack has gone thins as the pad falls away (0, as shipped: the soft puff the clouds wear, as it was; the clouds are the same at every value)
+  // how firm the edge of the launch smoke is drawn: the shade of its puffs stays solid further out and their pale tops are no longer all alike (0, as shipped: the soft puff the clouds wear, as it was; the clouds are the same at every value)
   '--rocket-smoke-edge': [0, 0, 1, RANGE, inPad],
+  // how much the smoke that still hangs over the pad thins over the 1.5 s after the booster has parted; until then all of it is there (0: it hangs as it
+  // was; 1: about a third of each puff's ink is left)
+  '--rocket-smoke-thin': [1, 0, 1.5, RANGE, inPad],
 
   /* ---- climb: liftoff, the parting, the booster's way down ---- */
   '--rocket-flame': [1, 0, 3, FREE, inClimb],
@@ -72,6 +74,11 @@ const FLIGHT_ROWS = {
   // full pale accent, a deeper line down the axis and a firm edge in vacuum), the fan the lit bells spread along the button (0: none, 1: a soft mound that fades out
   // short of the tower, 2: the flat bar it was; read by the stylesheet), and the three engine mouths in the ship's stern seen from behind (0: a plain disc)
   '--rocket-flame-heart': [0.7, 0, 1, RANGE, inClimb],
+  // the two flames drawn whole: how far the booster's pale core goes over into the flame's own colour down its length, in air and at the landing burn, so that
+  // it reads as one tongue and not a fork (0: as it was), and how much the ship's plume above the clouds leaves the nozzle at the nozzle's own width and swells
+  // out from there, not as a box (0: as it was; it goes with --rocket-flame-looks)
+  '--rocket-flame-close': [0.7, 0, 1, RANGE, inClimb],
+  '--rocket-plume-bell': [1, 0, 1, RANGE, inClimb],
   '--rocket-fan': [1, 0, 2, RANGE, inClimb],
   '--rocket-stern': [1, 0, 1, RANGE, inClimb],
   // what makes the glow readable at a reader's size: how many times longer the bells' glow lasts than its recorded two thirds of a second and how much of the
@@ -111,6 +118,17 @@ const FLIGHT_ROWS = {
   // brakes over its last third of a second and it joins at about 0.4 of that speed, as it did). Neither lets it be seen faster than 1.25 times its parting speed
   '--rocket-nose-lead': [1, 0, 1, RANGE, inClimb],
   '--rocket-join-keep': [0.75, 0, 1, RANGE, inClimb],
+  // over the top with way on, for a planet low in the window (core/arc overEarly): the sideways bow is widest sooner and wider, and the ship is not let all but
+  // stand at the top of its way (0: as it was)
+  '--rocket-over-top': [1, 0, 1, RANGE, inClimb],
+  // over that top (or the loop below), the most the velocity the ship is seen at changes in a second, px/s² (0: no limit, as it was). Above 0 and under 600 flies
+  // as 600: held to less, the ship cannot follow its way, runs into the edge of its canvas and stops there
+  '--rocket-over-push': [1140, 0, 2400, RANGE, inClimb],
+  // that limit is lower right after the parting, where the sideways curve swings out hardest, and rises to it over the first 0.55 s (1: 40 % lower at the parting;
+  // 0: the same all the way, as it was)
+  '--rocket-push-ease': [1, 0, 1, RANGE, inClimb],
+  // in a window too short to go over the top in, a loop over the join (core/physics LOOP), times (0: none, as it was)
+  '--rocket-over-short': [1, 0, 1, RANGE, inClimb],
   // what makes the catch readable at a reader's size: the ink line round the booster once it is small on the page (in the air, on the barge and in the far tower's
   // arms; 0: none, 1: full ink), and the pad's size under which the tower's lattice is drawn as two rails and a few even rungs on whole pixels (0: never)
   '--rocket-keyline': [0.6, 0, 1, RANGE, inClimb],
@@ -216,6 +234,9 @@ const FLIGHT_ROWS = {
   '--rocket-dodge': [60, 0, 100, RANGE, inOrbit],
   '--rocket-salvage': [50, 0, 100, RANGE, inOrbit],
   '--rocket-salvage-miss': [30, 0, 100, RANGE, inOrbit],
+  // of the clouds whose piece goes by the ship (the near pass and the step aside), how many in 100 still leave a panel to go after once it has gone by, on a
+  // flight that has had no salvage yet. The card for a salvage alone is a third of the clouds a ship sees, and a flight sees one cloud. (0: that card only, as it was)
+  '--rocket-salvage-late': [45, 0, 100, RANGE, inOrbit],
   '--rocket-hit-view': [2.5, 0, 5, RANGE, inOrbit],
   // the acts play whole. The seconds the piece that ends the ship with no step aside is seen coming: it is taken from far enough off to be watched, flies in to
   // the hull in that time, the porthole opens wide at it, no other piece can strike meanwhile, and the ship's own gear stays in while rocks and a fresh cloud are
@@ -225,11 +246,17 @@ const FLIGHT_ROWS = {
   '--rocket-act-hold': [0, 0, 12, RANGE, inOrbit],
   // long stays and return visits (core/orbit mayEncore, firstOpens, flightDeal). How many batches of satellites one flight may have: a second comes only into
   // an empty orbit, a minute and a half at the least after the last thing that went on there, and its cloud takes the deck's next card (1: one a flight, as it
-  // was). What the first flight of a page load opens with: 0 the satellites on every load, as it was; 1 by the calendar day; 2, as shipped, by the page's path (nothing is
-  // kept from load to load for either). And how far each flight's wait for its first gear may go past the 2.4 s it was, toward 12 s (0: 2.4 s on every flight)
+  // was). What the first flight of a page load opens with: 0 the satellites on every load, as it was; 1 by the calendar day; 2 by the page's path; 3, as shipped,
+  // by the page's path too, from other bits of it than its world is drawn from, so that every world opens either way (nothing is kept from load to load for any).
+  // And how far each flight's wait for its first gear may go past the 2.4 s it was, toward 12 s (0: 2.4 s on every flight)
   '--rocket-batches': [1, 1, 3, RANGE, inOrbit],
-  '--rocket-opens': [2, 0, 2, RANGE, inOrbit],
+  '--rocket-opens': [3, 0, 3, RANGE, inOrbit],
   '--rocket-wait-jitter': [1, 0, 1, RANGE, inOrbit],
+  // how many passes in a row a small change of orbit may wait while a look or a roll a host cued is to come or under way, or the dish, the probe or the arm is
+  // out (core/orbit orbitWaits; 0: it comes when it is due, as it did). And whether a cloud of wreckage that ends before anything of its card came to pass puts
+  // the card back for the next one (0: only the ship's end goes back, as it did)
+  '--rocket-burn-waits': [2, 0, 4, RANGE, inOrbit],
+  '--rocket-card-keep': [1, 0, 1, SWITCH, inOrbit],
   // the piece that ends the ship is one a reader sees. The least it is drawn across when it strikes, px at 1x (0: any piece; with none big enough the strike
   // waits for one); whether a piece that comes for the ship is drawn in the full ink while it does (0: only darkened as it was); how far the piece seen coming
   // flies a way of its own to where the ship will be, so that it is the piece that closes most of the way between the two (0: it is drawn onto the ship
@@ -254,6 +281,9 @@ const FLIGHT_ROWS = {
   // the saucer's chance per flight (%, 0 = off)
   '--rocket-alien': [0, 0, 100, RANGE, inOrbit],
 
+  // in view the ship in orbit is never seen faster than its top speed: the quick parts of a lap are kept to where it is out of sight (0: as it was)
+  '--rocket-seen-cap': [1, 0, 1, SWITCH, inOrbit],
+
   /* ---- home: the call home and the landing ---- */
   '--rocket-idle': [30000, 0, 120000, FREE, inHome],
   '--rocket-stay': [15000, 0, 60000, FREE, inHome],
@@ -265,13 +295,32 @@ const FLIGHT_ROWS = {
   // the light on the ship's hull: the heat of a flight home that cools into its mark, the hull coming out of the planet's shadow a surface at a time, and the two
   // faint passing things (0: none of it, the ship lit and marked as it was without; under 1 fainter, up to 2 a hotter glow)
   '--rocket-hull-light': [1, 0, 2, RANGE, inHome],
+  // called home out of an orbit with little room under it: the pull (px/s²) that bends the speed it came round at into one arch down to the fall's speed, the way
+  // across planned once to end over the pad (core/physics ARCH; 0: the way down it had, which all but stops and then darts across). Above 0 and under
+  // 100 flies as 100: a gentler pull left it hanging, seconds slower on the way
+  '--rocket-low-arch': [140, 0, 400, RANGE, inHome],
+  // called home while going out past the window's right edge over the top of the far side, it leaves from there (core/orbit orbitLeavesOver; 0: it goes round to
+  // the near side first, as it did)
+  '--rocket-home-over': [1, 0, 1, SWITCH, inHome],
+  '--rocket-arch-way': [61, 0, 120, RANGE, inHome], // the least speed across it takes over the top of that arch, px/s (0: what it had)
+  // called back by a scroll from just over the catch arms, it climbs straight out to where its orbit takes it, no faster than its top speed and with its nose turned
+  // at the unhurried rate (0: the transfer or climb it had, which with the page at its end swung the nose round or went too fast)
+  '--rocket-go-up': [1, 0, 1, SWITCH, inHome],
+  // no hitch where one part of the flight hands over to the next: back in orbit, the orbit's swing gathers from rest, and the first frame home keeps the beat of
+  // the frames before it (0: as it was)
+  '--rocket-handover': [1, 0, 1, SWITCH, inHome],
+  // called home while still braking on its first lap, the nose is held to the unhurried rate (0: it swings back at over 400 deg/s, as it did)
+  '--rocket-call-turn': [1, 0, 1, SWITCH, inHome],
   '--rocket-fallt': [5, 0.5, 10, FREE, inHome],
   '--rocket-fliph': [240, 60, 500, FREE, inHome],
   // how much faster than its belly-first fall the ship may be going when its landing burn lights (1: no faster, and a longer burn; the burn itself only ever slows it)
   '--rocket-burn-drop': [1.6, 1, 3, RANGE, inHome],
   // how evenly the landing burn sheds the ship's speed: 0 holds the speed it lit at until the last stretch and brakes there, as it did; 1 is one even slow-down
   // from the light to the touch; between, a shorter hold and a longer brake
-  '--rocket-burn-even': [0.7, 0, 1, RANGE, inHome],
+  '--rocket-burn-even': [1, 0, 1, RANGE, inHome],
+  // how the smoke of the landing burn leaves the ship: 1, with the ship's own fall on top of its own and pushed off the axis as the burn goes on, so the
+  // ship does not fall through it; 0, as it was, at 30 to 70 px/s whatever the ship does
+  '--rocket-burn-smoke': [1, 0, 1, RANGE, inHome],
   '--rocket-bounce': [0, 0, 12, FREE, inHome],
 
   /* ---- sky: the air over the pad and the stars ---- */
@@ -286,10 +335,19 @@ const FLIGHT_ROWS = {
 
   /* ---- host: what a page decides for the whole thing ---- */
   '--rocket-minw': [768, 320, 1920, FREE, inHost],
+  // a page that fits the window has no scroll range: 0 and nothing flies there; 1 and it does, round a planet that stands at a set height (`SHORT_AT`)
+  '--rocket-short-page': [0, 0, 1, SWITCH, inHost],
   '--rocket-3d': [1, 0, 1, FREE, inHost],
   // even frames: 1 draws the ship where it is at the frame's own time, between two of its physics steps (flight/draw `leadTo`); 0 draws it at its last whole
   // step, as it was, so a steady ship moves a quarter more or less from one frame to the next
   '--rocket-smooth': [1, 0, 1, SWITCH, inHost],
+  // the headings and sections a host marks `data-rocket-cue` ask for their act as the reader reaches them (flight/sections; 0: the attributes are ignored)
+  '--rocket-section-cues': [1, 0, 1, SWITCH, inHost],
+
+  /* ---- planet ---- */
+  // the planet's way in on even frames: 1 reads it at the frame's own time, as the ship is drawn (flight/draw `arcLead`); 0 reads it at the flight's last whole
+  // step, as it was, so it comes on a quarter more or less from one frame to the next
+  '--target-even': [1, 0, 1, SWITCH, inPlanet],
 } satisfies Record<string, Cells>;
 
 /** The sky's, the page end's and the worlds' rows: what `readSky`, `readPageEnd` and `readWorlds` read (the planet and the star field call them). */
@@ -364,6 +422,14 @@ const OWN_ROWS = {
   '--target-ring-tilt': [15, 3, 45, RANGE, inPlanet],
   '--target-ring-contrast': [1, 0, 1.5, RANGE, inPlanet],
   '--target-ring-solid': [0.7, 0, 1, RANGE, inPlanet],
+  // how much paper is laid under the ring where a moon is behind it, so that the moon shows faintly through the bands (0: the bands over the moon itself, as
+  // it was; a moon in front of the ring is not touched)
+  '--target-ring-over-moon': [0.7, 0, 1, RANGE, inPlanet],
+  // the ring's shadow on the planet: its edges are softened over this many times the reach of one pixel, so that a thin band does not break into dots (0: the
+  // fixed, fine edge as it was)
+  '--target-shadow-soft': [0.8, 0, 2, RANGE, inPlanet],
+  // the host's colours changed while the page is open: how long the planet, the ship, the satellites and the stars take to the new ones, ms (0: at once)
+  '--target-ink-fade': [400, 0, 2000, RANGE, inPlanet],
   '--target-3d-line': [0.6, 0, 1, RANGE, inPlanet],
   '--target-3d-persp': [1, 0, 1, SWITCH, inPlanet],
   '--target-3d-tilt': [1, 0, 1, SWITCH, inPlanet],
@@ -393,6 +459,10 @@ const OWN_ROWS = {
   '--target-mark-lead': [0.25, 0, 0.5, RANGE, inPlanet],
   '--target-mark-hold': [150, 0, 2000, FREE, inPlanet],
   '--target-mark-fade': [180, 0, 2000, FREE, inPlanet],
+  // the worlds told apart by their outlines, each ring turned its own way (0: the five as first made, all turned alike). The first world is the same either way.
+  '--target-world-apart': [1, 0, 1, SWITCH, inPlanet],
+  // some of those worlds' own small acts on a quiet lap, once a flight: a ring that tips to edge-on, a storm in the pink, a bright sweep on a ring (0: none)
+  '--target-world-act': [1, 0, 1, SWITCH, inPlanet],
 
   /* ---- host: what a page decides for the whole thing ---- */
   '--target-3d': [1, 0, 1, SWITCH, inHost],
@@ -421,10 +491,17 @@ const held = (hold: number, min: number, max: number, x: number) => (hold === RA
 export const tuneHeld = (r: Pick<TuneLimits, 'min' | 'max' | 'hold'>, x: number) => held(HOLDS.indexOf(r.hold), r.min, r.max, x);
 /**
  * Whether the planet has to be told of a change to this property: it reads its own values with its layout, not on a clock, so a host that sets one sends
- * the planet's `resnapEvent` after (the pad's far size is one of them: the moons keep clear of the far pad's place by it). The flight reads its tune again every
+ * the planet's `resnapEvent` after (the pad's far size is one of them, the moons keeping clear of the far pad's place by it, and so is the switch for a page with no scroll range). The flight reads its tune again every
  * half second it is up and the star field a few times a second: those need nothing.
  */
-export const tuneResnaps = (name: string) => /^--(target|moon)-/.test(name) || name === '--rocket-echo' || name === '--stars-pass' || name === '--stars-meteor' || name === '--rocket-pad-far';
+export const tuneResnaps = (name: string) => /^--(target|moon)-/.test(name) || name === '--rocket-echo' || name === '--stars-pass' || name === '--stars-meteor' || name === '--rocket-pad-far' || name === '--rocket-short-page';
+
+/** Whether the page has a scroll range for the planet to stand in for: under a few px there is no thumb to chase. */
+export const pageScrolls = (sh: number, vh: number) => sh > vh + 4;
+/** Whether the ship flies on a page: one that scrolls, and one that fits the window where `--rocket-short-page` is on. */
+export const pageFlies = (sh: number, vh: number, shortPage: number) => pageScrolls(sh, vh) || shortPage >= 0.5;
+/** Where the planet stands on a page it flies on that cannot scroll: this far down the window, as a share of its height. */
+export const SHORT_AT = 0.4;
 
 type Read = (name: string, d: number) => number;
 /** One value read through `n` (the host reads the custom property; the fallback is the shipped one) and held as its row says: the flight's, and the sky's. */
@@ -463,30 +540,35 @@ export const DEFAULTS = {
   flameLooks: 1, cooling: 1,
   stageGlint: 1, coolHold: 2.4, coolTint: 0.8, dodgeFlinch: 1,
   flameHeart: 0.7, fan: 1, stern: 1,
+  flameClose: 0.7, plumeBell: 1,
   birds: 15, birdSize: 1.5, relayHold: 4,
   seaReact: 1, truckLoad: 1, seaLamp: 1.5,
   keyline: 0.6, towerFar: 0.7,
   flameFlick: 1, flameCore: 0.62, flameParts: 1,
   strike: 1, glint: 5, dodge: 60,
   gearJobs: 1, relay: 35,
-  salvage: 50, salvageMiss: 30,
+  salvage: 50, salvageMiss: 30, salvageLate: 45,
   burnDrop: 1.6, boosterFall: 0.5,
   loss: 50, nearPass: 50, hitView: 2.5,
   smooth: 1,
+  targetEven: 1,
   orbitRoll: 28, orbitReach: 35, salute: 1, puffMark: 1,
   orbitDwell: 0.5, lapDeck: 1, lapRest: 25, lapLook: 18,
   lapLookHold: 0.6,
   deorbit: 700,
+  lowArch: 140,
   smokeEdge: 0,
   strikeRing: 0.4, wreckTone: 0.7,
   hitLead: 2.5, actHold: 0,
-  batches: 1, opens: 2, waitJitter: 1,
+  batches: 1, opens: 3, waitJitter: 1, burnWaits: 2, cardKeep: 1,
   hitSize: 6, hitInk: 1, hitWay: 1, hitPace: 2,
   hitLines: 1, hitLineLen: 0.4, hitPale: 0.5,
   hitHold: 8,
   truckPace: 2, boosterTurn: 150,
-  noseLead: 1, joinKeep: 0.75,
-  burnEven: 0.7,
+  noseLead: 1, joinKeep: 0.75, overTop: 1, overPush: 1140, pushEase: 1, overShort: 1,
+  burnEven: 1, homeOver: 1, archWay: 61, goUp: 1, handover: 1, callTurn: 1, seenCap: 1,
+  burnSmoke: 1, smokeThin: 1, shortPage: 0,
+  sectionCues: 1,
 };
 export type Tune = typeof DEFAULTS;
 
@@ -519,30 +601,37 @@ const flightTune = (n: Read): Tune => ({
   flameLooks: take(n, '--rocket-flame-looks'), cooling: take(n, '--rocket-cooling'),
   stageGlint: take(n, '--rocket-stage-glint'), coolHold: take(n, '--rocket-cooling-hold'), coolTint: take(n, '--rocket-cooling-tint'), dodgeFlinch: take(n, '--rocket-dodge-flinch'),
   flameHeart: take(n, '--rocket-flame-heart'), fan: take(n, '--rocket-fan'), stern: take(n, '--rocket-stern'),
+  flameClose: take(n, '--rocket-flame-close'), plumeBell: take(n, '--rocket-plume-bell'),
   birds: take(n, '--rocket-birds'), birdSize: take(n, '--rocket-bird-size'), relayHold: take(n, '--rocket-relay-hold'),
   seaReact: take(n, '--rocket-sea-react'), truckLoad: take(n, '--rocket-truck-load'), seaLamp: take(n, '--rocket-sea-lamp'),
   keyline: take(n, '--rocket-keyline'), towerFar: take(n, '--rocket-tower-far'),
   flameFlick: take(n, '--rocket-flame-flick'), flameCore: take(n, '--rocket-flame-core'), flameParts: take(n, '--rocket-flame-parts'),
   strike: take(n, '--rocket-strike'), glint: take(n, '--rocket-glint'), dodge: take(n, '--rocket-dodge'),
   gearJobs: take(n, '--rocket-gear-jobs'), relay: take(n, '--rocket-relay'),
-  salvage: take(n, '--rocket-salvage'), salvageMiss: take(n, '--rocket-salvage-miss'),
+  salvage: take(n, '--rocket-salvage'), salvageMiss: take(n, '--rocket-salvage-miss'), salvageLate: take(n, '--rocket-salvage-late'),
   burnDrop: take(n, '--rocket-burn-drop'), boosterFall: take(n, '--rocket-booster-fall'),
   loss: take(n, '--rocket-loss'), nearPass: take(n, '--rocket-near-pass'), hitView: take(n, '--rocket-hit-view'),
   smooth: take(n, '--rocket-smooth'),
+  targetEven: take(n, '--target-even'),
   orbitRoll: take(n, '--rocket-orbit-roll'), orbitReach: take(n, '--rocket-orbit-reach'), salute: take(n, '--rocket-salute'), puffMark: take(n, '--rocket-puff-mark'),
   orbitDwell: take(n, '--rocket-orbit-dwell'), lapDeck: take(n, '--rocket-lap-deck'), lapRest: take(n, '--rocket-lap-rest'), lapLook: take(n, '--rocket-lap-look'),
   lapLookHold: take(n, '--rocket-lap-look-hold'),
   deorbit: take(n, '--rocket-deorbit'),
+  lowArch: take(n, '--rocket-low-arch'),
   smokeEdge: take(n, '--rocket-smoke-edge'),
   strikeRing: take(n, '--rocket-strike-ring'), wreckTone: take(n, '--rocket-wreck-tone'),
   hitLead: take(n, '--rocket-hit-lead'), actHold: take(n, '--rocket-act-hold'),
-  batches: take(n, '--rocket-batches'), opens: take(n, '--rocket-opens'), waitJitter: take(n, '--rocket-wait-jitter'),
+  batches: take(n, '--rocket-batches'), opens: take(n, '--rocket-opens'), waitJitter: take(n, '--rocket-wait-jitter'), burnWaits: take(n, '--rocket-burn-waits'), cardKeep: take(n, '--rocket-card-keep'),
   hitSize: take(n, '--rocket-hit-size'), hitInk: take(n, '--rocket-hit-ink'), hitWay: take(n, '--rocket-hit-way'), hitPace: take(n, '--rocket-hit-pace'),
   hitLines: take(n, '--rocket-hit-lines'), hitLineLen: take(n, '--rocket-hit-line-len'), hitPale: take(n, '--rocket-hit-pale'),
   hitHold: take(n, '--rocket-hit-hold'),
   truckPace: take(n, '--rocket-truck-pace'), boosterTurn: take(n, '--rocket-booster-turn'),
-  noseLead: take(n, '--rocket-nose-lead'), joinKeep: take(n, '--rocket-join-keep'),
-  burnEven: take(n, '--rocket-burn-even'),
+  noseLead: take(n, '--rocket-nose-lead'), joinKeep: take(n, '--rocket-join-keep'), overTop: take(n, '--rocket-over-top'),
+  overPush: take(n, '--rocket-over-push'), pushEase: take(n, '--rocket-push-ease'), overShort: take(n, '--rocket-over-short'),
+  burnEven: take(n, '--rocket-burn-even'), homeOver: take(n, '--rocket-home-over'), archWay: take(n, '--rocket-arch-way'),
+  goUp: take(n, '--rocket-go-up'), handover: take(n, '--rocket-handover'), callTurn: take(n, '--rocket-call-turn'), seenCap: take(n, '--rocket-seen-cap'),
+  burnSmoke: take(n, '--rocket-burn-smoke'), smokeThin: take(n, '--rocket-smoke-thin'), shortPage: take(n, '--rocket-short-page'),
+  sectionCues: take(n, '--rocket-section-cues'),
 });
 
 /**
@@ -560,6 +649,7 @@ export function readTune(n: Read, world: Tuned) {
   world.tune = flightTune(n);
   looks.flame = world.tune.flameLooks; looks.cooling = world.tune.cooling; looks.coolHold = world.tune.coolHold; looks.coolTint = world.tune.coolTint; looks.keyline = world.tune.keyline;
   engineEnd.heart = world.tune.flameHeart; engineEnd.stern = world.tune.stern;
+  flameWhole.close = world.tune.flameClose; flameWhole.bell = world.tune.plumeBell;
   // (the booster's path has no `world`: core/boosterPath reads its fall and its turns from here)
   fallLook.gather = world.tune.boosterFall; turnLook.rate = world.tune.boosterTurn;
   debrisLook.tone = world.tune.wreckTone; debrisLook.ring = world.tune.strikeRing; debrisLook.hitInk = world.tune.hitInk;
@@ -633,44 +723,87 @@ export type World = {
   moons: 1 | 2; spin: number;
   /** The body's grey and the ring's: 0 as the page's tokens give them, toward -1 paler (paper), toward 1 deeper (the muted grey). */
   tone: number; ringTone: number;
+  /** The turn of the axis on screen, the ring with it, deg: below 0 clockwise (the ring's left end stands up), above 0 the other way (it hangs down-left). */
+  roll: number;
+  /** The ink in the ring's gaps. Absent: a little, so that a gap reads as a dark line; 0: open, the page shows through. */
+  gapInk?: number;
+  /** Its own small act on a quiet lap (core/arc `WorldAct`, `--target-world-act`). Absent: none. */
+  act?: WorldAct;
 };
 /** The ring's reach (disc radii): no world's ring starts inside the one or ends outside the other, so the planet's column and the ship's lane fit every world. */
 export const RING_SPAN = [1.1, 1.56] as const;
+/** The first world, the planet as first drawn: a ring opened 15 degrees with one dark gap, four belts, two moons. Both tables below begin with this one. */
+const HOME: World = {
+  name: 'home', tilt: null,
+  ring: [[1.10, 1.16, 0.38], [1.17, 1.24, 0.72], [1.25, 1.30, 0.52], /* gap 1.30 - 1.37 */ [1.37, 1.43, 0.78], [1.44, 1.47, 0.42], [1.48, 1.52, 0.66], [1.535, 1.56, 0.3]],
+  belts: [[28.7, 38.3, 1], [-1.1, 13.9, 1], [-21.1, -14.1, 1], [-53.1, -36.9, 1]], beltInk: 0.16,
+  zoneLat: 0, zoneWide: 1, moons: 2, spin: 1, tone: 0, ringTone: 0, roll: -20,
+};
+/** The five worlds as first made: all turned alike, told apart by their greys and bands (`--target-world-apart: 0`). */
 export const WORLDS: readonly World[] = [
-  // the planet as first drawn: a ring opened 15 degrees with one dark gap, four belts, two moons
-  {
-    name: 'home', tilt: null,
-    ring: [[1.10, 1.16, 0.38], [1.17, 1.24, 0.72], [1.25, 1.30, 0.52], /* gap 1.30 - 1.37 */ [1.37, 1.43, 0.78], [1.44, 1.47, 0.42], [1.48, 1.52, 0.66], [1.535, 1.56, 0.3]],
-    belts: [[28.7, 38.3, 1], [-1.1, 13.9, 1], [-21.1, -14.1, 1], [-53.1, -36.9, 1]], beltInk: 0.16,
-    zoneLat: 0, zoneWide: 1, moons: 2, spin: 1, tone: 0, ringTone: 0,
-  },
+  HOME,
   // the steepest: a ring opened wide, parted by one broad division; two broad belts, the pink band up on the equator
   {
     name: 'wide', tilt: 30,
     ring: [[1.10, 1.15, 0.42], [1.16, 1.23, 0.7], /* gap 1.23 - 1.38 */ [1.38, 1.45, 0.78], [1.46, 1.51, 0.5], [1.52, 1.56, 0.66]],
     belts: [[24, 44, 1], [-50, -28, 1]], beltInk: 0.17,
-    zoneLat: 8, zoneWide: 0.95, moons: 2, spin: 0.8, tone: -0.15, ringTone: 0,
+    zoneLat: 8, zoneWide: 0.95, moons: 2, spin: 0.8, tone: -0.15, ringTone: 0, roll: -20,
   },
   // the flattest: a thin outer ring seen nearly edge on, far from the body; many fine belts, one moon, a quick spin
   {
     name: 'fine', tilt: 8,
     ring: [[1.36, 1.41, 0.5], [1.42, 1.47, 0.78], [1.48, 1.52, 0.6], [1.535, 1.56, 0.3]],
     belts: [[40, 45, 1], [27, 31, 0.9], [13, 17, 0.8], [-26, -22, 0.9], [-39, -34, 1], [-53, -47, 0.9]], beltInk: 0.15,
-    zoneLat: 0, zoneWide: 0.8, moons: 1, spin: 1.35, tone: -0.25, ringTone: 0.15,
+    zoneLat: 0, zoneWide: 0.8, moons: 1, spin: 1.35, tone: -0.25, ringTone: 0.15, roll: -20,
   },
   // no ring at all: a deeper grey body with heavy belts and caps, two moons, the quickest spin
   {
     name: 'bare', tilt: 20,
     ring: [],
     belts: [[58, 90, 1], [26, 40, 0.75], [-36, -24, 0.75], [-90, -56, 1]], beltInk: 0.24,
-    zoneLat: -2, zoneWide: 0.9, moons: 2, spin: 1.5, tone: 0.22, ringTone: 0,
+    zoneLat: -2, zoneWide: 0.9, moons: 2, spin: 1.5, tone: 0.22, ringTone: 0, roll: -20,
   },
   // a broad, dense ring with no division; a pale body, the pink band low in the south, one moon, the slowest spin
   {
     name: 'broad', tilt: 22,
     ring: [[1.10, 1.21, 0.55], [1.22, 1.34, 0.8], [1.35, 1.46, 0.62], [1.47, 1.56, 0.85]],
     belts: [[30, 52, 1], [4, 12, 0.7]], beltInk: 0.13,
-    zoneLat: -24, zoneWide: 0.9, moons: 1, spin: 0.6, tone: -0.1, ringTone: 0.3,
+    zoneLat: -24, zoneWide: 0.9, moons: 1, spin: 0.6, tone: -0.1, ringTone: 0.3, roll: -20,
+  },
+];
+/**
+ * The same five told apart by outline (`--target-world-apart: 1`, as shipped): each ring stands its own way, or there is none. Same names, moons and spin, in
+ * the same order, so a page keeps its planet's number and name; the first is the very same one.
+ */
+export const WORLDS_APART: readonly World[] = [
+  HOME,
+  // the ring hangs down-left: two broad hoops with an open gap between them
+  {
+    name: 'wide', tilt: 30,
+    ring: [[1.10, 1.23, 0.72], /* gap 1.23 - 1.40 */ [1.40, 1.56, 0.8]],
+    belts: [[24, 44, 1], [-50, -28, 1]], beltInk: 0.17,
+    zoneLat: 8, zoneWide: 0.95, moons: 2, spin: 0.8, tone: -0.15, ringTone: 0, roll: 32, gapInk: 0,
+  },
+  // a thin ring all but edge on, round a body nearly as pale as paper with fine dark belts and one thin pink line
+  {
+    name: 'fine', tilt: 6, act: 'tip',
+    ring: [[1.36, 1.41, 0.5], [1.42, 1.47, 0.78], [1.48, 1.52, 0.6], [1.535, 1.56, 0.3]],
+    belts: [[40, 44, 1], [27, 30, 0.9], [13, 16, 0.8], [-26, -23, 0.9], [-39, -35, 1], [-52, -48, 0.9]], beltInk: 0.27,
+    zoneLat: 0, zoneWide: 0.45, moons: 1, spin: 1.35, tone: -0.8, ringTone: 0.15, roll: -20,
+  },
+  // no ring: a deep grey body under heavy belts, leaning so that its north pole shows, the pink a cap over it
+  {
+    name: 'bare', tilt: 20, act: 'storm',
+    ring: [],
+    belts: [[26, 42, 0.9], [4, 16, 0.7], [-18, -6, 0.8], [-40, -26, 1], [-90, -54, 1]], beltInk: 0.28,
+    zoneLat: 90, zoneWide: 2.4, moons: 2, spin: 1.5, tone: 0.45, ringTone: 0, roll: 18,
+  },
+  // a tall dense ring standing steeply, the pink running down the limb beside it
+  {
+    name: 'broad', tilt: 22, act: 'sweep',
+    ring: [[1.10, 1.21, 0.75], [1.215, 1.34, 1], [1.345, 1.46, 0.82], [1.465, 1.56, 0.95]],
+    belts: [[30, 52, 1], [4, 12, 0.7]], beltInk: 0.13,
+    zoneLat: -24, zoneWide: 1.1, moons: 1, spin: 0.6, tone: -0.1, ringTone: 0.3, roll: -50,
   },
 ];
 
@@ -680,12 +813,22 @@ export const WORLDS: readonly World[] = [
  * letters' case, a query and a fragment do not make another page. `n` is how many worlds there are to choose from.
  */
 export function planetFor(pathname: string, n = WORLDS.length): number {
+  const h = pageHash(pathname);
+  return h < 0 || n < 2 ? 0 : 1 + (h % (n - 1));
+}
+/** The hash of a page's path that its world and its opening are drawn from; below 0 for the front page. */
+function pageHash(pathname: string) {
   const path = (pathname.split(/[?#]/)[0] || '/').toLowerCase().replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
-  if (path === '/' || path === '' || n < 2) return 0;
+  if (path === '/' || path === '') return -1;
   let h = 0x811c9dc5;
   for (let i = 0; i < path.length; i++) h = Math.imul(h ^ path.charCodeAt(i), 0x01000193);
-  return 1 + ((h >>> 0) % (n - 1));
+  return h >>> 0;
 }
+/**
+ * A page's second draw from its hash, 0 or 1, from bits its world is not read from: which act its first flight opens with under --rocket-opens 3 (core/orbit
+ * firstOpens), so that every world opens either way. The front page: 0, its satellites.
+ */
+export const pageDraw = (pathname: string) => { const h = pageHash(pathname); return h < 0 ? 0 : (h >>> 16) & 1; };
 
 /**
  * The worlds' two switches, each a custom property on :root: `--target-worlds` (1: a planet for each page; 0, as shipped: the first world everywhere) and

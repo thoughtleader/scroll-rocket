@@ -2,8 +2,8 @@
 import { scrollTarget } from '../ScrollTarget';
 import { clamp, lerp, smooth, wrap } from '../core/math';
 import { BELLY, DEORBIT, STEP, deorbitMs, fallSpeed } from '../core/physics';
-import { HOME_ROOM, HOME_WAIT, ORBIT_STAYS, QUIET_MS, SATS_WAIT, flipRoom, orbitCalm, orbitLeaves, orbitQuiet, orbitSettled, orbitTurnAgain, orbitTurning, orbitView } from '../core/orbit';
-import { LAP_EASE, LAP_LEAD, LOOK_EASE, LOOK_QUICK, LOOK_QUICK_ACC, LOOK_RATE, SALUTE_S, type LapCard, lapBegins, lapDeal, lapDeck, lapHomeTime, lapOut, lapShuffle, lookBegins, lookSide, lull, saluteBank, saluteDue, turnStep } from '../core/arc';
+import { HOME_ROOM, HOME_WAIT, ORBIT_STAYS, QUIET_MS, SATS_WAIT, flipRoom, orbitCalm, orbitLeaves, orbitLeavesOver, orbitQuiet, orbitSettled, orbitTurnAgain, orbitTurning, orbitView } from '../core/orbit';
+import { LAP_EASE, LAP_LEAD, LOOK_EASE, LOOK_QUICK, LOOK_QUICK_ACC, LOOK_RATE, SALUTE_S, type LapCard, lapBegins, lapDeal, lapDeck, lapHomeTime, lapMoveMay, lapOut, lapShuffle, lookBegins, lookSide, lull, lullFlight, saluteBank, saluteDue, turnStep, worldActHold } from '../core/arc';
 import { lastTurn } from '../core/swarm';
 import { bankKeys, emitMs, jetSpeed, jets, maxRollRate, nose, tail } from '../assets/polar-handoff';
 import { debrisAt, dodge } from '../assets/dodge';
@@ -12,6 +12,7 @@ import { extrasOn } from '../core/extras';
 import { callWaits, lookFits, mayLap, maySalute, mayTurn, rollFits } from '../core/asks';
 import { wayClear } from '../core/keepout';
 import { SCORCH_MAX, scorchStep } from '../core/wear';
+import { BURN_PUFF, burnPuffVx, burnPuffVy } from './atmos';
 import { MARK_LIFE, MARK_SIZE } from './particles';
 import type { Rig } from './rig';
 
@@ -164,10 +165,11 @@ export function createFlight(r: Rig) {
   // in view on this pass and `still` the seconds of quiet wherever it was, `moveT` when the last move ended (-1: none yet, this flight). The look at the planet:
   // `nod` is how far the nose is turned and how fast (deg, deg/s), `gaze` that it is on its way out or waiting there, `held` the seconds it has waited, `side`
   // the way it turns. `dueT`: seconds to the next reckoning of what is due, for the sky (core/arc `lull`); `gearT`: when the bay was last open or could not be.
-  // A host's cues (below): `want` is the move asked for the next lap that has room for it, `hail` that a salute is asked for.
+  // A host's cues (below): `want` is the move asked for the next lap that has room for it, `hail` that a salute is asked for. `cued`: the card this lap has is
+  // a host's (a small change of orbit waits while one is to come or under way, core/orbit `put`).
   const quiet = { on: extrasOn(), flight: -1, since: -1, satsOut: false, calm: 0, out: false, quick: false, clear: 0, look: 0, wagT: -1, puffs: 0, saluted: false, askT: -1, pass: -1, markT: -1,
     card: null as LapCard | null, dealt: false, seen: 0, still: 0, moveT: -1, nod: { a: 0, v: 0 }, gaze: false, held: 0, side: 1, dueT: 0, gearT: 0,
-    want: null as 'roll' | 'look' | null, hail: false, view: -1 };
+    want: null as 'roll' | 'look' | null, cued: false, hail: false, view: -1 };
   const deck = lapDeck();
   /** The frame's offsets with the look's turn of the nose on them (one object used over, as `stepFx` is). */
   const lookFx: Fx = { ...NO_FX };
@@ -179,7 +181,8 @@ export function createFlight(r: Rig) {
   /** When the long idle calls a ship in orbit home, on the flight's clock (Infinity: it never does). */
   const callAt = () => (world.tune.idle > 0 ? Math.max(Math.max(mind.lastScroll, mind.engageT, mind.engT) + world.tune.idle * (document.hasFocus() ? ORBIT_STAYS : 1), mind.stayFrom + world.tune.stay) : Infinity);
   // A job of the gear's that has begun is under way (flight/sats says so each frame): the long idle's call may wait for it, for as long as --rocket-act-hold allows.
-  const act = { job: false };
+  // `busy`: satellites, rocks or wreckage have the ship (core/asks actBusy), asked when a host cues a look or a roll (flight/sats answers).
+  const act = { job: false, busy: () => false };
   /**
    * A host has asked for the turn up over the poles (`cue('turn')`) and it has still to be made: flight/sats lets the turn go before its satellites for it.
    * `back`: on a flight that has made its turn, this pass is the one to take the orbit back on (no move of a quiet lap begins on it meanwhile).
@@ -211,7 +214,7 @@ export function createFlight(r: Rig) {
     // (a new flight starts with nothing of the last one's)
     if (quiet.flight !== ship.launchT) {
       quiet.flight = ship.launchT; quiet.since = -1; quiet.satsOut = quiet.out = quiet.quick = false; quiet.calm = 0; quiet.wagT = quiet.askT = -1; L.a = L.v = art.wag = 0;
-      quiet.card = null; quiet.dealt = quiet.gaze = false; quiet.seen = quiet.still = quiet.held = 0; quiet.moveT = -1; G.a = G.v = 0; lapShuffle(deck); lull.since = lull.ahead = 0;
+      quiet.card = null; quiet.dealt = quiet.gaze = false; quiet.seen = quiet.still = quiet.held = 0; quiet.moveT = -1; G.a = G.v = 0; lapShuffle(deck); lull.since = lull.ahead = 0; lull.flight = lullFlight(lull.flight, ship.launchT, t);
       quiet.want = null; quiet.hail = ask.turn = ask.back = false; // (what a host asked of the last flight is not owed by this one)
       quiet.view = -1;
     }
@@ -291,7 +294,7 @@ export function createFlight(r: Rig) {
       if (quiet.look <= 0) { quiet.look = LAP_AGAIN; quiet.clear = Math.min(quiet.clear, clearIn(t)); }
       if (!quiet.quick && (!idle || rate <= 0 || lapHomeTime(L.a, L.v, rate) > quiet.clear - 0.5 * LAP_LEAD)) { quiet.quick = true; logEv(t, 'the slow roll is called off'); }
     } else if ((quiet.card === null || (quiet.want !== null && quiet.card === 'rest')) && (quiet.want !== null || dealt || rate > 0) && !due && !ask.back && quiet.wagT < 0 && art.wag === 0 && quiet.calm >= seen && quiet.still >= LAP_CALM
-      && (quiet.want !== null || ((quiet.moveT < 0 || t - quiet.moveT >= world.tune.lapRest * 1000) && (!dealt || (!quiet.dealt && quiet.seen <= seen + LAP_FRESH)))) && ob.thrust === 0 && ob.burn === 0 && (quiet.look -= dt) <= 0) {
+      && (quiet.want !== null || ((quiet.moveT < 0 || t - quiet.moveT >= world.tune.lapRest * 1000) && (!dealt || (!quiet.dealt && quiet.seen <= seen + LAP_FRESH)))) && lapMoveMay(lull.act) && ob.thrust === 0 && ob.burn === 0 && (quiet.look -= dt) <= 0) {
       // home and quiet, and rested since the last move: this lap's move begins if there is time for it. Dealt, a lap has one card (core/arc lapDeal) and
       // takes it as it comes into view; not dealt, it is the roll whenever there is room, as it was.
       quiet.look = LAP_AGAIN; quiet.clear = clearIn(t);
@@ -302,7 +305,7 @@ export function createFlight(r: Rig) {
         // (it is asked again each look until a lap has it). The deck is told of it, so the same move is not dealt next.
         const card = want ? ((want === 'roll' ? room : lookBegins(quiet.clear, nod, nodHold)) ? want : null) : dealt ? lapDeal(deck, Math.random, room, lookBegins(quiet.clear, nod, nodHold)) : room ? 'roll' : null;
         if (want && card) { quiet.want = null; deck.last = deck.hull = card; }
-        if (!want || card) { quiet.dealt = dealt; quiet.card = card; }
+        if (!want || card) { quiet.dealt = dealt; quiet.card = card; quiet.cued = !!want; }
         if (card === 'roll') { quiet.out = true; quiet.quick = false; logEv(t, 'a slow roll on a quiet lap'); }
         else if (card === 'look') {
           // (toward the planet's middle from where the nose points now, and that way to the end)
@@ -341,13 +344,18 @@ export function createFlight(r: Rig) {
       ship.fxNow = lookFx; ship.alarm = Math.max(ship.alarm, clamp(Math.abs(G.a) / Math.max(nod, 1e-6), 0, 1));
       scrollTarget.stow.req = true;
     }
+    // While a cued move waits, and while a change of orbit has the engine lit, the gear starts no turn of its own, asked of the bay the same way. Only with
+    // nothing of it out or on its way: what is out is not folded away for this. (--rocket-burn-waits 0: it starts as it did.)
+    if (world.tune.burnWaits > 0 && (quiet.want !== null || ob.burn > 0) && !scrollTarget.stow.busy && scrollTarget.stow.cargo === 0 && gear.ask === 0) scrollTarget.stow.req = true;
 
     // ---- what the sky is told (core/arc `lull`): how long nothing has been going on, and how long until the next thing that can be told ahead ----
     // Going on: an act, or the salute. A quiet lap's own roll or look is no act, and the count goes on through one; the sky only waits until it is home.
+    // The planet's own act waits longer: until the hull has been home a while (`lull.hull`).
     // Told ahead: the call home, the satellites and the turn (`dueIn`); the bay, which opens again GEAR_AGAIN after it last shut (and is given up on once it
     // is GEAR_LATE overdue: tuned off, or kept in by something this cannot see); and a salute, due the moment the page that stands at its end has rested.
     if (scrollTarget.stow.busy || !settled || ship.visited) quiet.gearT = t;
     const turned = L.a !== 0 || L.v !== 0 || G.a !== 0 || G.v !== 0;
+    lull.hull = worldActHold(lull.hull, turned, dt);
     lull.since = idle && quiet.wagT < 0 && art.wag === 0 ? lull.since + dt : 0;
     if (turned) lull.ahead = 0;
     else if ((quiet.dueT -= dt) <= 0) {
@@ -426,6 +434,10 @@ export function createFlight(r: Rig) {
     // So do satellites still to come on a flight that opens with them (`wait`, from flight/sats: the two take turns to come first, core/orbit orbitOpens).
     ship.orbit.hold = ship.apart.wait || !orbitQuiet(ship.apart.satsT, t);
     ship.orbit.free = !ship.orbit.hold && !scrollTarget.stow.busy && scrollTarget.stow.cargo !== 2 && ship.poise === 0 && ship.poiseK === 0 && !ship.visited && !ship.landWanted && !ship.man && level(); // (nor is the turn announced with the hull off its home angle: quiet laps)
+    // A small change of orbit waits a pass for a move a host cued, to come or under way, and for the dish, the probe or the arm while they are out (core/orbit
+    // orbitWaits: at most --rocket-burn-waits passes in a row).
+    ship.orbit.put = scrollTarget.stow.busy || quiet.want !== null || (quiet.cued && (quiet.card === 'roll' || quiet.card === 'look'));
+    ship.orbit.waits = world.tune.burnWaits;
     ship.out.T = ship.out.rx = ship.out.ry = ship.out.h = 0;
     ship.acc += dt;
     // (where it stood before the last step, for the drawing's even frames: flight/draw `lead`)
@@ -531,7 +543,13 @@ export function createFlight(r: Rig) {
     }
     if (ship.stage === 'flip' && ship.thrNow > 0) {
       ship.smokeAcc += 26 * world.tune.smoke * dt;
-      while (ship.smokeAcc >= 1) { ship.smokeAcc -= 1; const q = nozzle(10); emit(t, q.x, q.y, (Math.random() - 0.5) * 60, 30 + Math.random() * 40, 750, 0.8, 2.3, 0.55); }
+      // (each leaves with the ship's own fall and is pushed off its axis, harder as the burn goes on, and ends short of the button: flight/atmos)
+      const k = world.tune.burnSmoke, done = clamp(1 - (landY() - ship.y) / world.tune.flipH, 0, 1), pill = world.dims.pill;
+      while (ship.smokeAcc >= 1) {
+        ship.smokeAcc -= 1;
+        const q = nozzle(10), room = pill.ok ? pill.t - 1 - q.y - 3.5 * BURN_PUFF.s1 * ship.zK : Infinity;
+        emit(t, q.x, q.y, burnPuffVx(Math.random(), done, k), burnPuffVy(Math.random(), ship.vy, room, ship.zK, k), BURN_PUFF.life, BURN_PUFF.s0, BURN_PUFF.s1, 0.55);
+      }
       if (!seq.s.booster && pad.y - ship.y < 70 && Math.random() < dt * 40) emit(t, pad.x + (Math.random() - 0.5) * 8, pad.y + 9, (Math.random() < 0.5 ? -1 : 1) * (50 + Math.random() * 80), -10 - Math.random() * 20, 800, 0.8, 2.5, 0.5);
     }
     render(t, 1);
@@ -564,13 +582,17 @@ export function createFlight(r: Rig) {
     if (ship.orbit.on && !ship.orbit.hurry) ship.homeAskT = t;
     ship.orbit.hurry = ship.orbit.on;
     // ...and from high enough to come down properly: a low pass (the planet near the pad, a polar orbit) is let go by for a higher one.
-    if (ship.orbit.on && (!orbitLeaves(ship.orbit, ship.x, scrollTarget.pos.r, world.dims.cw) || (ship.y > catchY() - HOME_ROOM && t - ship.homeAskT < HOME_WAIT * 1000))) return false;
+    // (called over the top of the far side at the window's edge it leaves from there, before going round takes it out of sight: core/orbit orbitLeavesOver)
+    const over = ship.orbit.on && world.tune.homeOver > 0 && orbitLeavesOver(ship.orbit, ship.x, ship.y, ship.vx, scrollTarget.pos.r, world.dims.cw);
+    if (ship.orbit.on && !over && (!orbitLeaves(ship.orbit, ship.x, scrollTarget.pos.r, world.dims.cw) || (ship.y > catchY() - HOME_ROOM && t - ship.homeAskT < HOME_WAIT * 1000))) return false;
     ship.stowWaitT = -1;
     if (!seq.askLand()) return false; // the arms are busy (never, without a booster)
     const round = ship.orbit.on;
     ship.scorchTo = Math.min(SCORCH_MAX, ship.scorch + 1);
     if (ship.dodge.ms >= 0 && ship.dodge.offT < 0) ship.dodge.offT = t;
-    ship.phase = 'land'; ship.arc.s = 1; ship.orbit.on = false; ship.homeSize = ship.shown; ship.goAround = false; ship.landWanted = false; ship.touched = false; ship.thrNow = 0; ship.acc = 0; ship.man = null; ship.fxNow = NO_FX; ship.xf.ph = 0; ship.xf.want = 0;
+    ship.phase = 'land'; ship.arc.s = 1; ship.orbit.on = false; ship.homeSize = ship.shown; ship.goAround = false; ship.landWanted = false; ship.touched = false; ship.thrNow = 0; ship.man = null; ship.fxNow = NO_FX; ship.xf.ph = 0; ship.xf.want = 0;
+    // (the time not yet stepped is kept, --rocket-handover: thrown away, the landing's first two frames took three steps and then five, a hitch in the way it goes)
+    if (!(world.tune.handover >= 0.5)) ship.acc = 0;
     logEv(t, `land begins (${ship.landWhy}${ship.landQuick ? ', quick' : ''}) scrollY=${Math.round(scrollY)} max=${Math.round(mind.maxScroll)} userAge=${Math.round(t - mind.userT)} navAge=${Math.round(t - mind.navT)}`);
     orbiting = false; // (called back by a scroll from high up it may be in orbit again within one frame: that orbit is told too)
     ship.x0 = ship.x; ship.y0 = ship.y; ship.anchorY = thumb(); ship.landT = t;
@@ -591,7 +613,7 @@ export function createFlight(r: Rig) {
     // once. A ship called home before it has an orbit (on its way up or to the planet) has no such turn, which is an orbit's and would only keep it climbing:
     // it too keeps the speed it has, and the fall takes that over within what gravity and the thrusters can do (core/physics COAST), so it coasts on, slows
     // and falls. Only with the turn tuned off is it set falling at once, as it was.
-    ship.landRound = round;
+    ship.landRound = round; ship.landShade = over ? 1 : -1;
     if (world.tune.deorbit > 0 && round && ship.stage === 'flop') {
       ship.vx = went.vx; ship.vy = went.vy;
       retro(t);
@@ -651,7 +673,7 @@ export function createFlight(r: Rig) {
     // (the move as it is tuned, a roll's rate, reach and wait there or a look's angle and the wait at its end: one that no pass of this orbit has had room for
     // is not promised)
     const room = card === 'roll' ? rollFits(quiet.view, world.tune.orbitRoll, world.tune.orbitReach, world.tune.orbitDwell) : lookFits(quiet.view, world.tune.lapLook, world.tune.lapLookHold);
-    if (!mayLap({ ...up(), tuned, asked: quiet.want !== null, moving: !level() || quiet.wagT >= 0 || quiet.card === 'roll' || quiet.card === 'look', room })) return false;
+    if (!mayLap({ ...up(), tuned, asked: quiet.want !== null, moving: !level() || quiet.wagT >= 0 || quiet.card === 'roll' || quiet.card === 'look', busy: act.busy(), room })) return false;
     quiet.want = card; r.start(); return true;
   };
   r.cues.roll = lapCue('roll'); r.cues.look = lapCue('look');
@@ -670,7 +692,7 @@ export function createFlight(r: Rig) {
     quiet: (again = false) => { if (again) quiet.saluted = false; return { ...quiet, nod: quiet.nod.a, nodRate: quiet.nod.v, deck: deck.left.join(' '), lull: lull.since, due: lull.ahead, lap: art.lap.a, rate: art.lap.v, wag: art.wag, ahead: ship.orbit.on ? clearIn(now()) : 0, x: ship.x, y: ship.y, z: ship.orbit.z, cargo: scrollTarget.stow.cargo, busy: scrollTarget.stow.busy, thrust: ship.orbit.thrust, satsT: ship.apart.satsT, turnT: ship.apart.turnT, wait: ship.apart.wait, hold: ship.orbit.hold, call: ship.landWanted }; },
     state: () => {
       const o = ship.orbit;
-      return { on: o.on, turn: o.turn, t: o.turnT, lead: o.lead, bank: o.bank, shown: ship.bank, jets: o.jets, pass: o.pass, next: o.next, by: o.by, r: scrollTarget.pos.r, free: o.free, far: o.far, inc: o.inc, ax: o.ax, want: { ...o.want }, close: o.close, z: o.z, quick: o.quick, lag: o.lag, hurry: o.hurry, burn: o.burn, flip: o.flip, pace: o.pace, cx: o.cx, cy: o.cy, view: o.on ? orbitView(o, scrollTarget.pos.r, world.dims.cw, world.dims.vh, 8) : 0 };
+      return { on: o.on, turn: o.turn, t: o.turnT, lead: o.lead, bank: o.bank, shown: ship.bank, jets: o.jets, pass: o.pass, next: o.next, by: o.by, put: o.put, waited: o.waited, r: scrollTarget.pos.r, free: o.free, far: o.far, inc: o.inc, ax: o.ax, want: { ...o.want }, close: o.close, z: o.z, quick: o.quick, lag: o.lag, hurry: o.hurry, burn: o.burn, flip: o.flip, pace: o.pace, cx: o.cx, cy: o.cy, view: o.on ? orbitView(o, scrollTarget.pos.r, world.dims.cw, world.dims.vh, 8) : 0 };
     },
   };
   return { frameChase, frameLand, finishLand, liftoff, callIn: (t: number) => callAt() - t, act, ask, level };

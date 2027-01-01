@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { markPhase, maxRollRate } from '../src/assets/polar-handoff';
-import { BATCHES_MOST, GEAR_WAIT, GEAR_WAIT_MOST, GEAR_WAIT_SATS, type Opens, QUIET_MS, SATS_WAIT, firstOpens, flightDeal, mayEncore } from '../src/core/orbit';
+import { BATCHES_MOST, GEAR_WAIT, GEAR_WAIT_MOST, GEAR_WAIT_SATS, type Opens, QUIET_MS, SATS_WAIT, firstOpens, flightDeal, mayEncore, orbitCalm } from '../src/core/orbit';
+import { WORLDS, pageDraw, planetFor } from '../src/core/tune';
 import { GEAR_VIEW, HOME_ROOM, HOME_WAIT, type Orbit, createOrbit, flipRoom, homeRoom, orbitJoin, orbitLeaves, orbitMove, orbitPoint, orbitSeen, orbitSettled, orbitShade, orbitStart, orbitTall, orbitTug, orbitTurnAgain, orbitTurning, orbitView } from '../src/core/orbit';
 import { SCORCH_MAX, scorchLand, scorchStep } from '../src/core/wear';
 
@@ -511,5 +512,67 @@ describe('long stays and return visits', () => {
     // before satellites the gear's longest turn (some 27 s from its hatch opening to it shut again) is over before they come due
     expect(GEAR_WAIT_SATS + 27).toBeLessThan(SATS_WAIT / 1000 - 2);
     expect(flightDeal(null, null, 'sats', 1, 1).gear).toBe(GEAR_WAIT_SATS); expect(flightDeal('sats', null, 'sats', 1, 1).gear).toBe(GEAR_WAIT_MOST);
+  });
+});
+
+describe('a change of orbit put off while the ship is wanted for something else (--rocket-burn-waits)', () => {
+  /** `secs` from the join with `put` and `waits` as they are: the pass of each change of orbit and whether it is one of the small ones, and the ship's way. */
+  const flown = (put: boolean, waits: number, secs = 240) => {
+    let i = 0;
+    const draw = () => [0.1, 0.9, 0.2, 0.3, 0.8, 0.5][i++ % 6];
+    const o = joined(), changes: { pass: number; small: boolean }[] = [], way: number[] = [];
+    o.put = put; o.waits = waits;
+    for (let t = 0, want = o.want; t < secs; t += H) {
+      const turn = o.turn, s = orbitMove(o, H, X, Y, R, TOP, draw);
+      if (o.want !== want) { changes.push({ pass: o.pass, small: turn === 3 }); want = o.want; }
+      way.push(s.x, s.y);
+    }
+    return { changes, way };
+  };
+
+  it('waits the passes it may and no more, then comes; the brakes and the turn up over the poles never wait', () => {
+    const plain = flown(false, 2).changes;
+    for (const waits of [1, 2]) {
+      const put = flown(true, waits).changes, first = put.findIndex((c) => c.small);
+      expect(first).toBeGreaterThan(1);
+      expect(put.slice(0, first)).toEqual(plain.slice(0, first));
+      expect(put.length).toBeGreaterThan(first + 2);
+      for (let k = first; k < put.length; k++) expect(put[k].pass - put[k - 1].pass, `change ${k}`).toBe(plain[k].pass - plain[k - 1].pass + waits);
+    }
+  });
+
+  it('is as it was with nothing to wait for, and at 0 passes whatever the ship is wanted for', () => {
+    const was = flown(false, 0).way;
+    expect(flown(false, 2).way).toEqual(was);
+    expect(flown(true, 0).way).toEqual(was);
+    expect(flown(true, 2).way).not.toEqual(was);
+  });
+
+  it('counts a change that will be put off as none for a move about to begin, until the passes have run out', () => {
+    const o = joined();
+    Object.assign(o, { turn: 3, ax: 91, pass: 10, next: 11, put: true, waits: 2, waited: 0 });
+    o.want.ax = 91;
+    expect(orbitCalm(o, 10, 12, 15)).toBe(true);
+    o.waited = 2;
+    expect(orbitCalm(o, 10, 12, 15)).toBe(false);
+  });
+});
+
+describe('what a page\'s first flight opens with, apart from its world (--rocket-opens 3)', () => {
+  const pages = Array.from({ length: 8000 }, (_, i) => `/${['work', 'blog', 'notes', 'a'][i % 4]}/page-${(i * 7919) % 100003}`);
+  const opening = (by: number, p: string) => firstOpens(by, 7, planetFor(p, 3), pageDraw(p));
+
+  it('pairs every world with either opening about as often, and keeps the front page with its satellites', () => {
+    const pairs = new Map<string, number>();
+    for (const p of pages) { const k = `${planetFor(p)} ${opening(3, p)}`; pairs.set(k, (pairs.get(k) ?? 0) + 1); }
+    const each = pages.length / (2 * (WORLDS.length - 1));
+    expect(pairs.size).toBe(2 * (WORLDS.length - 1));
+    for (const [pair, n] of pairs) { expect(n, pair).toBeGreaterThan(0.8 * each); expect(n, pair).toBeLessThan(1.2 * each); }
+    expect(opening(3, '/')).toBe('sats');
+    expect(pageDraw('/Work/?x=1')).toBe(pageDraw('/work'));
+  });
+
+  it('at 2 opens every page as it did: by the bit its world is drawn from', () => {
+    for (const p of pages.slice(0, 500)) expect(opening(2, p)).toBe(firstOpens(2, 7, planetFor(p, 3)));
   });
 });

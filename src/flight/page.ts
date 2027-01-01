@@ -3,7 +3,7 @@ import { scrollTarget } from '../ScrollTarget';
 import { stageFits } from '../core/boosterPath';
 import { clamp } from '../core/math';
 import { ARMS_CATCH_Y } from '../core/scene';
-import { readTune as readTuneInto } from '../core/tune';
+import { pageFlies, pageScrolls, readTune as readTuneInto, SHORT_AT } from '../core/tune';
 import type { Rig } from './rig';
 
 const MEASURE_MS = 500;
@@ -49,10 +49,12 @@ export function createPage(r: Rig) {
   // The thumb's centre, in window y (a classic scrollbar's arrow buttons are left out of the track); where the scrollbar is hidden, the target's (ScrollTarget).
   const thumb = () => {
     const { vh, sh, arrow } = world.dims;
-    // A page that cannot scroll has no thumb: the rocket holds where it is (it station-keeps there) until the idle and home rules apply.
-    if (scrollTarget.on ? !scrollTarget.shown : sh <= vh + 4) { if (ship.holdY < 0) ship.holdY = ship.phase === 'chase' ? ship.y : world.dims.pad.y; return ship.holdY; }
+    // A page that cannot scroll has no thumb: the rocket holds where it is (it station-keeps there) until the idle and home rules apply. Where the
+    // host flies on such a page too (`--rocket-short-page`), there is a set height to make for: the planet's, or the same one without a planet.
+    if (scrollTarget.on ? !scrollTarget.shown : !pageFlies(sh, vh, world.tune.shortPage)) { if (ship.holdY < 0) ship.holdY = ship.phase === 'chase' ? ship.y : world.dims.pad.y; return ship.holdY; }
     ship.holdY = -1;
     if (scrollTarget.on) return scrollTarget.y;
+    if (!pageScrolls(sh, vh)) return vh * SHORT_AT;
     const track = vh - 2 * arrow;
     const len = clamp((track * vh) / Math.max(sh, 1), 32, track);
     const p = clamp(scrollY / Math.max(1, sh - vh), 0, 1);

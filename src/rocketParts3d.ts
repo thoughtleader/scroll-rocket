@@ -184,7 +184,7 @@ const STEEL = /* glsl */ `
     float ry = y / ${RING.toFixed(1)}, ri = floor(ry), rf = fract(ry), rw = fwidth(ry);
     float own = (h21(vec2(ri, 7.0)) - 0.5) * rings, dent = (vn(vec2(atan(rd.x, rd.y) * 2.6 + ri * 3.1, ri)) - 0.5) * rings;
     float seam = (1.0 - smoothstep(0.0, 0.03 + rw, min(rf, 1.0 - rf))) * (1.0 - smoothstep(0.3, 0.6, rw)) * rings;
-    float race = (1.0 - smoothstep(0.05, 0.05 + fwidth(rd.x), abs(rd.x))) * step(rd.y, 0.0) * rings;
+    float race = (1.0 - smoothstep(0.05, 0.05 + max(fwidth(rd.x), 1e-6), abs(rd.x))) * step(rd.y, 0.0) * rings; // (never two equal edges: rd stands still on the fins)
     e += 0.12 * own + 0.1 * dent;
     vec3 c = mix(dark, base, smoothstep(-0.75, 0.55, d + 0.07 * own));
     c = mix(c, hi, 0.62 * smoothstep(0.3, 0.97, e));

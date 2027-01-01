@@ -76,6 +76,16 @@ describe('the public moments are mapped from the log', () => {
   });
 });
 
+describe('the one moment that is the page\'s own', () => {
+  it('`section` is a public name that turns no phase and comes from no line of the log; it is told with the section\'s name', () => {
+    expect(ROCKET_EVENTS).toContain('section');
+    expect(momentNamed('section').phase).toBeNull();
+    const rocket = readFileSync(join(__dirname, '..', 'src', 'Rocket.tsx'), 'utf8');
+    expect(rocket).toContain("tell: (name) => say({ name: 'section', phase: null, detail: name }),");
+    expect(readFileSync(join(__dirname, '..', 'src', 'flight', 'rig.ts'), 'utf8')).toContain('data-rocket-cue');
+  });
+});
+
 describe('the acts in orbit have names, and the kind of each is its detail', () => {
   it('each line of an act is its name and detail, and turns no phase', () => {
     for (const [line, told] of Object.entries(ACTS)) {

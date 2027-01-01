@@ -1,4 +1,4 @@
-import { type ComponentType, type ComponentProps, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ComponentType, type ComponentProps, Fragment, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CatchTower, ICON_BOX, PadBack, PadBooster, PadFront, PadUnder, RocketBody, RocketHalo } from '@thoughtleader/scroll-rocket/art';
 import type { Rocket, RocketEvent, RocketHandle } from '@thoughtleader/scroll-rocket/flight';
 import { type PadStage, createPadStage } from '@thoughtleader/scroll-rocket/pad';
@@ -29,6 +29,9 @@ const SECTIONS = new URLSearchParams(location.search).has('long') ? 120 : 12;
 const ASKED = new URLSearchParams(location.search);
 if (ASKED.has('worlds')) document.documentElement.style.setProperty('--target-worlds', '1');
 if (ASKED.get('world')) document.documentElement.style.setProperty('--target-world', ASKED.get('world') as string);
+/** `?short` leaves the sections out, so the page fits the window, and lets the rocket fly on it all the same (`--rocket-short-page: 1`). */
+const SHORT = ASKED.has('short');
+if (SHORT) document.documentElement.style.setProperty('--rocket-short-page', '1');
 /**
  * `?host` makes the page a busier host's: a reading bar across the top that the scroll drives, section headings that come up as they enter the window,
  * and a short film on a loop under the heading. None of them is ever still, so it is the page to check the rocket's first paints on: the bar and the
@@ -41,8 +44,28 @@ const HOST = ASKED.has('host'), FILM = HOST && ASKED.get('host') !== 'bar';
  */
 const TunePanel = ASKED.has('tune') ? lazy(() => import('./TunePanel').then((m) => ({ default: m.TunePanel }))) : null;
 const RESNAP = 'rocket:tune';
-/** The demo's two pages. The route is the fragment (`#/notes`), so the built demo needs no server rules. */
-const routeNow = () => (location.hash === '#/notes' ? '/notes' : '/');
+/**
+ * `?remote` adds buttons in plain HTML, with no handler and no ref: the `./remote` entry's one listener serves them once the flight is up. They are a block
+ * of their own under the words, so the page without the switch is as it is.
+ */
+const REMOTE = ASKED.has('remote');
+/**
+ * `?cues` marks three headings of each page `data-rocket-cue` (experimental), by their place: the flight is asked for the act as the reader reaches one,
+ * and keeps the ask until it can be met. Nothing but the attribute is added, so the page looks as it did.
+ */
+const CUES: Record<number, string> = ASKED.has('cues') ? { 2: 'salute', 4: 'look', 6: 'turn' } : {};
+/**
+ * The demo's five pages: path, link, heading, and what a section of it is called. With `?worlds` each has one of the five planets (the front page the first;
+ * the others' paths were picked so that no two share one). The route is the fragment (`#/notes`), so the built demo needs no server rules.
+ */
+const PAGES = [
+  ['/', 'Front page', 'scroll-rocket', 'Section'],
+  ['/log', 'Log', 'Log', 'Entry'],
+  ['/journal', 'Journal', 'Journal', 'Day'],
+  ['/guide', 'Guide', 'Guide', 'Step'],
+  ['/notes', 'Notes', 'Notes', 'Note'],
+] as const;
+const routeNow = (): string => PAGES.find(([path]) => location.hash === `#${path}`)?.[0] ?? '/';
 
 export function Demo() {
   const [open, setOpen] = useState(false);
@@ -143,25 +166,35 @@ export function Demo() {
     </svg>
   );
 
+  const [, , title, part] = PAGES.find(([path]) => path === route) ?? PAGES[0];
+
   return (
     <>
-      {/* The two pages, in the room above the heading (out of the flow: the page is as long as it was). */}
+      {/* The pages, in the room above the heading (out of the flow: the page is as long as it was). */}
       <nav style={{ position: 'absolute', insetBlockStart: '0.9rem', insetInline: 0, textAlign: 'center', fontSize: '0.875rem' }}>
-        <a href="#/">Front page</a> · <a href="#/notes">Notes</a> <span style={{ opacity: 0.6 }}>(two pages; with <code>?worlds</code> each has a planet of its own)</span>
+        {PAGES.map(([path, link], i) => <Fragment key={path}>{i > 0 && ' · '}<a href={`#${path}`}>{link}</a></Fragment>)} <span style={{ opacity: 0.6 }}>(with <code>?worlds</code> each page has a planet of its own)</span>
       </nav>
       {HOST && <div className="host-bar" aria-hidden="true" />}
       <main className={HOST ? 'page host' : 'page'}>
-        <h1 data-rocket-mark="Top">{route === '/' ? 'scroll-rocket' : 'Notes'}</h1>
-        <p>Scroll down and the rocket on the button takes off. Stop, then move the pointer toward the button, and it comes in to land.</p>
+        <h1 data-rocket-mark="Top">{title}</h1>
+        <p>{SHORT
+          ? 'This page fits the window. Rest the pointer on the button and the rocket on it counts down and takes off. Move the pointer toward the button, and it comes in to land.'
+          : 'Scroll down and the rocket on the button takes off. Stop, then move the pointer toward the button, and it comes in to land.'}</p>
         <p>
           Or ask it: <button type="button" onClick={() => flight.current?.launch()}>Launch</button>{' '}
           <button type="button" onClick={() => flight.current?.home()}>Bring it home</button>{' '}
           {(['satellites', 'rocks', 'barge'] as const).map((cue) => <button key={cue} type="button" data-cue={cue} onClick={() => flight.current?.cue(cue)}>{cue === 'barge' ? 'Next booster to the barge' : cue === 'rocks' ? 'Rocks' : 'Satellites'}</button>)}
         </p>
+        {REMOTE && (
+          <p>
+            Or by attribute (<code>./remote</code>, experimental): <button type="button" data-rocket-ask="launch">Launch the rocket</button>{' '}
+            <button type="button" data-rocket-ask="home">Call it home</button> <button type="button" data-rocket-ask="satellites">Ask for satellites</button>
+          </p>
+        )}
         {FILM && <video className="host-loop" src={hostLoop} width={480} height={270} autoPlay loop muted playsInline aria-hidden="true" ref={(v) => { if (v) { v.muted = true; void v.play().catch(() => {}); } }} />}
-        {Array.from({ length: route === '/' ? SECTIONS : Math.max(4, SECTIONS - 4) }, (_, i) => (
+        {Array.from({ length: SHORT ? 0 : route === '/' ? SECTIONS : Math.max(4, SECTIONS - 4) }, (_, i) => (
           <section key={i}>
-            <h2>{route === '/' ? 'Section' : 'Note'} {i + 1}</h2>
+            <h2 data-rocket-cue={CUES[i]}>{part} {i + 1}</h2>
             <p>This is placeholder text. It is here to make the page long enough to scroll, so that there is somewhere for the rocket to go.</p>
             <p>Drag the planet at the right edge to scroll the page: it stands in for the scrollbar where the rocket flies.</p>
           </section>

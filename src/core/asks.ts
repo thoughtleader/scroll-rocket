@@ -4,6 +4,7 @@
  *
  * One rule runs through them: a command answers true only where what it asks for will come of it, as far as can be known when it is asked.
  */
+import type { RocketCue, RocketEventName, RocketPhase } from '../flight/rig';
 import { lapBegins, lookBegins } from './arc';
 
 /**
@@ -48,6 +49,13 @@ export const rocksHeld = (at: number, t: number, beat: number) => (at > 0 && at 
  * rocks come due long after it has shut; word a host left while it was open waits here, and its rocks come once the hatch has shut.
  */
 export const hatchHolds = (coming: number, open: boolean) => coming > 0 || open;
+/**
+ * What the flight asks of the hatch: 2 open, 1 shut and spoken for (the ship's own gear does not start either), 0 free. `flying`: the ship is in its orbit with no
+ * call home; `returning`: it is on its way back to that orbit from a way home a scroll called off, when the hatch is never asked open; `letting`: satellites are
+ * still to come out, and it opens once the ship stands `upright`; `holding`: it stays open behind the last; `spoken`: something else wants nothing out.
+ */
+export const hatchAsk = (flying: boolean, returning: boolean, letting: boolean, upright: boolean, holding: boolean, spoken: boolean): 0 | 1 | 2 =>
+  (!flying ? 0 : returning ? 1 : letting ? (upright ? 2 : 1) : holding ? 2 : spoken ? 1 : 0);
 
 /**
  * A flight home is owed: one is `wanted` now, a host's `home()` is `held` until the pad is clear, or the rocket is `grounded` with the ship `out`, which is
@@ -125,10 +133,16 @@ export const gearTurn = (n: number) => (1 + (((n % 3) + 3) % 3)) as 1 | 2 | 3;
 
 /**
  * `cue('roll')`, `cue('look')`: one of a quiet lap's two moves on the next lap that has room for it, whatever the deck would have dealt. `tuned`: the move is
- * tuned on; `asked`: one of the two is asked for already; `moving`: the hull is off its home angle now (a roll, a look, the salute); `room`: a pass of this
- * orbit has room for the move, as far as its passes have shown (`rollFits`, `lookFits`).
+ * tuned on; `asked`: one of the two is asked for already; `moving`: the hull is off its home angle now (a roll, a look, the salute); `busy`: satellites,
+ * rocks or wreckage have the ship (`actBusy`); `room`: a pass of this orbit has room for the move, as far as its passes have shown (`rollFits`, `lookFits`).
  */
-export const mayLap = (f: Up & { tuned: boolean; asked: boolean; moving: boolean; room: boolean }) => up(f) && f.tuned && !f.asked && !f.moving && f.room;
+export const mayLap = (f: Up & { tuned: boolean; asked: boolean; moving: boolean; busy: boolean; room: boolean }) => up(f) && f.tuned && !f.asked && !f.moving && !f.busy && f.room;
+/**
+ * Whether satellites, rocks or wreckage have the ship busy, so that no cued look or roll can be counted on (`mayLap`): its hatch open for satellites or some
+ * still to come, the ship standing for them; rocks asked for or about, wreckage it is to meet, is stepping aside from or has been struck by; or its gear sent
+ * to work on one of them. Satellites that are out and only going round do not: they leave the ship free.
+ */
+export const actBusy = (f: { hatch: boolean; coming: boolean; standing: boolean; rocks: boolean; job: boolean }) => f.hatch || f.coming || f.standing || f.rocks || f.job;
 /**
  * Whether a look at the planet, as wide and as long at its end as it is tuned (`deg`, `hold` s), has a pass of this orbit to be made on. `view`: the longest
  * clear view the orbit's passes have had where a lap's move looks for its room, s (flight/flight reads it as each pass comes into the window). 0: none read
@@ -155,3 +169,62 @@ export const mayTurn = (f: Up & { tuned: boolean; asked: boolean; turning: boole
  * others. `tuned`: the salute is tuned on; `asked`: one is asked for already; `rocking`: it is being given.
  */
 export const maySalute = (f: Up & { tuned: boolean; asked: boolean; rocking: boolean }) => up(f) && f.tuned && !f.asked && !f.rocking;
+
+/** An ask a section left that is still kept is dropped once the reader is this many marked sections further on. */
+export const SECTIONS_ON = 2;
+/** An ask refused this many times in orbit is no longer made again by the clock: a second apart (flight/sections), that is three minutes of orbit. */
+export const AGAIN_MOST = 180;
+/**
+ * What the page's marked sections have asked for and the flight has not yet taken (flight/sections: `data-rocket-cue`). The ship's acts are its orbit's, so an
+ * ask is kept until the orbit has begun and passed on then; one the flight refuses there (it answers false while something else has the ship) stays kept and is
+ * asked again, by the clock until it has been refused AGAIN_MOST times and at the flight's moments after that. The barge is the booster's, not the orbit's: it is
+ * asked once, at once, and not kept, for it is refused only where there is no booster to send or no sea for it, which no wait changes. What drops a kept ask: the reader two marked sections further on, and the
+ * flight going home, landing or being lost (one left on the pad, or on the way home, is kept until then), and its section leaving the page. And a heading gets the flight one batch of satellites
+ * at most: once one has been out, or taken from a heading, no other heading's is kept, until the next flight.
+ */
+export function keptAsks() {
+  let kept: { at: number; id: string; cue: RocketCue; refused: number }[] = [], was: RocketPhase = 'pad', batch = false;
+  const now = (cue: RocketCue) => cue === 'barge' || was === 'orbit';
+  return {
+    /** The reader has reached the marked section in place `at` of the page's, known as `id`, which asks for `cue` (null: for nothing). */
+    reach(at: number, cue: RocketCue | null, id = '') {
+      kept = kept.filter((k) => at - k.at < SECTIONS_ON);
+      if (cue && !(cue === 'satellites' && batch)) kept.push({ at, id, cue, refused: 0 });
+    },
+    /** The page's marked sections have changed: `where` gives the place a section has now (below 0: it is gone, and what it asked for with it). */
+    place(where: (id: string) => number) {
+      kept = kept.flatMap((k) => {
+        const at = where(k.id);
+        return at < 0 ? [] : [{ ...k, at }];
+      });
+    },
+    /** A moment of the flight's (`name` null: only the phase turned), and the phase from it on. */
+    told(name: RocketEventName | null, phase: RocketPhase) {
+      if (name === 'heading-home' || name === 'landed' || name === 'ship-lost') kept = [];
+      // (a go-around is the same flight: its batch is still counted)
+      if (name === 'liftoff' || (phase === 'pad' && was !== 'pad')) batch = false;
+      if (name === 'satellites') { batch = true; kept = kept.filter((k) => k.cue !== 'satellites'); }
+      was = phase;
+    },
+    /** Asks the flight for what can be asked for now, in the order it was reached: what it takes (`ask` true) is no longer kept. */
+    pass(ask: (cue: RocketCue) => boolean) {
+      kept = kept.filter((k) => {
+        if (!now(k.cue)) return true;
+        if (k.cue === 'satellites' && batch) return false;
+        if (ask(k.cue)) {
+          if (k.cue === 'satellites') batch = true;
+          return false;
+        }
+        if (k.cue === 'barge') return false;
+        k.refused++;
+        return true;
+      });
+    },
+    /** Something kept can be asked for now, or again. */
+    waiting: () => kept.some((k) => now(k.cue)),
+    /** Something is worth asking again by the clock: only in orbit (never on the pad, in the climb or on the way home), and only so many times. */
+    again: () => was === 'orbit' && kept.some((k) => k.refused < AGAIN_MOST),
+    kept: () => kept.map((k) => k.cue),
+    drop() { kept = []; },
+  };
+}

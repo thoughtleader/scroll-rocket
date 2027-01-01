@@ -88,3 +88,14 @@ export const engineEnd = { heart: .7, stern: 1 }
 // The heart's deeper line: how far toward the accent the first third of the axis goes at full heart. The vacuum edge: its opacity at full heart
 // over the plume's own (a plume in vacuum is drawn at under half strength, which is why its pale bell is lost on paper).
 export const heartLine = .6, heartEdge = .85
+
+// The two flames drawn whole, as core/tune last read them. close: how far the booster's pale core goes over into the flame's own colour down its
+// length, in air and at the landing burn, so that its two sides read as one tongue (0: as it was). bell: how much the ship's plume above the clouds
+// leaves the nozzle at the nozzle's own width and swells out from there (0: as it was).
+export const flameWhole = { close: .7, bell: 1 }
+// The booster's core is gone by this share of the flame's length, starting to go at `closeFrom`; a flame narrower than about 12 px (none of the rule
+// from `closeThin[1]` px up, all of it from `closeThin[0]` down) has this share of it taken out all the way up to the nozzle as well. The skin, which
+// is then seen where the pale core was, gives up `closeTrim` of its strength, so that the fill does not add to the accent the flame lays on the paper.
+export const closeFrom = .08, closeAt = .4, closeThin = [9, 14] as const, closeThinShare = .7, closeTrim = .34
+// The ship's plume is out to its full width this far down it, and its rim line is all in this far down.
+export const bellTo = .34, bellLine = .2

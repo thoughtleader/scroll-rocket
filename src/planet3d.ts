@@ -30,6 +30,8 @@ import { createFlame3D, type Flame3, type Puff3 } from './flame3d';
 import { createBooster3D, type BoosterFrame } from './booster3d';
 import { createSaucer3D, type SaucerFrame } from './saucer3d';
 import { swarmBusy, type Swarm } from './core/swarm';
+import { MOONS } from './core/moons';
+import { PREC_DEG, PREC_T } from './core/arc';
 import type { HullLight } from './core/wear';
 import { extrasOn } from './core/extras';
 import { moonShadow } from './assets/planet-day';
@@ -49,6 +51,8 @@ import type { RocketParts } from './rocketParts3d';
  * any world's ring covers (the mesh); a world's own ring may start farther out (uSpan).
  */
 const RING_IN = RING_SPAN[0], RING_OUT = RING_SPAN[1];
+/** The ink in the ring's gaps, unless the world says another. */
+const RING_GAP_INK = 0.3;
 /** How many ring bands and body belts the shaders read (a world with fewer leaves the rest empty). */
 const BAND_N = 8, BELT_N = 6;
 /** The ring's thin lip (its edge thickness) and where its walls stand, disc radii. */
@@ -60,8 +64,6 @@ const LIP_H = 0.045, LIP_OUT = 1.52, LIP_IN = 1.1;
  * the planet.
  */
 const EDGE_W = 0.025, EDGE_W_MIN = 1, EDGE_INK = 1.1, EDGE_LIT = 0.7, EDGE_FADE = 6;
-/** The planet's own axis is rolled this far clockwise on screen (the same 20 degrees the SVG planet and ring use). */
-const ROLL = -20 * Math.PI / 180;
 /**
  * The half-tone step the planet's lit side ends in (PlanetFrame.dayEdge): how far it reaches from the light's first step toward the shade and toward the
  * light, in the light's cosine, at full strength. At the shipped 0.6 it is 5 to 7 px wide on the planet at the end of a page.
@@ -87,8 +89,6 @@ export function moonNightInk(k: number, moon: number, lit: number, ink: number, 
   const least = span > 1e-6 ? (moon - planet) / span : 0;
   return Math.min(MOON_NIGHT.ink, Math.max(want, least, 0));
 }
-/** Precession: the axis wobbles on a cone of this half-angle (deg) with this period (s). */
-const PREC_DEG = 6, PREC_T = 18;
 /** The rocket: its depth weave (px, s), how hard it leans toward the planet, and how far (px) the planet pulls at it. */
 const R_WEAVE = 46, R_WEAVE_T = 6.5, R_LEAN = 0.4, R_LEAN_REACH = 380;
 /** Bank: degrees of roll about its own axis per px/s of sideways speed (capped at BANK_MAX) and how quickly it settles (s). */
@@ -158,8 +158,18 @@ export type PlanetFrame = {
    * crosses the disc, 0 to 1 (0 or absent: the disc and its accent band show through it; 1: it is there the same greys it is against the page).
    */
   line?: number; ringSolid?: number;
-  /** Which planet this is (core/tune WORLDS): its ring's bands, its belts, its pink band's place and its greys. Absent: the first, the planet as first drawn. */
+  /** How much paper is laid under the ring where a moon is behind it (0 to 1; absent or 0: none). */
+  ringOverMoon?: number;
+  /** Which planet this is (core/tune WORLDS): its ring's bands, its belts, its pink band's place, its greys and its turn on screen. Absent: the first, the planet as first drawn. */
   world?: World;
+  /**
+   * The world's own act (core/arc), each absent: none. `acting`: one is playing. `tip`: how far the ring and the axis with it are tipped from their opening to
+   * edge-on, 0 to 1. `wobbleLag`: how far the axis's wobble has been held back, s. `sweep`: how strong the bright sweep along the ring's near half is, 0 to 1,
+   * and `sweepAt` how far along its way it is, 0 to 1.
+   */
+  acting?: boolean; tip?: number; wobbleLag?: number; sweep?: number; sweepAt?: number;
+  /** How many times the reach of one pixel the edges of the ring's shadow on the disc are softened over (0 or absent: the fixed, fine edge). */
+  shadowSoft?: number;
   /** Time, s (precession, the moons' tumble). */
   t: number;
   /** A clicked moon (moonBlast): its flash, shards and dust, and each moon's own scale and opacity. Absent: nothing is broken. */
@@ -345,7 +355,7 @@ const SPHERE_FS = /* glsl */ `
   precision highp float;
   varying vec3 vObj; varying vec3 vN; varying vec3 vW;
   uniform vec3 uLit, uMuted, uInk, uAccent, uZone, uZoneCloud, uZoneWave;
-  uniform float uSpin, uZoneA, uZoneB, uShadow, uLimb, uPale, uSoft, uLift;
+  uniform float uSpin, uZoneA, uZoneB, uShadow, uShadowSoft, uLimb, uPale, uSoft, uLift;
   uniform vec3 uRingN, uCam;
   uniform vec4 uEdge;     // the edge line: its strength (0: none), its width and its fade at the window's edge (device px), and the canvas's width (device px)
   uniform vec3 uBelts[${BELT_N}];   // this world's grey belts: from and to (degrees of latitude) and weight (an empty one is all zeros)
@@ -424,7 +434,8 @@ const SPHERE_FS = /* glsl */ `
     float lr = dot(uL, uRingN);
     float t = -dot(n, uRingN) / (abs(lr) < 0.02 ? 0.02 : lr);
     float rr = length(n + t * uL);
-    float cv; float rd = bandDensity(rr, 0.02, cv);
+    // (softened over what one pixel covers of the ring plane: with a fixed edge a thin band lying almost along the light breaks into a row of dots)
+    float cv; float rd = bandDensity(rr, max(0.02, fwidth(rr) * uShadowSoft), cv);
     float ringSh = t > 0.0 ? rd * uShadow : 0.0;
     float d = dot(n, uL);
     vec3 c = toonLight(col, uMuted, uInk, d, max(ringSh, moonCast(n)));
@@ -465,9 +476,45 @@ const RING_FS = /* glsl */ `
   uniform float uOpacity, uGap, uFar, uTiltS, uShadow, uGlint, uGlintA;
   uniform vec2 uSpan;     // where this world's ring starts and ends, disc radii
   uniform vec4 uOver;     // the eye from the planet's centre, disc radii (xyz), and how solid the ring is where the disc is behind it (w; 0: as see-through as anywhere)
+  uniform vec4 uUnder[2];  // each moon from the planet's centre, disc radii (xyz), and how far its lumps reach (w)
+  uniform vec2 uUnderK;    // how much paper goes under the ring where that moon is behind it (0: none)
+  uniform vec4 uWall;      // the ring's up (xyz), and how far its walls hang under it, disc radii (w; 0: no walls)
+  uniform vec2 uSweep;     // the act's bright sweep along the near half: where it is (an angle, as uGlintA) and how strong (0: none)
   ${GLSL_COMMON}
   ${GLSL_RING}
   ${GLSL_CAST}
+  // the paper laid under the ring here for a moon behind it: this pixel's line of sight passes within the moon's reach, and the moon is farther along it than
+  // the ring. disc: 1 where the line of sight meets the planet, which hides a moon on its far side (the disc's own paper, below, is what shows there).
+  float moonUnder(vec3 p, float disc) {
+    vec3 ray = p - uOver.xyz;
+    float here = length(ray);
+    ray /= here;
+    float most = 0.0;
+    for (int i = 0; i < 2; i++) {
+      vec4 m = uUnder[i];
+      vec3 v = m.xyz - uOver.xyz;
+      float along = dot(v, ray);
+      float off = length(v - along * ray);
+      float e = fwidth(off) + 1e-4;
+      if (uUnderK[i] > 0.0) {
+        float k = uUnderK[i] * (1.0 - smoothstep(m.w - e, m.w + e, off)) * smoothstep(-m.w, 0.0, along - here);
+        most = max(most, k * (1.0 - (m.z < 0.0 ? disc : 0.0)));
+      }
+    }
+    return most;
+  }
+  // the walls hang under the ring's plane and are drawn before it: 1 where the line of sight runs into one just past this point of the ring (the inner wall
+  // stands where this world's ring starts), so no paper for a moon goes over it
+  float wallUnder(vec3 p) {
+    vec3 ray = normalize(p - uOver.xyz);
+    float fall = -dot(ray, uWall.xyz);
+    vec3 q = p + ray * (uWall.w / max(fall, 0.02));   // where that line is at the walls' lower edge
+    float r0 = length(p - dot(p, uWall.xyz) * uWall.xyz), r1 = length(q - dot(q, uWall.xyz) * uWall.xyz);
+    float e = fwidth(r0) * 0.7 + 1e-4;
+    vec2 wall = vec2(uSpan.x, ${LIP_OUT.toFixed(2)});
+    vec2 hit = smoothstep(min(r0, r1) - e, min(r0, r1) + e, wall) * (1.0 - smoothstep(max(r0, r1) - e, max(r0, r1) + e, wall));
+    return uWall.w > 0.0 && fall > 0.0 ? max(hit.x, hit.y) : 0.0;
+  }
   void main() {
     float r = length(vLocal);
     float aa = fwidth(r) * 0.7 + 1e-4;
@@ -494,17 +541,25 @@ const RING_FS = /* glsl */ `
       col = mix(col, uPaper, gl);
       a = max(a, gl * 0.95);
     }
+    // the broad world's act: the glint widened into one slow bright sweep along the near half, just inside the outer edge, which keeps its line
+    if (uSweep.y > 0.0) {
+      float ang = atan(vLocal.y, vLocal.x);
+      float da = mod(ang - uSweep.x + PI, 2.0 * PI) - PI;
+      float wide = mix(0.07, 0.4, uSweep.y);
+      float sw = uSweep.y * exp(-da * da / (2.0 * wide * wide)) * smoothstep(1.22, 1.4, r) * (1.0 - smoothstep(1.505, 1.545, r)) * smoothstep(0.0, 0.15, -sin(ang)) * (1.0 - shadow);
+      col = mix(col, uPaper, sw * 0.9);
+    }
     float tot = a + g;
     vec3 sum = col * a + uInk * g;
     // over the disc (the line of sight passes within a radius of the planet's centre; only the near half is drawn there) what shows through the ring is
     // paper, not the disc: there the ring is the greys it is against the page, and the accent band stops cleanly at its two edges
-    if (uOver.w > 0.0) {
-      float miss = length(cross(uOver.xyz, normalize(vUnit - uOver.xyz)));
-      float e = fwidth(miss) + 1e-4;   // (it ends a pixel or two outside the disc, where it changes nothing against the page, so the disc's own soft edge is under it too)
-      float s = uOver.w * inside * (1.0 - smoothstep(1.0 + e, 1.0 + 3.0 * e, miss)) * (1.0 - tot);
-      sum += uPaper * s;
-      tot += s;
-    }
+    // and so where a moon is behind the ring: it shows faintly through the bands, and whole through a gap that has no ink
+    float miss = length(cross(uOver.xyz, normalize(vUnit - uOver.xyz)));
+    float e = fwidth(miss) + 1e-4;   // (it ends a pixel or two outside the disc, where it changes nothing against the page, so the disc's own soft edge is under it too)
+    float moon = moonUnder(vUnit, 1.0 - smoothstep(1.0, 1.0 + e, miss)) * (uGap > 0.0 ? inside : cover) * (1.0 - wallUnder(vUnit));
+    float s = max(uOver.w * inside * (1.0 - smoothstep(1.0 + e, 1.0 + 3.0 * e, miss)), moon) * (1.0 - tot);
+    sum += uPaper * s;
+    tot += s;
     if (tot < 0.002) discard;
     gl_FragColor = vec4(sum / tot, tot);
   }
@@ -787,7 +842,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       uLit: { value: v3(pal.lit) }, uMuted: { value: v3(pal.muted) }, uInk: { value: v3(pal.ink) }, uAccent: { value: v3(pal.accent) },
       uZone: { value: v3(pal.zone) }, uZoneCloud: { value: v3(pal.zoneCloud) }, uZoneWave: { value: v3(pal.zoneWave) },
       uSpin: { value: 0 }, uZoneA: { value: 0 }, uZoneB: { value: 0 }, uRingN: { value: new Vector3(0, 1, 0) }, uCam: { value: new Vector3(0, 0, 1300) },
-      uShadow: { value: 1 }, uLimb: { value: 0 }, uPale: { value: 0 }, uSoft: { value: 0 }, uLift: { value: 0 },
+      uShadow: { value: 1 }, uShadowSoft: { value: 0 }, uLimb: { value: 0 }, uPale: { value: 0 }, uSoft: { value: 0 }, uLift: { value: 0 },
       uEdge: { value: new Vector4(0, EDGE_W_MIN, EDGE_FADE, 1) },
       uBelts: { value: rows(world.belts, BELT_N) }, uLook: { value: new Vector3((world.zoneLat * Math.PI) / 180, world.zoneWide, world.beltInk) },
     },
@@ -798,9 +853,10 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     uniforms: {
       ...PU, ...CU,
       uRing: { value: v3(pal.ring) }, uInk: { value: v3(pal.ink) }, uPaper: { value: v3(pal.paper) },
-      uOpacity: { value: 0.92 }, uGap: { value: 0.3 }, uFar: { value: 0.58 }, uTiltS: { value: 0.25 },
-      uShadow: { value: 1 }, uGlint: { value: 0 }, uGlintA: { value: 0 },
+      uOpacity: { value: 0.92 }, uGap: { value: RING_GAP_INK }, uFar: { value: 0.58 }, uTiltS: { value: 0.25 },
+      uShadow: { value: 1 }, uGlint: { value: 0 }, uGlintA: { value: 0 }, uSweep: { value: new Vector2() },
       uOver: { value: new Vector4(0, 0, 8, 0) }, uSpan: { value: new Vector2(RING_IN, RING_OUT) },
+      uUnder: { value: [new Vector4(), new Vector4()] }, uUnderK: { value: new Vector2() }, uWall: { value: new Vector4() },
     },
   });
   const lipMat = new ShaderMaterial({
@@ -813,8 +869,8 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   }));
 
   const planet = new Group();
-  const roll = new Group();                  // the planet's axis rolled with the screen (the ring with it)
-  roll.rotation.z = ROLL;
+  const roll = new Group();                  // the planet's axis rolled with the screen (the ring with it), as far as its world says (`setWorld`)
+  roll.rotation.z = (world.roll * Math.PI) / 180;
   const body = new Mesh(new SphereGeometry(1, 72, 48), sphereMat);
   const ringPivot = new Group();             // the ring's plane: tilts toward the viewer (and precesses with the axis when the tilt switch is on)
   const ring = new Mesh(new RingGeometry(RING_IN, RING_OUT, 200, 1), ringMat);
@@ -829,8 +885,9 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   scene.add(planet);
 
   // Another world (core/tune WORLDS): the same meshes and the same programs, other numbers. Its ring's bands (the planet's shadow table with them), where its
-  // ring starts (the inner wall moves out with it; no bands: no ring and no walls), its belts, its pink band's place, and its greys. Asked for by a frame's
-  // `world`, so it happens while the planet is out of sight; the first world puts back exactly what the uniforms started as.
+  // ring starts (the inner wall moves out with it; no bands: no ring and no walls), its belts, its pink band's place, its greys, the ink in its ring's gaps,
+  // and how the whole of it is turned on screen (body, ring and the ring's shadow together; the light stays where it is). Asked for by a frame's `world`, so
+  // it happens while the planet is out of sight; the first world puts back exactly what the uniforms started as.
   const tint = () => {
     const toward = (u: Vector3, c: [number, number, number], k: number) => { const to = k < 0 ? pal.paper : pal.muted, a = Math.min(1, Math.abs(k)); u.set(c[0] + (to[0] - c[0]) * a, c[1] + (to[1] - c[1]) * a, c[2] + (to[2] - c[2]) * a); };
     toward(sphereMat.uniforms.uLit.value, pal.lit, world.tone);
@@ -845,6 +902,8 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     (ringMat.uniforms.uSpan.value as Vector2).set(from, RING_OUT);
     lipIn.scale.set(from / LIP_IN, 1, from / LIP_IN);
     ring.visible = w.ring.length > 0;
+    roll.rotation.z = (w.roll * Math.PI) / 180;
+    ringMat.uniforms.uGap.value = w.gapInk ?? RING_GAP_INK;
     tint();
   };
 
@@ -984,7 +1043,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
 
   // What else is going on round the planet (the saucer, satellites and their pieces, something out of the hatch, a broken moon): the rare quiet events
   // (here and in the star field) wait for none of it. Asked only when one of them might start, not every frame.
-  const says: PlanetSays = { rocket: null, busy: () => !!saucerF || (!!satsS && swarmBusy(satsS)) || parts.deployed() || !!planetF?.fx };
+  const says: PlanetSays = { rocket: null, busy: () => !!saucerF || (!!satsS && swarmBusy(satsS)) || parts.deployed() || !!planetF?.fx || !!planetF?.acting };
   (dbg as { busy?: () => boolean }).busy = says.busy;
   handed.planet = says;
 
@@ -1081,11 +1140,13 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       planet.position.set(0, 0, pf.zp);
       planet.scale.setScalar(pf.Rw);
       // the axis: tilted toward the viewer by the ring's opening and wobbling on a cone (precession); with the switch off the sphere's axis stays in the screen plane
-      const tau = (pf.ringTilt * Math.PI) / 180, w = (2 * Math.PI * pf.t) / PREC_T, pr = (PREC_DEG * Math.PI) / 180;
+      const tau = (pf.ringTilt * Math.PI) / 180, w = (2 * Math.PI * (pf.t - (pf.wobbleLag ?? 0))) / PREC_T, pr = (PREC_DEG * Math.PI) / 180;
       const ex = pf.tiltOn ? pr * Math.sin(w) : 0, ez = pf.tiltOn ? pr * Math.cos(w) : 0;
-      ringPivot.rotation.set(tau + ex, 0, ez);
-      body.rotation.set(pf.tiltOn ? tau + ex : 0, 0, pf.tiltOn ? ez : 0);
-      ringMat.uniforms.uTiltS.value = Math.sin(tau + ex);
+      // (a tip takes the whole opening, the wobble's part with it, to nothing and back: the ring, the axis and so the ring's shadow together)
+      const open = (tau + ex) * (1 - (pf.tip ?? 0));
+      ringPivot.rotation.set(open, 0, ez);
+      body.rotation.set(pf.tiltOn ? open : 0, 0, pf.tiltOn ? ez : 0);
+      ringMat.uniforms.uTiltS.value = Math.sin(open);
       scene.updateMatrixWorld();
       tmpN.set(0, 0, 1).transformDirection(ring.matrixWorld);
       (sphereMat.uniforms.uRingN.value as Vector3).copy(tmpN);
@@ -1094,6 +1155,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       sphereMat.uniforms.uZoneA.value = pf.zoneA;
       sphereMat.uniforms.uZoneB.value = pf.zoneB;
       sphereMat.uniforms.uShadow.value = pf.shadowOn ? pf.ringShade ?? 1 : 0;
+      sphereMat.uniforms.uShadowSoft.value = pf.shadowSoft ?? 0;
       sphereMat.uniforms.uPale.value = pf.pale ?? 0;
       sphereMat.uniforms.uSoft.value = pf.soft ?? 0;
       sphereMat.uniforms.uLift.value = pf.lift ?? 0;
@@ -1104,7 +1166,10 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       (ringMat.uniforms.uOver.value as Vector4).set(0, 0, (camD - pf.zp) / pf.Rw, Math.min(1, Math.max(0, pf.ringSolid ?? 0)));
       ringMat.uniforms.uGlint.value = pf.glintOn ? 1 : 0;
       ringMat.uniforms.uGlintA.value = (pf.spin * 0.6) % (2 * Math.PI) - Math.PI;
+      // (the sweep goes the glint's way, from the near half's left end to where it passes out of the window)
+      (ringMat.uniforms.uSweep.value as Vector2).set(-Math.PI * (1 - 0.72 * smooth(pf.sweepAt ?? 0)), pf.glintOn ? pf.sweep ?? 0 : 0);
       lipOut.visible = lipIn.visible = pf.shadowOn && ring.visible;
+      (ringMat.uniforms.uWall.value as Vector4).set(tmpN.x, tmpN.y, tmpN.z, lipOut.visible ? LIP_H : 0);
       lastPlanet.set(0, 0, pf.zp);
       for (let i = 0; i < moons.length; i++) {
         const m = moons[i], s = pf.moons[i];
@@ -1117,6 +1182,13 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
         (moonMats[i].uniforms.uPC.value as Vector3).set(0, 0, pf.zp);
       }
       applyFx(pf);
+      // and the paper under the ring for a moon behind it (a moon that is forming has as much as it is there)
+      const under = Math.min(1, Math.max(0, pf.ringOverMoon ?? 0)), uk = ringMat.uniforms.uUnderK.value as Vector2;
+      for (let i = 0; i < moons.length; i++) {
+        const m = moons[i];
+        (ringMat.uniforms.uUnder.value as Vector4[])[i].set(m.position.x / pf.Rw, m.position.y / pf.Rw, (m.position.z - pf.zp) / pf.Rw, (m.scale.x * MOONS[i].reach) / pf.Rw);
+        uk.setComponent(i, m.visible ? under * moonMats[i].uniforms.uAlpha.value : 0);
+      }
       // the moons' shadows: where each moon is and how big, for the planet's and the ring's shaders (a moon that is forming casts a smaller one)
       const ck = pf.moonCast ?? 0;
       CU.uCastK.value = ck * moonShadow.strength;
@@ -1364,5 +1436,15 @@ export function resolvePalette(): Partial<Palette> {
     }
   }
   probe.remove();
+  return out;
+}
+
+/** A palette `k` of the way (0 to 1) from `a` to `b`: what is drawn while the 3D eases to colours the host has changed (a colour `a` has not: `b`'s). */
+export function mixPalette(a: Partial<Palette>, b: Partial<Palette>, k: number): Partial<Palette> {
+  const out: Partial<Palette> = {};
+  for (const key of Object.keys(b) as (keyof Palette)[]) {
+    const from = a[key] ?? b[key]!, to = b[key]!;
+    out[key] = [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k, from[2] + (to[2] - from[2]) * k];
+  }
   return out;
 }

@@ -95,18 +95,18 @@ describe('the ship’s landing burn', () => {
   /** How long after the light the fall still goes at the speed it lit at, s: the steps on which the speed did not change at all. */
   const held = ({ rows, lit }: ReturnType<typeof land>) => { let n = 0; while (lit + n + 1 < rows.length && rows[lit + n + 1].v === rows[lit].v) n++; return n / 240; };
 
-  it('brakes from the light: the hold at the speed it lit at is cut by more than half, and tuned to 1 only the engine’s spool-up is left of it', () => {
-    const was = land(560, { burnEven: 0 }), shipped = land(560), even = land(560, { burnEven: 1 });
+  it('brakes from the light: tuned to 0.7 the hold at the speed it lit at is cut by more than half, and as shipped (1) only the engine’s spool-up is left of it', () => {
+    const was = land(560, { burnEven: 0 }), mid = land(560, { burnEven: 0.7 }), even = land(560);
     // (the engine takes about a tenth of a second to carry the ship's weight: until then the air still does, at any setting)
     expect(held(was)).toBeGreaterThan(1.1);
-    expect(held(shipped)).toBeLessThan(0.6); expect(held(shipped)).toBeLessThan(0.5 * held(was));
+    expect(held(mid)).toBeLessThan(0.6); expect(held(mid)).toBeLessThan(0.5 * held(was));
     expect(held(even)).toBeLessThan(0.12);
     // the same light, at the same speed and height: only what follows it differs
-    expect([shipped.lit, shipped.rows[shipped.lit].v, even.lit]).toEqual([was.lit, was.rows[was.lit].v, was.lit]);
-    // the hardest it brakes is gentler, and the landing longer for it: about half a second as shipped, about a second evened all the way
+    expect([mid.lit, mid.rows[mid.lit].v, even.lit]).toEqual([was.lit, was.rows[was.lit].v, was.lit]);
+    // the hardest it brakes is gentler, and the landing longer for it: about half a second at 0.7, about a second evened all the way
     const hardest = ({ rows, lit }: ReturnType<typeof land>) => { let m = 0; for (let k = lit + 1; k < rows.length; k++) m = Math.max(m, (rows[k - 1].v - rows[k].v) * 240); return m; };
-    expect(hardest(was)).toBeGreaterThan(70); expect(hardest(shipped)).toBeLessThan(45); expect(hardest(even)).toBeLessThan(37);
-    expect(shipped.sec - was.sec).toBeGreaterThan(0.4); expect(shipped.sec - was.sec).toBeLessThan(0.65);
+    expect(hardest(was)).toBeGreaterThan(70); expect(hardest(mid)).toBeLessThan(45); expect(hardest(even)).toBeLessThan(37);
+    expect(mid.sec - was.sec).toBeGreaterThan(0.4); expect(mid.sec - was.sec).toBeLessThan(0.65);
     expect(even.sec - was.sec).toBeGreaterThan(0.9); expect(even.sec - was.sec).toBeLessThan(1.2);
     // evened all the way the speed falls on every step from the spool-up to the touch speed: one slow-down, no second stretch at one speed
     const from = even.lit + Math.round(held(even) * 240) + 1, to = even.rows.findIndex((r, k) => k > even.lit && r.v < 12.5);
@@ -143,7 +143,7 @@ describe('the ship’s landing burn', () => {
   it('reads both falls from the tune: clamped, and the booster’s path is told its own', () => {
     const world = {} as Tuned, was = fallLook.gather;
     readTune((_, d) => d, world);
-    expect([world.tune.burnDrop, world.tune.boosterFall, world.tune.burnEven]).toEqual([1.6, 0.5, 0.7]);
+    expect([world.tune.burnDrop, world.tune.boosterFall, world.tune.burnEven]).toEqual([1.6, 0.5, 1]);
     expect(fallLook.gather).toBe(0.5);
     readTune((name, d) => (name === '--rocket-burn-drop' ? 0.2 : name === '--rocket-booster-fall' ? 0 : name === '--rocket-burn-even' ? 1.5 : d), world);
     expect(world.tune.burnDrop).toBe(1);

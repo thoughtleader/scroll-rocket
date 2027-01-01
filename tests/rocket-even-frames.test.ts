@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { arcPlanet } from '../src/core/arc';
 import { createGeometry } from '../src/core/geometry';
 import { clamp, wrap } from '../src/core/math';
-import { STEP, createPhysics } from '../src/core/physics';
+import { STEP, createPhysics, cruiseFrom } from '../src/core/physics';
 import { createMind, createShip, createWorld } from '../src/core/state';
 import { DEFAULTS, type Tuned, readTune } from '../src/core/tune';
-import { leadNone, leadTo, newLead } from '../src/flight/draw';
+import { arcLead, leadNone, leadTo, newArcLead, newLead } from '../src/flight/draw';
 
 /**
  * One frame every 1/60 s; its clock is read `late` ms after the frame's own time, a different wait each frame (0.3 to 3 ms), as on a busy page. The frames' own
@@ -94,5 +95,69 @@ describe('even frames: the ship is drawn between its physics steps', () => {
     expect(world.tune.smooth).toBe(1);
     readTune((n, d) => (n === '--rocket-smooth' ? 0 : d), world);
     expect(world.tune.smooth).toBe(0);
+  });
+});
+
+/**
+ * The arc on the planet's way in, run as the flight's frame does it: the way's own clock goes on a step at a time, the arc is read from where the clock stood
+ * before the step (core/physics `stepChase`), and the frame hands on what `arcLead` says. `way`: seconds the way takes from the parting. Each row is one frame
+ * with the way not over: the arc as stepped, as handed on, and what a frame should add to it there.
+ */
+function wayIn(on: boolean, way = 3, from = 0.42) {
+  const A = newArcLead(0), rows: { n: number; stepped: number; handed: number; due: number; over: boolean }[] = [];
+  let acc = 0, read = 0, q = 0, s = from, steps = 0;
+  for (let k = 1; k < 1000 && s < 1; k++) {
+    const late = lateAt(k), clock = PHASE + k * FRAME + late;
+    acc += (clock - read) / 1000; read = clock;
+    let n = 0;
+    while (acc >= STEP && n < 16) {
+      if ((1 - q) * way > 0.12) { s = Math.min(0.9999, cruiseFrom(q, from)); q += STEP / way; } else s = 1;
+      acc -= STEP; n++; steps++;
+    }
+    const handed = arcLead(A, on, k === 1, s, n, acc, late / 1000);
+    rows.push({ n, stepped: s, handed, due: cruiseFrom(q + FRAME / 1000 / way, from) - cruiseFrom(q, from), over: s >= 1 });
+  }
+  return { rows, steps };
+}
+/** How far each frame moved against what is due there, over the frames with the planet in sight and the way far from its end. */
+const moves = (rows: ReturnType<typeof wayIn>['rows'], of: 'stepped' | 'handed') =>
+  rows.flatMap((r, i) => (i > 0 && arcPlanet(rows[i - 1].stepped) > 0 && r.stepped < 0.97 ? [(r[of] - rows[i - 1][of]) / r.due] : []));
+
+describe('even frames: the planet\'s way in is read between the flight\'s steps', () => {
+  it('comes on the same in every frame, whether the frame took three steps, four or five', () => {
+    const { rows } = wayIn(true), as = moves(rows, 'stepped'), lead = moves(rows, 'handed');
+    expect(lead.length).toBeGreaterThan(60);
+    expect(new Set(rows.map((r) => r.n))).toEqual(new Set([3, 4, 5]));
+    expect(as.filter((m) => Math.abs(m - 1) > 0.15).length).toBeGreaterThan(as.length / 5);
+    expect(lead.filter((m) => Math.abs(m - 1) > 0.15)).toEqual([]);
+  });
+
+  it('never goes back, never says the way is over before the arc is, and changes nothing the flight steps on', () => {
+    const on = wayIn(true), off = wayIn(false);
+    expect(on.steps).toBe(off.steps);
+    expect(on.rows.map((r) => r.stepped)).toEqual(off.rows.map((r) => r.stepped));
+    on.rows.forEach((r, i) => {
+      if (i) expect(r.handed).toBeGreaterThanOrEqual(on.rows[i - 1].handed);
+      expect(r.handed < 1).toBe(!r.over);
+    });
+    expect(on.rows.at(-1)!.handed).toBe(1);
+    for (const r of off.rows) expect(r.handed).toBe(r.stepped);
+  });
+
+  it('is the arc as it stands where a step put it there, on a new stretch of flight, and when the arc is set back for another', () => {
+    const A = newArcLead(0.3);
+    expect(arcLead(A, true, true, 0.3, 4, 0.5 * STEP, 0)).toBe(0.3);
+    expect(arcLead(A, true, false, 0.308, 4, 0.5 * STEP, 0)).toBeCloseTo(0.309, 9);
+    expect(arcLead(A, true, false, 0.42, 4, 0.5 * STEP, 0)).toBe(0.42); // (the parting set it: no step went that far)
+    expect(arcLead(A, true, false, 0, 4, 0.5 * STEP, 0)).toBe(0); // (another flight)
+    expect(arcLead(A, true, true, 1, 4, 0.5 * STEP, 0)).toBe(1);
+  });
+
+  it('--target-even is a switch, on as shipped, and apart from the ship\'s', () => {
+    const world = { tune: { ...DEFAULTS } } as Tuned;
+    readTune((n, d) => (n === '--rocket-smooth' ? 0 : d), world);
+    expect(world.tune.targetEven).toBe(1);
+    readTune((n, d) => (n === '--target-even' ? 0 : d), world);
+    expect([world.tune.targetEven, world.tune.smooth]).toEqual([0, 1]);
   });
 });

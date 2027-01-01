@@ -1,5 +1,6 @@
 /** The two waits before a launch: the hover countdown (rest on the pill and it launches itself) and the pre-launch beat of a scroll launch. */
 import { clamp, easeOut, lerp, smooth } from '../core/math';
+import { pageFlies } from '../core/tune';
 import { mayLaunch, preDue } from '../core/pad';
 import type { Rig } from './rig';
 
@@ -40,17 +41,17 @@ export function createCountdown(r: Rig) {
     endCountUi();
     seq.send({ type: 'countCancel' }); // the tower that rose under the numbers folds away again
   };
-  const scrollable = () => world.dims.sh > world.dims.vh + 4; // a page that cannot scroll has no thumb to chase
+  const flies = () => pageFlies(world.dims.sh, world.dims.vh, world.tune.shortPage); // a page that cannot scroll has no planet to fly round, unless the host says so
   const cdTick = (t: number) => {
     if (cnt.cd === 'idle' && cnt.cdUi) paintCount(t - cnt.cd0); // after the countdown's liftoff the "1" is still leaving
     if (cnt.cd === 'idle') {
       cnt.heat = 0;
-      if (cnt.cdBlock || seq.s.pre || world.tune.dwell <= 0 || !mind.hoverPill || !fueling(t) || !scrollable()) { if (cnt.cdUi && t - cnt.cd0 > 3 * world.tune.countT + 4000) endCountUi(); return; }
+      if (cnt.cdBlock || seq.s.pre || world.tune.dwell <= 0 || !mind.hoverPill || !fueling(t) || !flies()) { if (cnt.cdUi && t - cnt.cd0 > 3 * world.tune.countT + 4000) endCountUi(); return; }
       cnt.cd = 'dwell'; cnt.cdDwell0 = t;
     }
     const total = 3 * world.tune.countT;
     if (cnt.cd === 'dwell') {
-      if (!(mind.hoverPill && fueling(t)) || !scrollable()) { cnt.cd = 'idle'; cnt.heat = 0; return; }
+      if (!(mind.hoverPill && fueling(t)) || !flies()) { cnt.cd = 'idle'; cnt.heat = 0; return; }
       cnt.heat = clamp((t - cnt.cdDwell0) / (world.tune.dwell + total), 0, 1);
       if (t - cnt.cdDwell0 < world.tune.dwell) return;
       cnt.cd = 'count'; cnt.cd0 = t; cnt.cdGraceEnd = -1; showCount(); logEv(t, 'countdown starts');
@@ -65,7 +66,7 @@ export function createCountdown(r: Rig) {
     if (mind.hoverPill) { if (cnt.cdGraceEnd >= 0) logEv(t, 'back on Chat: countdown resumes'); cnt.cdGraceEnd = -1; } else if (cnt.cdGraceEnd < 0) { cnt.cdGraceEnd = t + world.tune.grace; logEv(t, 'left Chat: grace starts'); }
     if (el >= total && (cnt.cdGraceEnd < 0 || cnt.cd0 + total <= cnt.cdGraceEnd)) {
       measure(t);
-      if (!world.eligible || ship.phase !== 'pad' || !scrollable()) { cdCancel('cannot launch'); return; }
+      if (!world.eligible || ship.phase !== 'pad' || !flies()) { cdCancel('cannot launch'); return; }
       if (!seq.askLaunch()) {
         // The pad is still at work: the launch is queued on it (preTick takes it), and the count ends here.
         if (seq.s.launchQueued) { cnt.cd = 'idle'; cnt.cdGraceEnd = -1; cnt.cdBlock = true; endCountUi(); } else cdCancel('cannot launch');

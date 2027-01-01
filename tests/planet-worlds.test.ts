@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planetFor, readWorlds, RING_SPAN, WORLD_SET, WORLDS, worldOn } from '../src/core/tune';
+import { planetFor, readWorlds, RING_SPAN, WORLD_SET, WORLDS, WORLDS_APART, worldOn } from '../src/core/tune';
 
 const vars = (set: Record<string, number>) => (name: string, d: number) => (name in set && Number.isFinite(set[name]) ? set[name] : d);
 
@@ -45,14 +45,44 @@ describe('a planet of its own for each page', () => {
       name: 'home', tilt: null,
       ring: [[1.10, 1.16, 0.38], [1.17, 1.24, 0.72], [1.25, 1.30, 0.52], [1.37, 1.43, 0.78], [1.44, 1.47, 0.42], [1.48, 1.52, 0.66], [1.535, 1.56, 0.3]],
       belts: [[28.7, 38.3, 1], [-1.1, 13.9, 1], [-21.1, -14.1, 1], [-53.1, -36.9, 1]], beltInk: 0.16,
-      zoneLat: 0, zoneWide: 1, moons: 2, spin: 1, tone: 0, ringTone: 0,
+      zoneLat: 0, zoneWide: 1, moons: 2, spin: 1, tone: 0, ringTone: 0, roll: -20,
     });
+    expect(WORLDS_APART[0]).toBe(WORLDS[0]);
+  });
+
+  it('has the same five in both tables, under the same names, with as many moons and the same spin', () => {
+    const kept = (w: (typeof WORLDS)[number]) => [w.name, w.moons, w.spin];
+    expect(WORLDS_APART.map(kept)).toEqual(WORLDS.map(kept));
+    for (const w of WORLDS) expect(w.roll).toBe(-20);
+  });
+
+  it('tells the five apart by outline: each ring stands its own way, or there is none', () => {
+    const [home, wide, fine, bare, broad] = WORLDS_APART;
+    expect(home.roll).toBeLessThan(0); expect(wide.roll).toBeGreaterThan(0); // (one left end up, the other down)
+    expect(bare.ring).toEqual([]);
+    for (const w of [home, wide, fine, broad]) expect(w.ring.length).toBeGreaterThan(0);
+    expect(fine.tilt!).toBeLessThan(8);               // all but edge on
+    expect(home.roll - broad.roll).toBeGreaterThanOrEqual(25); // far steeper than the first
+    expect(wide.ring[1][0] - wide.ring[0][1]).toBeGreaterThanOrEqual(0.15);
+    expect(wide.gapInk).toBe(0);                      // open: the page shows between the two
+    for (const w of [...WORLDS, home, fine, bare, broad]) expect(w.gapInk).toBeUndefined();
+    // the accent on the ringless one is a cap: from one latitude to the pole that leans into view
+    expect(bare.zoneLat).toBe(90); expect(bare.roll).toBeGreaterThan(0);
+    expect(bare.zoneLat - 10.5 * bare.zoneWide).toBeLessThan(70);
+  });
+
+  it('gives three of them a small act of their own, and the first two none, on the outlines only', () => {
+    expect(WORLDS_APART.map((w) => w.act)).toEqual([undefined, undefined, 'tip', 'storm', 'sweep']);
+    for (const w of WORLDS) expect(w.act).toBeUndefined();
+    const [, , fine, bare, broad] = WORLDS_APART;
+    expect(fine.ring.length && broad.ring.length).toBeGreaterThan(0); // (a ring to tip, and one to sweep)
+    expect(bare.zoneWide).toBeGreaterThan(1);                          // (a wide cap for the storm to be seen on)
   });
 
   it('keeps every world inside what the one planet\'s shaders, column and lane are made for', () => {
     expect(WORLDS.length).toBeGreaterThanOrEqual(4);
     expect(new Set(WORLDS.map((w) => w.name)).size).toBe(WORLDS.length);
-    for (const w of WORLDS) {
+    for (const w of [...WORLDS, ...WORLDS_APART]) {
       expect(w.ring.length).toBeLessThanOrEqual(8);
       expect(w.belts.length).toBeLessThanOrEqual(6);
       let at: number = RING_SPAN[0];
@@ -68,16 +98,22 @@ describe('a planet of its own for each page', () => {
         expect(k).toBeGreaterThan(0); expect(k).toBeLessThanOrEqual(1);
       }
       expect(w.beltInk).toBeGreaterThan(0); expect(w.beltInk).toBeLessThanOrEqual(0.3);
-      if (w.tilt !== null) { expect(w.tilt).toBeGreaterThanOrEqual(8); expect(w.tilt).toBeLessThanOrEqual(30); }
+      if (w.tilt !== null) { expect(w.tilt).toBeGreaterThanOrEqual(6); expect(w.tilt).toBeLessThanOrEqual(30); }
       expect([1, 2]).toContain(w.moons);
       expect(w.spin).toBeGreaterThanOrEqual(0.5); expect(w.spin).toBeLessThanOrEqual(1.6);
-      expect(w.zoneWide).toBeGreaterThanOrEqual(0.6); expect(w.zoneWide).toBeLessThanOrEqual(1.5);
-      // the pink band stays on the body, clear of the poles
-      for (const edge of [-17.5, 5.7]) expect(Math.abs(w.zoneLat + edge * w.zoneWide)).toBeLessThan(60);
-      for (const t of [w.tone, w.ringTone]) expect(Math.abs(t)).toBeLessThanOrEqual(0.4);
+      expect(Math.abs(w.roll)).toBeLessThanOrEqual(50);   // (steeper, and the ring lies over the ship on its near pass)
+      // a pink band stays on the body, clear of the poles; or it is a cap, and ends at the north one
+      if (w.zoneLat !== 90) {
+        expect(w.zoneWide).toBeGreaterThanOrEqual(0.45); expect(w.zoneWide).toBeLessThanOrEqual(1.5);
+        for (const edge of [-17.5, 5.7]) expect(Math.abs(w.zoneLat + edge * w.zoneWide)).toBeLessThan(60);
+      } else expect(w.zoneLat - 17.5 * w.zoneWide).toBeGreaterThan(30);
+      expect(w.tone).toBeGreaterThanOrEqual(-0.8); expect(w.tone).toBeLessThanOrEqual(0.45);
+      expect(Math.abs(w.ringTone)).toBeLessThanOrEqual(0.4);
     }
-    const tilts = WORLDS.filter((w) => w.ring.length).map((w) => w.tilt ?? 15);
-    expect(Math.max(...tilts)).toBe(30);
-    expect(Math.min(...tilts)).toBe(8);
+    for (const table of [WORLDS, WORLDS_APART]) {
+      const tilts = table.filter((w) => w.ring.length).map((w) => w.tilt ?? 15);
+      expect(Math.max(...tilts)).toBe(30);
+      expect(Math.min(...tilts)).toBeLessThanOrEqual(8);
+    }
   });
 });

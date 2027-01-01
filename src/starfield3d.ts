@@ -27,7 +27,7 @@
  * planet, well clear of the text, the planet and the ship, at most once in a flight with a long quiet orbit.
  */
 import {
-  BufferAttribute, BufferGeometry, DynamicDrawUsage, Float32BufferAttribute, PerspectiveCamera, Points, Scene, ShaderMaterial, WebGLRenderer,
+  BufferAttribute, BufferGeometry, DynamicDrawUsage, PerspectiveCamera, Points, Scene, ShaderMaterial, WebGLRenderer,
 } from 'three';
 import { scrollTarget } from './ScrollTarget';
 import { guardContext } from './glContextGuard';
@@ -38,6 +38,7 @@ import { extrasOn } from './core/extras';
 import { lull, lullClear } from './core/arc';
 import { orGrounded } from './grounded';
 import { readSky, SKY } from './core/tune';
+import { clamp } from './core/math';
 import { detailAt, farMeteor, meteorLag, starPass } from './assets/small-details';
 
 /* ---- the look (named, tweakable) ---- */
@@ -171,6 +172,33 @@ function resolveColors(): { ink: RGB; muted: RGB; accent: RGB } {
 
 export interface Starfield { dispose(): void }
 
+/**
+ * The stars' colours: `attr` is what the points are drawn with, over the very array that is repainted (an attribute with a copy of its own would go on
+ * sending the first colours). `set` takes each of `count` stars to the colour `of` gives it now, eased over `ms` from `now` (0: at once), starting from
+ * what is drawn; `step` moves an ease on, and does nothing where there is none.
+ */
+export function createStarColours(count: number, of: (i: number) => RGB) {
+  const drawn = new Float32Array(count * 3), from = new Float32Array(count * 3), to = new Float32Array(count * 3);
+  const attr = new BufferAttribute(drawn, 3);
+  let t0 = 0, over = 0, easing = false;
+  const step = (now: number) => {
+    if (!easing) return;
+    const k = over > 0 ? clamp((now - t0) / over, 0, 1) : 1, e = smooth(0, 1, k);
+    if (k >= 1) { drawn.set(to); easing = false; } else for (let i = 0; i < drawn.length; i++) drawn[i] = from[i] + (to[i] - from[i]) * e;
+    attr.needsUpdate = true;
+  };
+  return {
+    attr,
+    set(now: number, ms: number) {
+      from.set(drawn);
+      for (let i = 0; i < count; i++) to.set(of(i), i * 3);
+      t0 = now; over = ms; easing = true;
+      if (ms <= 0) step(now);
+    },
+    step,
+  };
+}
+
 /** Where something at `p` with speed `v` and acceleration `a` will be `s` seconds on. `lag` is how many seconds behind the smoothed speed runs (the acceleration makes that up). */
 export const ahead = (p: number, v: number, a: number, s: number, lag = 0) => p + v * s + a * (0.5 * s * s + lag * s);
 /** The star in [from, to) nearest (tx, ty), if one is drawn (opacity above `floor`) within `miss` px of it; else -1. */
@@ -263,20 +291,15 @@ export function mountStarfield(ignore?: string): Starfield | null {
   }
   // Colours (ink, muted, accent), re-resolved when the tokens change.
   let pal = resolveColors(), palKey = '';
-  const colA = new Float32Array(NP * 3);
-  const paintCols = () => {
-    for (let i = 0; i < NP; i++) {
-      const c = i >= N ? pal.muted : tint[i] === 0 ? pal.ink : tint[i] === 1 ? pal.muted : pal.accent;   // (the meteor is a grey)
-      colA[i * 3] = c[0]; colA[i * 3 + 1] = c[1]; colA[i * 3 + 2] = c[2];
-    }
-  };
-  paintCols();
+  // (the meteor is a grey)
+  const cols = createStarColours(NP, (i) => (i >= N ? pal.muted : tint[i] === 0 ? pal.ink : tint[i] === 1 ? pal.muted : pal.accent));
+  cols.set(0, 0);
 
   /* ---- buffers ---- */
   const posA = new Float32Array(NP * 3), sizeA = new Float32Array(NP), alphaA = new Float32Array(NP), flareA = new Float32Array(NP);
   const pg = new BufferGeometry();
   pg.setAttribute('position', new BufferAttribute(posA, 3).setUsage(DynamicDrawUsage));
-  pg.setAttribute('aCol', new Float32BufferAttribute(colA, 3));
+  pg.setAttribute('aCol', cols.attr);
   pg.setAttribute('aSize', new BufferAttribute(sizeA, 1).setUsage(DynamicDrawUsage));
   pg.setAttribute('aAlpha', new BufferAttribute(alphaA, 1).setUsage(DynamicDrawUsage));
   pg.setAttribute('aFlare', new BufferAttribute(flareA, 1).setUsage(DynamicDrawUsage));
@@ -428,8 +451,10 @@ export function mountStarfield(ignore?: string): Starfield | null {
     readSky(num, sky);
     const key = ['--ink', '--muted', '--accent'].map((n) => cs.getPropertyValue(n)).join('|');
     if (key !== palKey) {
-      palKey = key; pal = resolveColors(); paintCols();
-      pg.getAttribute('aCol').needsUpdate = true;
+      palKey = key; pal = resolveColors();
+      // (eased only where the stars are on show: nobody would see the rest)
+      const fade = clamp(num('--target-ink-fade', 400), 0, 2000);
+      cols.set(performance.now(), canvas.style.visibility === 'visible' ? fade : 0);
     }
   };
 
@@ -467,6 +492,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
     clock += dt;
     const t = pin ?? clock;
     if (nowMs - cfgT > 400) { cfgT = nowMs; readCfg(); }
+    cols.step(nowMs);
 
     // who is present
     const planetWant = cfg.on && wideMQ.matches && (force || (scrollTarget.on && scrollTarget.shown && scrollTarget.flying)) ? 1 : 0;
