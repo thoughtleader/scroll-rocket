@@ -98,15 +98,15 @@ export function birdBeat(bird: SkyBird, elapsedMs: number) {
   const t = (Math.max(0, elapsedMs) + bird.phaseMs) % keys[6];
   if (t >= keys[5]) return 0;
   let i = 0;
-  while (t >= keys[i + 1]) i++;
-  return i + (t - keys[i]) / (keys[i + 1] - keys[i]);
+  while (t >= keys[i + 1]!) i++;
+  return i + (t - keys[i]!) / (keys[i + 1]! - keys[i]!);
 }
 
 /** One coordinate at a time. Hold beat at reaction time as bank rises to one. */
 export function birdPoint(bird: SkyBird, beat: number, index: number, bank = 0) {
   const i = Math.floor(beat);
-  const a = bird.poses[i][index];
-  const b = bird.poses[(i + 1) % 5][index];
+  const a = bird.poses[i]![index]!;
+  const b = bird.poses[(i + 1) % 5]![index]!;
   const p = a + (b - a) * (beat - i);
-  return p + (bird.poses[5][index] - p) * bank;
+  return p + (bird.poses[5][index]! - p) * bank;
 }

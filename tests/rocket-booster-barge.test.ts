@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PIVOT_GAP, boosterFromShip, catchPose, createBoosterPath, type PathInput } from '../src/core/boosterPath';
 import { createBargePlan } from '../src/core/extras';
 import { type PadEvent, type PadState, initialPad, mayLand, padStep } from '../src/core/pad';
-import { seaAt, seaRoom } from '../src/core/sea';
+import { SEA, bargeMs, seaAt, seaRoom } from '../src/core/sea';
 import { wearStep } from '../src/core/wear';
 
 // A 1440 x 900 window: the pad on the button, the barge to its left near the window's foot.
@@ -95,5 +95,56 @@ describe('the pad after a landing at sea', () => {
   it('sends the barge back out and then sinks the sea', () => {
     expect(seaAt(3500, 222, 2400, null)).toMatchObject({ rise: 1, drift: 1, gone: false });
     expect(seaAt(5000 + 700 + 2400, 222, 2400, 5000)).toMatchObject({ rise: 0, drift: 0, gone: true });
+  });
+});
+
+describe('the barge that floats up', () => {
+  // the sea's widths, and touchdown from the parting: a hurried one (half the pace), the shortest way to a deck and a long one
+  const WIDTHS = [150, 222, 300], ETAS = [2300, 4600, 6960], DRIFT = 75;
+  /** The burn lights no sooner than this share of the way down (core/boosterPath: 0.3 of it, a third of the way on to 0.55). */
+  const BURN = 0.3875;
+
+  describe.each(WIDTHS)('on a sea %d px wide', (width) => {
+    const rest = width * SEA.rest;
+
+    it('is never over 60 px/s, in or out, and is in its place before the burn lights, however soon the booster is down', () => {
+      for (const eta of ETAS) {
+        const ms = bargeMs(eta, DRIFT), at = (t: number) => seaAt(t, width, ms, eta, DRIFT);
+        let prev = at(0), most = 0;
+        for (let t = 1; !prev.gone; t += 4) {
+          const s = at(t);
+          most = Math.max(most, Math.hypot(s.x - prev.x, s.y + s.drop - prev.y - prev.drop) / ((t - (prev.t * 1000)) / 1000));
+          prev = s;
+        }
+        expect(most, `eta ${eta}`).toBeLessThanOrEqual(60);
+        for (const t of [BURN * eta, (BURN * eta + eta) / 2, eta]) expect(at(t), `eta ${eta} at ${t}`).toMatchObject({ x: rest, drop: 0, fade: 1 });
+      }
+    });
+
+    it('fades in short of its place, and with the booster aboard goes a short way back and sinks, clear of the fade at the open end', () => {
+      const ms = bargeMs(4600, DRIFT), at = (t: number) => seaAt(t, width, ms, 4600, DRIFT), start = at(0);
+      expect(start.fade).toBe(0);
+      expect(rest - start.x).toBeGreaterThan(30);
+      expect(rest - start.x).toBeLessThanOrEqual(DRIFT);
+      let t = 4600, s = at(t);
+      for (; !s.gone; s = at((t += 20))) if (s.fade > 0) expect(s.x).toBeGreaterThanOrEqual(47);
+      expect(s.fade).toBe(0);
+      expect(rest - s.x).toBeGreaterThan(20);
+      expect(rest - s.x).toBeLessThan(rest - start.x);
+      // sooner gone than the barge that went back out to the open end
+      expect(t - 4600).toBeLessThan(SEA.beatMs + SEA.leaveMs);
+    });
+  });
+
+  it('drifts the whole 75 px where there is the room and the time', () => {
+    expect(222 * SEA.rest - seaAt(0, 222, bargeMs(4600, DRIFT), null, DRIFT).x).toBeCloseTo(DRIFT, 6);
+  });
+
+  it('is the barge as it was at 0: in from the open end, out to it, and the sea in the same place', () => {
+    const ms = bargeMs(4600, 0);
+    expect(ms).toBe(Math.min(SEA.driftMs, 0.6 * 4600 - SEA.driftDelayMs));
+    expect(seaAt(0, 222, ms, null)).toMatchObject({ x: -36, drop: SEA.depth, fade: 1, show: 0 });
+    expect(seaAt(450, 222, ms, null).drop).toBeCloseTo(SEA.depth / 8, 9);
+    expect(seaAt(8000 + SEA.beatMs + SEA.leaveMs, 222, ms, 8000)).toMatchObject({ x: -36, rise: 0, gone: true });
   });
 });

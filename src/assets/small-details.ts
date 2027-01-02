@@ -3,14 +3,14 @@ type Track = readonly (readonly number[])[];
 
 export function detailAt(track: Track, ms: number, column = 1, linear = false): number {
   for (let i = 1; i < track.length; ++i) {
-    const b = track[i];
-    if (ms <= b[0]) {
-      const a = track[i - 1];
-      const t = Math.max(0, (ms - a[0]) / (b[0] - a[0]));
-      return a[column] + (b[column] - a[column]) * (linear ? t : t * t * (3 - 2 * t));
+    const b = track[i]!;
+    if (ms <= b[0]!) {
+      const a = track[i - 1]!;
+      const t = Math.max(0, (ms - a[0]!) / (b[0]! - a[0]!));
+      return a[column]! + (b[column]! - a[column]!) * (linear ? t : t * t * (3 - 2 * t));
     }
   }
-  return track[track.length - 1][column];
+  return track[track.length - 1]![column]!;
 }
 
 /** Front side of the orbit, centre separation in projected planet radii.
@@ -56,7 +56,7 @@ export const tyreLoad = {
 } as const;
 
 export function tyreScaleX(ms: number, wheel: number): number {
-  return 1 + tyreLoad.weight[wheel] * detailAt(tyreLoad.track, ms);
+  return 1 + tyreLoad.weight[wheel]! * detailAt(tyreLoad.track, ms);
 }
 
 /** Ordinary attached jobs only. Same single hold as gearClock.openPauseMs.

@@ -71,13 +71,13 @@ describe('section marks: the dash', () => {
   const target = readFileSync(join(__dirname, '..', 'src', 'ScrollTarget.tsx'), 'utf8');
   it('a click goes to the place the dash was measured for, not to the heading as it is drawn', () => {
     expect(target).not.toContain('scrollIntoView');
-    expect(target).toMatch(/scrollTo\(\{ top: Math\.max\(0, mk\.at\[d\.i\] - \(parseFloat\(getComputedStyle\(docEl\)\.scrollPaddingTop\) \|\| 0\)\), behavior: 'smooth' \}\)/);
+    expect(target).toMatch(/scrollTo\(\{ top: Math\.max\(0, mk\.at\[d\.i\]! - \(parseFloat\(getComputedStyle\(docEl\)\.scrollPaddingTop\) \|\| 0\)\), behavior: 'smooth' \}\)/);
   });
 
   it('its tooltip is written whenever it differs from the heading\'s words, not only when a dash moves', () => {
     const lay = target.slice(target.indexOf('const layMarks = () => {'), target.indexOf('const onMarkClick'));
     const keyed = lay.slice(lay.indexOf('if (key !== mk.key) {'), lay.indexOf('mk.lit = -1;'));
     expect(keyed).not.toContain('.title');
-    expect(lay.slice(lay.indexOf('mk.lit = -1;'))).toMatch(/const name = markName\(mk\.dash\[k\]\.i\); if \(mk\.els\[k\]\.title !== name\) mk\.els\[k\]\.title = name;/);
+    expect(lay.slice(lay.indexOf('mk.lit = -1;'))).toMatch(/const name = markName\(mk\.dash\[k\]!\.i\); if \(mk\.els\[k\]!\.title !== name\) mk\.els\[k\]!\.title = name;/);
   });
 });

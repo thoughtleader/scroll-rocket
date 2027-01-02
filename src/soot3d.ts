@@ -10,7 +10,7 @@ function geometry() {
   const pos: number[] = [], mark: number[] = [];
   for (const { k, alpha, rows } of MARKS) {
     for (let j = 0; j + 1 < rows.length; j++) {
-      const [y0, l0, r0] = rows[j], [y1, l1, r1] = rows[j + 1];
+      const [y0, l0, r0] = rows[j]!, [y1, l1, r1] = rows[j + 1]!;
       const down = Math.max(1, Math.ceil((y1 - y0) / 0.8)), across = Math.max(2, Math.ceil(Math.max(r0 - l0, r1 - l1) * 2));
       /** A point of the strip, `v` down it and `h` across, on the hull's front (`side` 1) or back (-1). Columns are even in angle. */
       const put = (v: number, h: number, side: number) => {
@@ -22,7 +22,7 @@ function geometry() {
       };
       for (const side of [1, -1]) for (let a = 0; a < down; a++) for (let b = 0; b < across; b++) {
         const v0 = a / down, v1 = (a + 1) / down, h0 = b / across, h1 = (b + 1) / across;
-        for (const [v, h] of [[v0, h0], [v1, h0], [v1, h1], [v0, h0], [v1, h1], [v0, h1]]) put(v, h, side);
+        for (const [v, h] of [[v0, h0], [v1, h0], [v1, h1], [v0, h0], [v1, h1], [v0, h1]]) put(v!, h!, side);
       }
     }
   }
@@ -56,7 +56,7 @@ export function createSoot3D(ink: [number, number, number], uFade: { value: numb
   return {
     mesh,
     set(catches: number) { uWear.value = catches; mesh.visible = catches > 0; },
-    setInk(c: [number, number, number]) { material.uniforms.uCol.value.set(...c); },
+    setInk(c: [number, number, number]) { material.uniforms.uCol!.value.set(...c); },
     dispose() { mesh.geometry.dispose(); material.dispose(); },
   };
 }

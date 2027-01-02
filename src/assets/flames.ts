@@ -65,10 +65,10 @@ export const coolingGain = { ignition: .54, air: .86, high: .58, brake: 1, landi
 
 function sample(keys: readonly (readonly number[])[], t: number, col: number): number {
   let k = 1
-  while (k < keys.length - 1 && keys[k][0] < t) k++
-  const a = keys[k-1], b = keys[k]
-  const u = Math.max(0, Math.min(1, (t-a[0]) / (b[0]-a[0])))
-  return a[col]+(b[col]-a[col])*u*u*(3-2*u)
+  while (k < keys.length - 1 && keys[k]![0]! < t) k++
+  const a = keys[k-1]!, b = keys[k]!
+  const u = Math.max(0, Math.min(1, (t-a[0]!) / (b[0]!-a[0]!)))
+  return a[col]!+(b[col]!-a[col]!)*u*u*(3-2*u)
 }
 export function flameValue(burn: Burn, ms: number, col: 1|2|3|4|5|6|7|8): number {
   return sample(envelopes[burn],ms,col)

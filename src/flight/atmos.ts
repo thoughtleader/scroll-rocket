@@ -13,12 +13,22 @@ import { extrasOn } from '../core/extras';
 import { clamp, lerp, smooth } from '../core/math';
 import { mayLaunch } from '../core/pad';
 import { PLUME, delugeOn, plumeGap } from '../core/scene';
+import { quietTicker } from '../core/ticker';
+import { NARROW } from '../core/tune';
 import { CLOUD_SWEEP, cloudsLeft, seen, type View } from '../core/view';
 import { orGrounded } from '../grounded';
 import type { Rig } from './rig';
 
+// (kept in a file of its own, so that what needs only this does not carry the air with it)
+export { quietTicker };
+
 /** The strip, px: how far left of the pad it goes, and how far above it. */
 const LEFT = 230, UP = 470;
+/**
+ * In a window under 768 px the page's text comes close to the pad, and less of it is covered: the strip goes no farther than `left` px left of the
+ * pad, there are `few` to `many` clouds, and the smoke of the left side is thrown out `throw` times as far.
+ */
+export const TIGHT = { left: 120, few: 2, many: 3, throw: 0.6 } as const;
 /**
  * The sky: how many clouds at once, their pace across (px a second, as from the ground), and how big one is at the back of its way (where it comes
  * in, on the right) and at the front (where it leaves, on the left). Each goes one straight line, right to left and toward you, at one pace.
@@ -132,6 +142,58 @@ const THIN = { over: 1.5, most: 0.65 } as const;
  */
 export const smokeThin = (gone: number, thin: number) => 1 - Math.min(1, THIN.most * thin) * smooth(clamp(gone / THIN.over, 0, 1));
 
+/**
+ * The banks as lumps (the tune's `smokeHeads`, `k` below: 0 as they were, 1 all of it, in between part of the way; no further chance is drawn for any of it).
+ * `floor`: how high a bank puff's floor may rise past the button's left edge, px, the least and what one puff's own may add; `spread` and `fade`: once the
+ * stack has parted each puff begins to thin at a moment of its own within `spread` s and has thinned `fade` s later. The two together are `THIN.over`, so
+ * from then on the bank is as the smoke without lumps: as much of it hangs over the pad, for as long.
+ */
+const LUMPS = { floor: [5, 16], spread: 0.6, fade: 0.9, far: [100, 175], room: [820, 1000] } as const;
+/** How much room a window `cw` px wide leaves beside the pad for the far heads to go out into: none at 820 and under, all of it from 1000 up (0 to 1). */
+export const bankRoom = (cw: number) => clamp((cw - LUMPS.room[0]) / (LUMPS.room[1] - LUMPS.room[0]), 0, 1);
+/**
+ * A bank puff's floor past the button's edge: where the slope of `offEdge` would have it (`rise`, px), levelling off at a height of its own (`own`, 0 to 1),
+ * so a bank lies low out there with no straight line under it and does not climb away as one slanted club.
+ */
+export const bankFloor = (rise: number, own: number, k: number) => {
+  if (!(k > 0) || rise <= 0) return rise;
+  const most = LUMPS.floor[0] + LUMPS.floor[1] * own;
+  return lerp(rise, most * (1 - Math.exp(-rise / most)), k);
+};
+/**
+ * How fast a puff of a bank's head is thrown out, px/s, `far` 0 to 1 out along the bank: as lumps the near ones go slower and the far ones faster, so they
+ * stand apart. `open` (bankRoom): in a narrow window, where the page's text comes close to the pad, the farthest goes no faster than it did.
+ */
+export const bankThrow = (far: number, k: number, open = 1) => lerp(70, 45, k) + lerp(75, lerp(LUMPS.far[0], LUMPS.far[1], open), k) * far;
+/** How big such a puff ends, px: by how high it goes (`high`, 0 to 1) and by chance (`u`, 0 to 1). Smaller as lumps, so the tops show between them. */
+export const bankEnd = (high: number, u: number, k: number) => lerp(9, 7, k) + lerp(11, 8, k) * high + lerp(5, 4, k) * u;
+/**
+ * How much of a bank puff is left `gone` s after the parting. At `k` 0 all of them thin together (`smokeThin`); as lumps each thins at its own moment
+ * (`own`, 0 to 1), down to the same share, so the bank is uneven while it thins and then hangs on until each puff's own life ends. `thin` is the tune's
+ * `smokeThin`, as in `smokeThin`.
+ */
+export const bankLeft = (gone: number, own: number, thin: number, k: number) => {
+  const together = smokeThin(gone, thin);
+  if (!(k > 0)) return together;
+  return lerp(together, 1 - Math.min(1, THIN.most * thin) * smooth(clamp((gone - LUMPS.spread * own) / LUMPS.fade, 0, 1)), k);
+};
+
+/**
+ * The column under the flame as one trail (the tune's `smokeColumn`, `k` below: 0 as it was). `tall`: how much taller than wide a young puff is, held for
+ * `hold` s and round again `ease` s later; `size`: by what share one puff's size differs from the next one's, either way; `grow`: how much wider an older
+ * puff spreads, from `from` s over `over` s; `lean` and `scatter`: the drift it comes to, px/s, to the side the clouds go, and by how much one's differs from
+ * the next one's.
+ */
+const COLUMN = { tall: 0.5, hold: 0.5, ease: 1.5, size: 0.35, grow: 0.3, from: 0.3, over: 0.9, lean: 7, scatter: 5 } as const;
+/** A column puff's height against its width, `t` s old: stretched along the climb while it is new, round again as it slows. */
+export const columnTall = (t: number, k: number) => 1 + k * COLUMN.tall * (1 - smooth(clamp((t - COLUMN.hold) / COLUMN.ease, 0, 1)));
+/** Its size against the usual, `t` s old (`own` 0 to 1, the puff's own): more unalike, and the older, lower ones spread a little sooner. */
+export const columnSize = (own: number, t: number, k: number) => (1 + k * COLUMN.size * (2 * own - 1)) * (1 + k * COLUMN.grow * smooth(clamp((t - COLUMN.from) / COLUMN.over, 0, 1)));
+/** The sideways drift it slows to, px/s (under 0: leftward): it comes to it gently, so the lower part of the trail leans and the top stands straight. */
+export const columnDrift = (own: number, k: number) => -k * (COLUMN.lean + COLUMN.scatter * (2 * own - 1));
+/** Whether it keeps its pale top: as one trail about half do not, so they are not counted off one by one. */
+export const columnTop = (own: number, k: number) => (own < 0.5 ? 1 - k : 1);
+
 /** A puff of the landing burn: how long it lasts, ms, and how big it is at its first and at its last (times the pool's puff, 7 px across). */
 export const BURN_PUFF = { life: 750, s0: 0.8, s1: 2.3 } as const;
 /**
@@ -163,9 +225,9 @@ export const burnPuffVy = (u: number, fall: number, room: number, zK: number, k:
 /**
  * A puff of smoke, at the pad's own size. `side` is the bank it belongs to (-1 left, 1 right; 0: the column under the flame, which the channel
  * does not hold off), `out` the drift it slows to (px a second) at the rate `drag`, `lift` how fast it comes to rise (at the rate `ease`),
- * `flat` how low it lies (1: round).
+ * `flat` how low it lies (1: round). `col`: it is of the column under the flame.
  */
-type Billow = { x: number; y: number; vx: number; vy: number; r0: number; r1: number; t: number; life: number; tone: number; side: number; out: number; drag: number; lift: number; ease: number; flat: number };
+type Billow = { x: number; y: number; vx: number; vy: number; r0: number; r1: number; t: number; life: number; tone: number; side: number; out: number; drag: number; lift: number; ease: number; flat: number; col: boolean };
 /** A streak of the deluge's water: thrown out low, it falls back onto the pad and lies there as mist. `w` is half its width, `fly` the share of its life it is a streak for. */
 type Spray = { x: number; y: number; vx: number; vy: number; t: number; life: number; w: number; fly: number };
 /** `h` its height and `across` its place, as from the ground; x, y and k as seen now. */
@@ -179,29 +241,14 @@ type Bit = { x: number; y: number; r: number; a: number; ph: number; dx: number;
  */
 type Cloud = { id: number; x: number; share: number; w: number; kind: number; shape: number; near: number; deep: number; v: number; bits: Bit[]; ax: number; ay: number; k: number; ct: number; cut: number; tuft: number; tx: number };
 
-/**
- * `tick` every `ms`, with no timer at all while the tab is hidden or motion is reduced: the two events bring it back. `onMotion` hears each change
- * of the motion setting, before the timer starts or after it stops. Returns what ends it for good.
- */
-export function quietTicker(tick: () => void, ms: number, doc: Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'>, calm: Pick<MediaQueryList, 'matches' | 'addEventListener' | 'removeEventListener'>, onMotion: (reduced: boolean) => void) {
-  let timer: ReturnType<typeof setInterval> | undefined;
-  const set = () => {
-    const rest = doc.hidden || calm.matches;
-    if (rest && timer !== undefined) { clearInterval(timer); timer = undefined; }
-    else if (!rest && timer === undefined) timer = setInterval(tick, ms);
-  };
-  const motion = () => { onMotion(calm.matches); set(); };
-  doc.addEventListener('visibilitychange', set);
-  calm.addEventListener('change', motion);
-  set();
-  return () => { doc.removeEventListener('visibilitychange', set); calm.removeEventListener('change', motion); clearInterval(timer); timer = undefined; };
-}
-
 export function createAtmos(r: Rig) {
   const { ship, world, seq, geo, cnt, time } = r;
   const { layerEl } = r.els;
   let canvas: HTMLCanvasElement | null = null, g: CanvasRenderingContext2D | null = null, dpr = 1, W = 0, H = 0, left = 0, top = 0;
   let on = false, clear = 1, age = 1e9, gone = 0, owed = 0, thumps = 0, booms = 0, seenLaunch = -1e9, zoomed = 1;
+  let narrow = false, reach: number = LEFT;
+  // the liftoff whose dust has been looked at
+  let blown = NaN;
   let lx = NaN, lf = NaN, lw = NaN, drawnAt = -1e9, sky: Cloud[] = [], stale = false, swell = 0, eye = NaN, blank = true;
   let ink = [28, 27, 25], paper = [252, 251, 247], inkCss = '#1c1b19';
   let pulses: Pulse[] = [], ringsDue = false;
@@ -215,7 +262,7 @@ export function createAtmos(r: Rig) {
   let flock = false, birdX = 0, birdT = 0, birdDue = Infinity, parked = 0, wasHome = false, scare = -1, wing = 0;
   const held = new Float32Array(skyBirds.length * 3), birdPlan = createBirdPlan();
   // The smoke and the water are two fixed pools, the live ones first (`nS`, `nW` of them) and the smoke oldest first: nothing is made while it flies.
-  const smoke: Billow[] = Array.from({ length: MOST }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r0: 0, r1: 0, t: 0, life: 1, tone: 0, side: 0, out: 0, drag: 0, lift: 0, ease: 0, flat: 1 }));
+  const smoke: Billow[] = Array.from({ length: MOST }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r0: 0, r1: 0, t: 0, life: 1, tone: 0, side: 0, out: 0, drag: 0, lift: 0, ease: 0, flat: 1, col: false }));
   const spray: Spray[] = Array.from({ length: WET }, () => ({ x: 0, y: 0, vx: 0, vy: 0, t: 0, life: 1, w: 1, fly: 0.5 }));
   /** `flow`: how hard the water runs (0 to 1); `wake`: how high the stack's bells were a moment ago; `white` and `haze`: the water's two shades. */
   let nS = 0, nW = 0, flow = 0, wet = 0, wake = 0, white = -0.04, haze = 0.13, pX = 0, pY = 0;
@@ -265,7 +312,7 @@ export function createAtmos(r: Rig) {
     g.globalAlpha = Math.min(1, a); g.drawImage(of(shade), x - rx, y - ry, rx * 2, ry * 2);
   };
   /** Ink over paper at a strength, as a solid colour (under 0: whiter than the paper). */
-  const tone = (k: number, a: number) => `rgba(${ink.map((v, i) => clamp(Math.round(lerp(paper[i], v, k)), 0, 255)).join(',')},${a.toFixed(3)})`;
+  const tone = (k: number, a: number) => `rgba(${ink.map((v, i) => clamp(Math.round(lerp(paper[i]!, v, k)), 0, 255)).join(',')},${a.toFixed(3)})`;
 
   /** The host's ink and paper as the stamps were last made from them, and when they were last looked at. */
   let inkSeen = '', inkAt = 0;
@@ -276,7 +323,7 @@ export function createAtmos(r: Rig) {
     inkSeen = `${i}|${p}`;
     ink = rgb(i, ink); paper = rgb(p, paper); inkCss = tone(1, 1);
     // (water is the brightest thing here: whiter than a light page; on a dark one it is the ink's side that is bright)
-    const day = paper[0] + paper[1] + paper[2] > ink[0] + ink[1] + ink[2];
+    const day = paper[0]! + paper[1]! + paper[2]! > ink[0]! + ink[1]! + ink[2]!;
     white = day ? -0.04 : 0.84; haze = day ? 0.24 : 0.5;
     return true;
   };
@@ -301,10 +348,13 @@ export function createAtmos(r: Rig) {
       inkSeen = ''; readInk();
       puffs.clear(); firms.clear(); firmNext = EDGE.first;
     }
-    const pad = world.dims.pad, foot = geo.artY(29.56);
+    const pad = world.dims.pad, foot = geo.artY(29.56), was = narrow;
+    narrow = innerWidth < NARROW; reach = narrow ? TIGHT.left : LEFT;
+    // (a window that crosses 768 px while the sky is up gets a new sky, of as many clouds as it now holds)
+    if (on && was !== narrow) stale = true;
     lx = pad.x; lf = foot; lw = world.dims.cw;
     dpr = Math.min(2, devicePixelRatio || 1);
-    left = Math.max(0, Math.round(pad.x - LEFT)); top = Math.max(0, Math.round(foot - UP));
+    left = Math.max(0, Math.round(pad.x - reach)); top = Math.max(0, Math.round(foot - UP));
     W = world.dims.cw - left; H = Math.round(foot) - top;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     // (it shows while the rest of the layer is hidden: the sky is there when nothing flies)
@@ -314,7 +364,7 @@ export function createAtmos(r: Rig) {
   const end = () => { on = false; nS = nW = 0; flow = wet = 0; pulses = []; flock = false; jet = washOwed = 0; ship.shade.k = 0; show(false); };
 
   /** The ends of a cloud's way, across from the pad as from the ground: in from beyond the window's right edge, out past the strip's left. */
-  const way = () => ({ inn: world.dims.cw - world.dims.pad.x + 40 + SIDE, out: -(LEFT + 40 + SIDE) });
+  const way = () => ({ inn: world.dims.cw - world.dims.pad.x + 40 + SIDE, out: -(reach + 40 + SIDE) });
   /** A height for a new cloud at `x` that the others have left free. */
   const free = (x: number) => {
     let share = 0.5, best = -1;
@@ -326,18 +376,18 @@ export function createAtmos(r: Rig) {
   };
   /** A height just under a slower, farther cloud a little way ahead of `x`, for one that is to catch it up, pass in front of it and part from it; -1 where there is none to catch. */
   const under = (x: number) => {
-    for (const t of sky) if (t.kind < 2 && t.x < x - 30 && t.x > x - 220 && t.share - BAND[t.kind] < 0.06) return BAND[t.kind] - 0.015 - 0.03 * Math.random();
+    for (const t of sky) if (t.kind < 2 && t.x < x - 30 && t.x > x - 220 && t.share - BAND[t.kind]! < 0.06) return BAND[t.kind]! - 0.015 - 0.03 * Math.random();
     return -1;
   };
   /** A new cloud at `x`: its height says which kind it is; its own size, shape, pace and depth. */
   const cloud = (x: number): Cloud => {
-    const after = Math.random() < SKY.meet ? under(x) : -1, share = after < 0 ? free(x) : after, kind = cloudKind(share), { fam, big, pace, near } = KINDS[kind];
+    const after = Math.random() < SKY.meet ? under(x) : -1, share = after < 0 ? free(x) : after, kind = cloudKind(share), { fam, big, pace, near } = KINDS[kind]!;
     const w = fam.w * big * (0.85 + Math.random() * 0.4), q = w / fam.w, ph = Math.random() * 6.28;
     // (not the shape another of its kind has now, where there is one to spare)
     let shape = Math.floor(Math.random() * fam.variants.length);
     for (let i = 1; i < fam.variants.length && sky.some((c) => c.kind === kind && c.shape === shape); i++) shape = (shape + 1) % fam.variants.length;
     // (a wisp's puffs swell together, so the gaps in it stay open; the others' each in its own time)
-    const bits = fam.variants[shape].map(([bx, by, br, a], i) => ({ x: bx * q, y: by * q, r: br * q, a, ph: kind ? Math.random() * 6.28 : ph + i * 0.3, dx: 0, dy: 0, sx: 0, sy: 0, sr: 0, e: 0 }));
+    const bits = fam.variants[shape]!.map(([bx, by, br, a], i) => ({ x: bx * q, y: by * q, r: br * q, a, ph: kind ? Math.random() * 6.28 : ph + i * 0.3, dx: 0, dy: 0, sx: 0, sy: 0, sr: 0, e: 0 }));
     // (one sent after another goes at its kind's best pace, to get there)
     const v = after < 0 ? lerp(SKY.pace[0], SKY.pace[1], Math.random()) * pace : SKY.pace[1] * pace * 1.15;
     return { id: ++made, x, share, w, kind, shape, near: lerp(near[0], near[1], Math.random()), deep: (Math.random() - 0.5) * 0.24, v, bits, ax: 0, ay: 0, k: 1, ct: -1, cut: 0, tuft: 0, tx: 0 };
@@ -346,7 +396,7 @@ export function createAtmos(r: Rig) {
   const order = () => sky.sort((a, b) => a.kind - b.kind || a.near - b.near);
   /** A whole new sky, already on its way: the clouds spread over the strip, no two alike. */
   const seed = () => {
-    const { inn, out } = way(), n = SKY.few + Math.floor(Math.random() * (SKY.many - SKY.few + 1));
+    const { inn, out } = way(), few = narrow ? TIGHT.few : SKY.few, many = narrow ? TIGHT.many : SKY.many, n = few + Math.floor(Math.random() * (many - few + 1));
     sky = []; flock = false;
     for (let i = 0; i < n; i++) sky.push(cloud(lerp(out, inn, (i + 0.15 + Math.random() * 0.7) / n)));
     order();
@@ -357,8 +407,9 @@ export function createAtmos(r: Rig) {
   /** A new puff of smoke, if there is room for one. Left to itself (the column under the flame) it only slows; a bank's is thrown out, slows to a drift and rises. */
   const billow = (x: number, y: number, vx: number, vy: number, r0: number, r1: number, life: number, side = 0, out = 0, drag = 0.95, lift = 0, ease = 0.35, flat = 1, tone = 0.1 + Math.random() * 0.17) => {
     if (nS >= MOST) return;
-    const b = smoke[nS++];
-    b.x = x; b.y = y; b.vx = vx; b.vy = vy; b.r0 = r0; b.r1 = r1; b.t = 0; b.life = life; b.tone = tone; b.side = side; b.out = out; b.drag = drag; b.lift = lift; b.ease = ease; b.flat = flat;
+    const b = smoke[nS++]!;
+    b.x = x; b.y = y; b.vx = vx; b.vy = vy; b.r0 = r0; b.r1 = r1; b.t = 0; b.life = life; b.tone = tone; b.side = side; b.out = out; b.drag = drag; b.lift = lift; b.ease = ease; b.flat = flat; b.col = false;
+    return b;
   };
   /** How hard a pulse pushes a point outward now, px (into `pX`, `pY`): only as its front goes by. */
   const push = (x: number, y: number) => {
@@ -386,7 +437,7 @@ export function createAtmos(r: Rig) {
     if (curl > 0.01) for (let side = -1; side <= 1; side += 2) {
       const dx = SPLIT.part * cloudTravel(side as -1 | 1, c.w, c.cut) * gap, d = (c.w / 38) * (side * c.cut > 0 ? 0.81 : 1);
       for (let i = 0; i < cloudSplit.lip.length; i++) {
-        const p = cloudSplit.lip[i], r = p[2] * d * (0.5 + 0.5 * curl) * c.k, x = c.ax + (c.cut + dx - side * p[0] * d * curl) * c.k, y = c.ay + p[1] * d * curl * c.k;
+        const p = cloudSplit.lip[i]!, r = p[2] * d * (0.5 + 0.5 * curl) * c.k, x = c.ax + (c.cut + dx - side * p[0] * d * curl) * c.k, y = c.ay + p[1] * d * curl * c.k;
         daub(pass, a * p[3] * curl * edgeFade(x - left, r * 1.7, FADE.left) * rim(x, r), 0, x, y, r);
       }
     }
@@ -433,6 +484,12 @@ export function createAtmos(r: Rig) {
   const frame = (dt: number) => {
     drawnAt = performance.now();
     const launched = ship.phase === 'chase' && seq.s.booster && ship.launchT > -1e8;
+    // (in a narrow window what a liftoff blows off the pad, flight/particles, goes out `throw` times as far, as the smoke does: it is taken up here
+    // before it is first drawn, so none of it jumps)
+    if (ship.launchT !== blown) {
+      blown = ship.launchT;
+      if (innerWidth < NARROW) for (const p of r.fx.puffs) if (p.live && !p.vap && p.t0 === blown) p.vx *= TIGHT.throw;
+    }
     if (launched && ship.launchT !== seenLaunch) { seenLaunch = ship.launchT; age = 0; gone = 0; owed = 0; thumps = booms = 0; wake = 0; heads(); if (flock) scare = 0; }
     if (!seq.s.booster || seq.s.mode !== 'fly' || world.tune.atmos <= 0 || !world.dims.pad.ok || r.openRef.current) { if (on) end(); return; }
     if (!canvas || Math.abs(world.dims.pad.x - lx) > 0.5 || Math.abs(geo.artY(29.56) - lf) > 0.5 || world.dims.cw !== lw) layout();
@@ -443,6 +500,8 @@ export function createAtmos(r: Rig) {
     gone = seq.s.stacked ? 0 : gone + dt;
     if (canvas && zoomed !== world.zoom) { zoomed = world.zoom; canvas.style.transformOrigin = `${(world.dims.pad.x - left).toFixed(1)}px ${(geo.artY(29.56) - top).toFixed(1)}px`; canvas.style.scale = zoomed === 1 ? '' : zoomed.toFixed(4); }
     const k = world.tune.atmos, pad = world.dims.pad, foot = geo.artY(29.56), home = ship.phase === 'pad', stacked = seq.s.stacked && ship.phase === 'chase';
+    // (how far the banks are lumps and the column one trail: 0 both as they were)
+    const lumps = world.tune.smokeHeads, trail = world.tune.smokeColumn;
     // (the smoke's own stamps are for one strength of its edge: at another they are made again)
     const firmer = world.tune.smokeEdge;
     if (firmer !== firmAt) { firmAt = firmer; firmStops = smokeStops(firmer); firms.clear(); firmNext = EDGE.first; }
@@ -463,7 +522,7 @@ export function createAtmos(r: Rig) {
       while (wet >= 1) {
         wet -= 1;
         if (nW >= WET) continue;
-        const s = spray[nW++], side = Math.random() < 0.5 ? -1 : 1, u = Math.random(), v = (80 + 90 * Math.random()) * (1 + 0.4 * hot) * reach, tilt = (0.06 + 0.75 * u * u) * (1 - 0.45 * hot);
+        const s = spray[nW++]!, side = Math.random() < 0.5 ? -1 : 1, u = Math.random(), v = (80 + 90 * Math.random()) * (1 + 0.4 * hot) * reach, tilt = (0.06 + 0.75 * u * u) * (1 - 0.45 * hot);
         s.x = pad.x + side * (2 + 3 * Math.random()); s.y = foot - 1 - 3 * Math.random(); s.vx = side * v * Math.cos(tilt); s.vy = -v * Math.sin(tilt);
         s.t = 0; s.life = 0.5 + 0.4 * Math.random(); s.w = 1.4 + 1.2 * Math.random(); s.fly = lerp(0.55, 0.3, hot);
       }
@@ -474,22 +533,27 @@ export function createAtmos(r: Rig) {
     if (stacked && up < 150) {
       const n = geo.nozzle(2), low = clamp(1 - (up / f - 24) / 60, 0, 1), full = smooth(clamp((age - 0.1) / 0.6, 0, 1)), steam = flow * Math.min(1, world.tune.deluge);
       // (a pad close to the window's edge has little room on that side: less goes that way, not as far, in smaller heads)
-      const tight = clamp((world.dims.cw - pad.x) / 90, 0.5, 1);
+      const tight = clamp((world.dims.cw - pad.x) / 90, 0.5, 1), near = narrow ? TIGHT.throw : 1;
       owed += dt * k * (low > 0 ? 34 + 60 * full : 26);
       while (owed >= 1) {
         owed -= 1;
-        const side = Math.random() < (tight < 1 ? 0.6 : 0.5) ? -1 : 1, room = side > 0 ? tight : 1;
+        const side = Math.random() < (tight < 1 ? 0.6 : 0.5) ? -1 : 1, room = side > 0 ? tight : near;
         if (Math.random() >= low) {
           if (up / f > 26 && Math.random() < 0.3) billow(pad.x + PLUME.mid + side * (plumeGap(12) + 9 + 14 * Math.random()), foot - 4 - 10 * Math.random(), -side * (10 + 12 * Math.random()), 0, 5, 11 + 6 * Math.random(), 4.5 + 2.5 * Math.random(), side, 0, 1.2, 3 + 5 * Math.random(), 1.2, 0.75, 0.05 + 0.06 * Math.random());
-          else billow(pad.x + (n.x - axis) / f + (Math.random() - 0.5) * 7, foot + (n.y - base) / f + 5 + Math.random() * 9, (Math.random() - 0.5) * 16, 6 + Math.random() * 12, 2.5, 8 + Math.random() * 6, 1.5 + Math.random() * 1.1);
+          else {
+            const b = billow(pad.x + (n.x - axis) / f + (Math.random() - 0.5) * 7, foot + (n.y - base) / f + 5 + Math.random() * 9, (Math.random() - 0.5) * 16, 6 + Math.random() * 12, 2.5, 8 + Math.random() * 6, 1.5 + Math.random() * 1.1);
+            if (b) { b.col = true; if (trail > 0) b.out = columnDrift(puffOwn(b.life, b.tone, 5), trail); }
+          }
         } else if (Math.random() < lerp(0.8, 0.3, full)) {
           billow(pad.x + side * (3 + 4 * Math.random()), foot - 1.5 - 2.5 * Math.random(), side * (130 + 100 * Math.random()) * room, -6 * Math.random(), 2.5, 6 + 4 * Math.random(), 0.8 + 0.7 * Math.random(), side, side * (6 + 8 * Math.random()), 2.8, 2 + 5 * Math.random(), 1.2, 0.5, lerp(0.14, 0.03, steam) + 0.05 * Math.random());
         } else {
           // most of it goes to one head or another of its bank, the rest anywhere between them
           const at = Math.random() < 0.75 ? (side > 0 ? HEADS : 0) + Math.floor(Math.random() * HEADS) : -1;
-          const far = at < 0 ? Math.random() : clamp(headFar[at] + (Math.random() - 0.5) * 0.16, 0, 1), high = at < 0 ? Math.random() * 0.7 : headHigh[at] * (0.5 + 0.5 * Math.random());
-          // (the first of it is smaller and stays lower: the banks build as the engines come up)
-          billow(pad.x + side * (4 + 5 * Math.random()), foot - 2 - 4 * Math.random(), side * (70 + 75 * far) * room, -(2 + 8 * Math.random()), 4, (9 + 11 * high + 5 * Math.random()) * lerp(0.75, 1, full) * lerp(1, room, 0.7), 3.4 + 2.6 * Math.random(), side, side * (2 + 4 * Math.random() + 3 * high), 2.3, (8 + 38 * high) * lerp(0.6, 1, full), 1.2, 1, 0.1 + 0.11 * Math.random() + 0.07 * far);
+          const far = at < 0 ? Math.random() : clamp(headFar[at]! + (Math.random() - 0.5) * 0.16, 0, 1), high = at < 0 ? Math.random() * 0.7 : headHigh[at]! * (0.5 + 0.5 * Math.random());
+          // (the first of it is smaller and stays lower: the banks build as the engines come up. The tower stands in the right bank, which has
+          // the window's edge close beyond it: there a head is thrown and grows as it did, so the tower is as covered as ever)
+          const spaced = side < 0 ? lumps : 0;
+          billow(pad.x + side * (4 + 5 * Math.random()), foot - 2 - 4 * Math.random(), side * bankThrow(far, spaced, bankRoom(world.dims.cw)) * room, -(2 + 8 * Math.random()), 4, bankEnd(high, Math.random(), spaced) * lerp(0.75, 1, full) * lerp(1, room, 0.7), 3.4 + 2.6 * Math.random(), side, side * (2 + 4 * Math.random() + 3 * high), 2.3, (8 + 38 * high) * lerp(0.6, 1, full), 1.2, 1, 0.1 + 0.11 * Math.random() + 0.07 * far);
         }
       }
     } else owed = 0;
@@ -505,11 +569,11 @@ export function createAtmos(r: Rig) {
       while (washOwed >= 1) {
         washOwed -= 1;
         const side = Math.random() < (tight < 1 ? 0.62 : 0.5) ? -1 : 1;
-        billow(pad.x + side * (2 + 4 * Math.random()), foot - 1.5 - 2 * Math.random(), side * (55 + 75 * Math.random()) * (side > 0 ? tight : 1), -4 * Math.random(), 2, 4.5 + 3 * Math.random(), 0.55 + 0.4 * Math.random(), 0, side * (4 + 5 * Math.random()), 2.6, 1.5 + 3 * Math.random(), 1.2, 0.5, 0.04 + 0.05 * Math.random());
+        billow(pad.x + side * (2 + 4 * Math.random()), foot - 1.5 - 2 * Math.random(), side * (55 + 75 * Math.random()) * (side > 0 ? tight : narrow ? TIGHT.throw : 1), -4 * Math.random(), 2, 4.5 + 3 * Math.random(), 0.55 + 0.4 * Math.random(), 0, side * (4 + 5 * Math.random()), 2.6, 1.5 + 3 * Math.random(), 1.2, 0.5, 0.04 + 0.05 * Math.random());
       }
     } else washOwed = 0;
-    while (stacked && thumps < THUMPS.length && age > THUMPS[thumps]) { thumps++; pulses.push({ across: 0, h: 4, k: 1, x: pad.x, y: foot - 4, t: 0, flat: 0.85, max: 330, life: 1.5, a: 0.9 }); }
-    while (stacked && booms < BOOMS.length && rise > BOOMS[booms]) { booms++; pulses.push({ across: ship.x - pad.x, h: (foot - ship.y - 12) / f, k: 1, x: ship.x, y: ship.y + 12, t: 0, flat: 0.6, max: 130, life: 1, a: 1 }); }
+    while (stacked && thumps < THUMPS.length && age > THUMPS[thumps]!) { thumps++; pulses.push({ across: 0, h: 4, k: 1, x: pad.x, y: foot - 4, t: 0, flat: 0.85, max: 330, life: 1.5, a: 0.9 }); }
+    while (stacked && booms < BOOMS.length && rise > BOOMS[booms]!) { booms++; pulses.push({ across: ship.x - pad.x, h: (foot - ship.y - 12) / f, k: 1, x: ship.x, y: ship.y + 12, t: 0, flat: 0.6, max: 130, life: 1, a: 1 }); }
     for (const p of pulses) {
       const at = p.h > 10 ? seen(view, p.across, p.h) : { across: go.x, height: p.h * f - go.y, k: f };
       p.t += dt; p.x = pad.x + at.across; p.y = foot - at.height; p.k = at.k;
@@ -521,7 +585,7 @@ export function createAtmos(r: Rig) {
     const { inn, out } = way();
     let born = false;
     for (let i = 0; i < sky.length; i++) {
-      const c = sky[i];
+      const c = sky[i]!;
       c.x -= c.v * lerp(0.8, 1.25, along(c, inn, out)) * dt;
       if (c.x < out) { sky[i] = cloud(inn + Math.random() * 50); born = true; }
     }
@@ -567,7 +631,7 @@ export function createAtmos(r: Rig) {
         if (upright) {
           const off = Math.abs(ship.x - c.ax) / (0.58 * c.w * c.k), at = (ship.y - c.ay) / unit;
           if (off < 1 && Math.abs(at) < 24) {
-            const d = smooth(1 - Math.abs(at) / 24) * smooth(clamp((1 - off) / 0.4, 0, 1)) * thin * KINDS[c.kind].dark;
+            const d = smooth(1 - Math.abs(at) / 24) * smooth(clamp((1 - off) / 0.4, 0, 1)) * thin * KINDS[c.kind]!.dark;
             if (d > dark) { dark = d; ship.shade.y = at; }
           }
         }
@@ -613,11 +677,11 @@ export function createAtmos(r: Rig) {
     const cool = Math.exp(-dt * 0.22), give = 1 - Math.exp(-dt / 0.12), mid = pad.x + PLUME.mid;
     let kept = 0;
     for (let i = 0; i < nS; i++) {
-      const b = smoke[i];
+      const b = smoke[i]!;
       b.t += dt;
       if (b.t >= b.life) continue;
       b.vx += (b.out - b.vx) * (1 - Math.exp(-dt * b.drag)); b.vy += (-b.lift - b.vy) * (1 - Math.exp(-dt * b.ease)); b.lift *= cool; b.x += b.vx * dt; b.y += b.vy * dt;
-      if (kept !== i) { smoke[i] = smoke[kept]; smoke[kept] = b; }
+      if (kept !== i) { smoke[i] = smoke[kept]!; smoke[kept] = b; }
       kept++;
     }
     nS = kept;
@@ -626,32 +690,41 @@ export function createAtmos(r: Rig) {
     // (with an edge to it, each puff's shade is stamped firm, and its pale top is its own, in size, in place, or not there)
     // (what the stack has left behind thins; a puff made since it parted, a landing's vapour, is not of it)
     const thinned = smokeThin(gone, world.tune.smokeThin);
+    // (the strip's left edge, by a name the puffs' own `left` does not hide)
+    const strip = left;
     for (let i = 0; i < nS; i++) {
-      const b = smoke[i], q = b.t / b.life, Rp = lerp(b.r0, b.r1, 1 - (1 - Math.min(1, b.t / (b.side ? 0.5 + b.r1 * 0.07 : 0.9))) ** 3) * (1 + 0.06 * b.t), R = Rp * f;
+      const b = smoke[i]!, q = b.t / b.life, Rp = lerp(b.r0, b.r1, 1 - (1 - Math.min(1, b.t / (b.side ? 0.5 + b.r1 * 0.07 : 0.9))) ** 3) * (1 + 0.06 * b.t), R = Rp * f;
       if (b.side) {
         const edge = mid + b.side * (plumeGap(Math.max(foot - b.y, Rp * 1.3 * b.flat), wake) + Rp * 1.05);
         if ((b.x - edge) * b.side < 0) b.x += (edge - b.x) * give;
       }
       push(axis + (b.x - pad.x) * f, base + (b.y - foot) * f);
-      // (it stands on the button; left of the button's edge its floor rises away: offEdge)
-      const x = axis + (b.x - pad.x) * f + pX, ry = R * 1.3 * b.flat, y = Math.min(base + (b.y - foot) * f + pY, foot - ry - offEdge(brink - x, ry)), a = Math.min(1, b.t / 0.12) * (1 - q) ** 1.1 * (b.t >= gone ? thinned : 1);
+      // (a puff of the column is a size of its own and, new, stretched along the climb: all of it 1 for every other puff and with the column as it was)
+      const own = b.col && trail > 0, wide = own ? columnSize(puffOwn(b.life, b.tone, 6), b.t, trail) : 1, tall = own ? columnTall(b.t, trail) : 1, Rw = R * wide, bank = b.side && lumps > 0;
+      // (it stands on the button; left of the button's edge its floor rises away: offEdge, and a bank of lumps levels off low out there)
+      const x = axis + (b.x - pad.x) * f + pX, ry = Rw * 1.3 * b.flat * tall, rise = offEdge(brink - x, ry);
+      const y = Math.min(base + (b.y - foot) * f + pY, foot - ry - (bank ? bankFloor(rise, puffOwn(b.life, b.tone, 3), lumps) : rise));
+      const left = b.t < gone ? 1 : bank ? bankLeft(gone, puffOwn(b.life, b.tone, 4), world.tune.smokeThin, lumps) : thinned;
+      // (in a narrow window a puff is gone by the time its own edge reaches the strip's left, so the strip never cuts it straight)
+      const a = Math.min(1, b.t / 0.12) * (1 - q) ** 1.1 * left * (narrow ? edgeFade(x - strip, Rw * 1.3, FADE.left) : 1);
       const lit = glow * clamp(1 - Math.hypot(b.x - pad.x, foot - b.y - bells) / 60, 0, 1), to = b.side || (b.x < pad.x ? -1 : 1);
-      let topR = R * 0.86, topOff = 1, topA = 0.76 * a;
+      let topR = Rw * 0.86, topOff = 1, topA = 0.76 * a;
       if (firmer > 0) { topR *= topVary(puffOwn(b.life, b.tone, 0), firmer); topOff = topVary(puffOwn(b.life, b.tone, 1), firmer); topA *= topLeft(puffOwn(b.life, b.tone, 2), firmer); }
-      stamp(b.tone + 0.22 - 0.13 * lit, 0.8 * a, x, y, R * 1.3, R * 1.3 * b.flat, firm);
-      stamp(b.tone * 0.5 * (1 - 0.6 * lit), topA, x + R * lerp(-0.26, -0.24 * to, lit) * topOff, y - R * lerp(0.36, 0.14, lit) * b.flat * topOff, topR, topR * b.flat);
+      if (own) topA *= columnTop(puffOwn(b.life, b.tone, 7), trail);
+      stamp(b.tone + 0.22 - 0.13 * lit, 0.8 * a, x, y, Rw * 1.3, ry, firm);
+      stamp(b.tone * 0.5 * (1 - 0.6 * lit), topA, x + Rw * lerp(-0.26, -0.24 * to, lit) * topOff, y - Rw * lerp(0.36, 0.14, lit) * b.flat * topOff * tall, topR, topR * b.flat * tall);
     }
     // the water over it: each streak along its own way, long and thin while it flies, a low round of mist once it has slowed
     if (nW) {
       const air = Math.exp(-dt * 2.2), ground = Math.exp(-dt * 4);
       kept = 0;
       for (let i = 0; i < nW; i++) {
-        const s = spray[i];
+        const s = spray[i]!;
         s.t += dt;
         if (s.t >= s.life) continue;
         if (s.y < foot - 1 || s.vy < 0) { s.vx *= air; s.vy += 260 * dt; s.x += s.vx * dt; s.y = Math.min(foot - 1, s.y + s.vy * dt); if (s.y >= foot - 1) s.vy = 0; }
         else { s.vx *= ground; s.x += s.vx * dt; }
-        if (kept !== i) { spray[i] = spray[kept]; spray[kept] = s; }
+        if (kept !== i) { spray[i] = spray[kept]!; spray[kept] = s; }
         kept++;
         const q = s.t / s.life, v = Math.hypot(s.vx, s.vy) || 1, fly = 1 - smooth(clamp(q / s.fly, 0, 1)), mist = 3.5 + 8 * q;
         const len = lerp(mist, 3 + v * 0.06, fly) * f, wid = lerp(mist * 0.62, s.w, fly) * f, x = axis + (s.x - pad.x) * f, past = brink - x;
@@ -689,15 +762,15 @@ export function createAtmos(r: Rig) {
       // (drawn `--rocket-bird-size` times the pack's size: at its own, a bird is twelve px from wing tip to wing tip and is not noticed)
       const big = world.tune.birdSize;
       for (let i = 0; i < skyBirds.length; i++) {
-        const bird = skyBirds[i], since = scare < 0 ? -1 : scare * 1000 - bird.delayMs, h = i * 3;
+        const bird = skyBirds[i]!, since = scare < 0 ? -1 : scare * 1000 - bird.delayMs, h = i * 3;
         let x = birdX + bird.dx, y = foot - bird.height + Math.sin(birdT * 0.9 + i * 2) * 1.4, beat = birdBeat(bird, birdT * 1000), bank = 0, size = big, a: number = bird.opacity, turn = 1;
         if (since >= 0) {
           if (held[h] !== held[h]) { held[h] = beat; held[h + 1] = x; held[h + 2] = y; }
           let j = 1;
-          while (j < birdEscape.length - 1 && birdEscape[j][0] < since) j++;
-          const e0 = birdEscape[j - 1], e1 = birdEscape[j], u = clamp((since - e0[0]) / (e1[0] - e0[0]), 0, 1);
-          turn = held[h + 1] > pad.x + BIRDS.turn ? -1 : 1; beat = held[h];
-          x = held[h + 1] + turn * lerp(e0[1], e1[1], u); y = held[h + 2] + lerp(e0[2], e1[2], u); bank = lerp(e0[3], e1[3], u); size = big * lerp(e0[4], e1[4], u); a *= lerp(e0[5], e1[5], u);
+          while (j < birdEscape.length - 1 && birdEscape[j]![0] < since) j++;
+          const e0 = birdEscape[j - 1]!, e1 = birdEscape[j]!, u = clamp((since - e0[0]) / (e1[0] - e0[0]), 0, 1);
+          turn = held[h + 1]! > pad.x + BIRDS.turn ? -1 : 1; beat = held[h]!;
+          x = held[h + 1]! + turn * lerp(e0[1], e1[1], u); y = held[h + 2]! + lerp(e0[2], e1[2], u); bank = lerp(e0[3], e1[3], u); size = big * lerp(e0[4], e1[4], u); a *= lerp(e0[5], e1[5], u);
           if (u >= 1) { gone++; continue; }
         } else if (x + 7 < left) { gone++; continue; }
         g.globalAlpha = a * edgeFade(x - left, 6, FADE.left) * Math.min(1, k);

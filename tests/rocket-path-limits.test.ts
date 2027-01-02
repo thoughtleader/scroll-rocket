@@ -136,7 +136,7 @@ describe('the ship\'s limits on its way: speed, nose and no step', () => {
   /** Called home `t` s after liftoff, in the climb and on the first lap: from the frame after the call until a second and a half into the way down. */
   function calls(tune: Tune) {
     const out = { top: 0, turn: 0 };
-    for (const sight of [{}, { cy: 560, r: 74 }]) for (const t of [3.6, 4.4, 5.2, 6, 6.8, 7.6]) {
+    for (const sight of [{}, { cy: 560, r: 74 }]) for (const t of [3.6, 4.4, 4.5, 5, 5.2, 6, 6.8, 7.6]) {
       const g = flight({ ...sight, tune }); g.run(t); const at = g.rows.length;
       g.call(8.4); g.until(() => g.isLand(), 30); g.run(1.5);
       const all = seen(g, at + 1);
@@ -176,7 +176,7 @@ describe('the ship\'s limits on its way: speed, nose and no step', () => {
 
   it('the sideways push comes on gently after the parting: well under 20 px/s a frame, even in a frame of five steps', () => {
     for (const sight of [{}, { cy: 760, r: 80 }, { cy: 560, r: 74 }]) {
-      const now = climb(sight, {}), old = climb(sight, { pushEase: 0 });
+      const now = climb(sight, {}), old = climb(sight, { pushEase: 0, wideArc: 0 });
       // (a frame that takes five physics steps changes it by a quarter more than one of four)
       expect(now.early * 1.25).toBeLessThan(20);
       expect(old.early).toBeGreaterThan(18);
@@ -214,4 +214,66 @@ describe('the ship\'s limits on its way: speed, nose and no step', () => {
     const usual = longest(140);
     for (const lowArch of [1, 10, 60, 100]) expect(longest(lowArch)).toBeLessThan(usual + 0.5);
   }, 60000);
+});
+
+/** Places the demo can put the planet in a window `vh` high: every height down the page, small to large. */
+const places = (vh: number): Sight[] => [46, 60, 78, 95, 110].flatMap((r) => Array.from({ length: Math.round((vh - 360) / 15) }, (_, k) => ({ vh, cw: vh > 1200 ? 2560 : vh > 900 ? 1920 : 1440, cy: 130 + 15 * k, r })));
+/** The page at its end (the planet low) in windows of three heights. */
+const PAGE_END: Sight[] = [{}, { vh: 1080, cw: 1920, cy: 840, r: 78 }, { vh: 1440, cw: 2560, cy: 1200, r: 78 }];
+
+/** The climb from the booster into orbit: its slowest once clear of the parting, and what is seen of it (seen). */
+function up(sight: Sight, tune: Tune = {}) {
+  const g = flight({ ...sight, tune }); g.until(() => g.ship.orbit.on, 30); const join = g.rows.length; g.run(0.4);
+  let slow = Number.POSITIVE_INFINITY;
+  for (let i = 1; i < join - 1; i++) if (g.rows[i].s >= 4.3) slow = Math.min(slow, Math.hypot(g.rows[i].x - g.rows[i - 1].x, g.rows[i].y - g.rows[i - 1].y) / F);
+  return { slow, ...seen(g, Math.round(4 / F) + 2) };
+}
+
+describe('the way up in a tall window (--rocket-top-most)', () => {
+  it('stalls nowhere: no climb falls under half the speed it parted at, within the top speed, the nose limit and no step', () => {
+    const out = { slow: Number.POSITIVE_INFINITY, top: 0, step: 0, turn: 0 };
+    for (const sight of [1080, 1200, 1300, 1440].flatMap(places)) {
+      const u = up(sight);
+      out.slow = Math.min(out.slow, u.slow); out.top = Math.max(out.top, u.top); out.step = Math.max(out.step, u.step); out.turn = Math.max(out.turn, u.turn);
+    }
+    expect(out.slow).toBeGreaterThan(84);
+    expect(out.top).toBeLessThan(1.256);
+    expect(out.step).toBeLessThanOrEqual(20);
+    expect(out.turn).toBeLessThanOrEqual(DEORBIT.turn + 2);
+    // (with no limit on the top it went to the top of the window and all but stopped there)
+    expect(up(PAGE_END[1], { topMost: 0, wideArc: 0 }).slow).toBeLessThan(50);
+  }, 120000);
+
+  it('leaves every flight in a window up to 900 high as it was, bit for bit: its path all the way, and its nose too from 1.2 s after the parting', () => {
+    const path = (sight: Sight, tune: Tune) => { const g = flight({ ...sight, tune }); g.until(() => g.ship.orbit.on, 30); g.run(1.5); return g.rows.map((q) => [q.x, q.y, q.vx, q.vy, q.s >= 5.2 - 1e-6 ? q.ang : 0]); };
+    for (const sight of [...SIGHTS.slice(0, 2), ...places(720), ...places(900)]) expect(path(sight, {}), JSON.stringify(sight)).toEqual(path(sight, { topMost: 0, leanMost: 0 }));
+  }, 120000);
+});
+
+describe('the lean right after the parting (--rocket-lean-most)', () => {
+  /** The nose from the parting on: the most it leans away from the planet in 1.2 s, its quickest swing and the most that changes in a frame. */
+  function nose(sight: Sight, tune: Tune) {
+    const g = flight({ ...sight, tune }); g.until(() => g.ship.orbit.on, 30); g.run(1);
+    const out = { peak: 0, turn: 0, jolt: 0, rows: g.rows };
+    for (let i = Math.round(4 / F) + 2; i < g.rows.length && g.rows[i].s < 5.4; i++) {
+      const was = wrap(g.rows[i - 1].ang - g.rows[i - 2].ang) / F, now = wrap(g.rows[i].ang - g.rows[i - 1].ang) / F;
+      if (g.rows[i].s <= 5.2) out.peak = Math.max(out.peak, -g.rows[i].ang);
+      out.turn = Math.max(out.turn, Math.abs(now)); out.jolt = Math.max(out.jolt, Math.abs(now - was));
+    }
+    return out;
+  }
+
+  it('is held near the limit on the rising part, handed back with no step, and from 1.2 s on the flight is the one it was', () => {
+    for (const sight of PAGE_END) {
+      // (with the wide way to a low planet off, --rocket-wide-arc: it leans no more than 37 deg here even unheld, and holds a limit of its own)
+      const held = nose(sight, { wideArc: 0 }), free = nose(sight, { leanMost: 0, wideArc: 0 });
+      expect(held.peak).toBeGreaterThan(42);
+      expect(held.peak).toBeLessThan(45);
+      expect(free.peak).toBeGreaterThan(54);
+      expect(held.turn).toBeLessThanOrEqual(DEORBIT.turn + 2);
+      expect(held.jolt).toBeLessThanOrEqual(free.jolt + 5);
+      const from = (q: Row) => q.s >= 5.2 - 1e-6;
+      expect(held.rows.filter(from)).toEqual(free.rows.filter(from));
+    }
+  });
 });

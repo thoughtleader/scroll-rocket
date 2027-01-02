@@ -268,13 +268,13 @@ const IGN_WID = flameValue('ignition', IGNITE_MS, 2), IGN_CORE = flameValue('ign
 // The catch: the host already grows the plume as its engines come up, so of the first light's lengths only the falls back are taken, each
 // as its share of the line between the catches either side of it. Times in ms, from the same keys.
 const IG = envelopes.ignition;
-const fallBack = (k: number) => IG[k][1] / mixn(IG[k - 1][1], IG[k + 1][1], (IG[k][0] - IG[k - 1][0]) / (IG[k + 1][0] - IG[k - 1][0]));
+const fallBack = (k: number) => IG[k]![1] / mixn(IG[k - 1]![1], IG[k + 1]![1], (IG[k]![0] - IG[k - 1]![0]) / (IG[k + 1]![0] - IG[k - 1]![0]));
 const CATCH: readonly (readonly [number, number])[] = [[0, 0], [IG[1][0], 1], [IG[2][0], fallBack(2)], [IG[3][0], 1], [IG[4][0], fallBack(4)], [IG[5][0], 1]];
 /** How much of its length a first light has `ms` after it: lit, back to about a third, lit again, back to two thirds, and held. */
 export function catchAt(ms: number) {
   let k = 1;
-  while (k < CATCH.length - 1 && CATCH[k][0] < ms) k++;
-  const a = CATCH[k - 1], b = CATCH[k];
+  while (k < CATCH.length - 1 && CATCH[k]![0] < ms) k++;
+  const a = CATCH[k - 1]!, b = CATCH[k]!;
   return mixn(a[1], b[1], ease((ms - a[0]) / (b[0] - a[0])));
 }
 /** The braking burn's edge is out after this long, ms, and a landing burn has narrowed after this long. */
@@ -505,10 +505,10 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
     glow,
     setPalette(p) {
       accent = p.accent;
-      outerMat.uniforms.uA.value.set(...p.accent); outerMat.uniforms.uB.value.set(...mix3(p.accent, p.paper, 0.55)); outerMat.uniforms.uPaper.value.set(...p.paper);
-      coreMat.uniforms.uA.value.set(...p.core); coreMat.uniforms.uB.value.set(...mix3(p.accent, p.paper, DEEP)); coreMat.uniforms.uPaper.value.set(...p.paper);
-      puffMat.uniforms.uHot.value.set(...mix3(p.accent, p.paper, 0.25)); puffMat.uniforms.uSoot.value.set(...mix3(p.ink, p.paper, 0.78));
-      puffMat.uniforms.uRcs.value.set(...mix3(p.paper, p.ink, 0.2)); puffMat.uniforms.uPaper.value.set(...p.paper);
+      outerMat.uniforms.uA!.value.set(...p.accent); outerMat.uniforms.uB!.value.set(...mix3(p.accent, p.paper, 0.55)); outerMat.uniforms.uPaper!.value.set(...p.paper);
+      coreMat.uniforms.uA!.value.set(...p.core); coreMat.uniforms.uB!.value.set(...mix3(p.accent, p.paper, DEEP)); coreMat.uniforms.uPaper!.value.set(...p.paper);
+      puffMat.uniforms.uHot!.value.set(...mix3(p.accent, p.paper, 0.25)); puffMat.uniforms.uSoot!.value.set(...mix3(p.ink, p.paper, 0.78));
+      puffMat.uniforms.uRcs!.value.set(...mix3(p.paper, p.ink, 0.2)); puffMat.uniforms.uPaper!.value.set(...p.paper);
     },
     update(f, o) {
       if (o.t !== upT) step(f, o);
@@ -528,40 +528,40 @@ export function createFlame3D(pal: Palette, lips: readonly Lip[] = [[0, 0, FLAME
       const time = still ? 0 : o.t * (f.flick > 0 ? f.flick : 1);
       group.position.y = o.base;
       const u = outerMat.uniforms, c = coreMat.uniforms, Ro = R * lk.edge, Rc = R * lk.coreR * Math.pow(cr, 0.6);
-      u.uR.value = Ro; c.uR.value = Rc;
-      u.uL.value = L; c.uL.value = L * clamp(f.core * lk.coreLen, 0.15, 0.97);
+      u.uR!.value = Ro; c.uR!.value = Rc;
+      u.uL!.value = L; c.uL!.value = L * clamp(f.core * lk.coreLen, 0.15, 0.97);
       wholeLook(o.noz !== undefined, w, flameWhole.close, flameWhole.bell, looks.flame, whole);
-      c.uClose.value = whole.close; c.uReach.value = c.uL.value / L;
-      u.uOpacity.value = clamp(o.opacity * (0.55 + 0.35 * clamp(f.th, 0, 1.25)) * (0.55 + 0.45 * f.e + 0.2), 0, 1.2) * lk.outer * (1 - closeTrim * whole.close);
-      c.uOpacity.value = clamp(o.opacity * (0.55 + 0.45 * clamp(f.th, 0, 1.25)), 0, 1.2) * lk.inner;
+      c.uClose!.value = whole.close; c.uReach!.value = c.uL!.value / L;
+      u.uOpacity!.value = clamp(o.opacity * (0.55 + 0.35 * clamp(f.th, 0, 1.25)) * (0.55 + 0.45 * f.e + 0.2), 0, 1.2) * lk.outer * (1 - closeTrim * whole.close);
+      c.uOpacity!.value = clamp(o.opacity * (0.55 + 0.45 * clamp(f.th, 0, 1.25)), 0, 1.2) * lk.inner;
       // the nozzle end: the envelope leaves at the nozzle's width, the core at the same share of it as it has of the plume
-      u.uBase.value = mixn(1, noz / Math.max(Ro, 0.01), lk.pin); c.uBase.value = mixn(1, noz / Math.max(R, 0.01), lk.pin);
+      u.uBase!.value = mixn(1, noz / Math.max(Ro, 0.01), lk.pin); c.uBase!.value = mixn(1, noz / Math.max(R, 0.01), lk.pin);
       // (a bell out of the nozzle: all the way to the nozzle's width, the core at the same share of it)
-      u.uMouth.value = Math.min(1, noz / Math.max(Ro, 0.01)); c.uMouth.value = Math.min(1, noz / Math.max(R, 0.01));
-      u.uOpen.value = c.uOpen.value = whole.open;
-      u.uFall.value = 1.25 + 0.95 * lk.soft; u.uPale.value = lk.pale;
-      u.uBell.value = c.uBell.value = lk.bell; u.uTime.value = c.uTime.value = time; u.uMove.value = c.uMove.value = still ? 0 : lk.move;
-      u.uHeat.value = c.uHeat.value = heat; u.uDie.value = c.uDie.value = still ? 0 : Math.max(f.dying, lk.die);
+      u.uMouth!.value = Math.min(1, noz / Math.max(Ro, 0.01)); c.uMouth!.value = Math.min(1, noz / Math.max(R, 0.01));
+      u.uOpen!.value = c.uOpen!.value = whole.open;
+      u.uFall!.value = 1.25 + 0.95 * lk.soft; u.uPale!.value = lk.pale;
+      u.uBell!.value = c.uBell!.value = lk.bell; u.uTime!.value = c.uTime!.value = time; u.uMove!.value = c.uMove!.value = still ? 0 : lk.move;
+      u.uHeat!.value = c.uHeat!.value = heat; u.uDie!.value = c.uDie!.value = still ? 0 : Math.max(f.dying, lk.die);
       heartLook(engineEnd.heart, w, o.opacity, heart);
-      c.uHeart.value = heart.core; u.uEdge.value = heart.edge;
+      c.uHeart!.value = heart.core; u.uEdge!.value = heart.edge;
       outer.visible = core.visible = o.opacity > 0.01;
       // the glow in the bells
       coolHeld(still ? -1 : (o.t - cutT) * 1000, hotW, looks.cooling, looks.coolHold, cool);
-      glowMat.uniforms.uCool.value = cool.a; glowMat.uniforms.uBand.value = cool.band;
+      glowMat.uniforms.uCool!.value = cool.a; glowMat.uniforms.uBand!.value = cool.band;
       const tint = cool.hot * looks.coolTint;
-      (glowMat.uniforms.uW.value as Vector3).set(1 + (accent[0] - 1) * tint, 1 + (accent[1] - 1) * tint, 1 + (accent[2] - 1) * tint);
+      (glowMat.uniforms.uW!.value as Vector3).set(1 + (accent[0] - 1) * tint, 1 + (accent[1] - 1) * tint, 1 + (accent[2] - 1) * tint);
       glow.visible = cool.a > 0.004;
       group.visible = outer.visible || (glow.visible && glow.parent === group);
     },
-    rest() { rest(); glow.visible = false; glowMat.uniforms.uCool.value = 0; },
-    look: () => ({ look: { ...lk }, w: { ...w }, glow: cool.a, igniteMs: clocks.igniteMs, whole: { ...whole, thin: coreMat.uniforms.uThin.value as number } }),
+    rest() { rest(); glow.visible = false; glowMat.uniforms.uCool!.value = 0; },
+    look: () => ({ look: { ...lk }, w: { ...w }, glow: cool.a, igniteMs: clocks.igniteMs, whole: { ...whole, thin: coreMat.uniforms.uThin!.value as number } }),
     tick(o) {
       const { f, fz, rx, ry, ppu } = o;
       const dt = lastT < 0 ? 0 : clamp(o.t - lastT, 0, 0.1);
       const fresh = o.t !== lastT;
       lastT = o.t;
       // how wide the flame is on screen, which only this call knows (`ppu`); the frame is drawn after it
-      coreMat.uniforms.uThin.value = thinLook(2 * (outerMat.uniforms.uR.value as number) * ppu);
+      coreMat.uniforms.uThin!.value = thinLook(2 * (outerMat.uniforms.uR!.value as number) * ppu);
       if (o.hide || o.reduced) { for (const p of pool) p.live = false; mesh.count = 0; mesh.visible = false; acc = 0; return; }
       if (fresh) {
         // age and move

@@ -2,8 +2,8 @@
 import { scrollTarget } from '../ScrollTarget';
 import { clamp, lerp, smooth, wrap } from '../core/math';
 import { BELLY, DEORBIT, STEP, deorbitMs, fallSpeed } from '../core/physics';
-import { HOME_ROOM, HOME_WAIT, ORBIT_STAYS, QUIET_MS, SATS_WAIT, flipRoom, orbitCalm, orbitLeaves, orbitLeavesOver, orbitQuiet, orbitSettled, orbitTurnAgain, orbitTurning, orbitView } from '../core/orbit';
-import { LAP_EASE, LAP_LEAD, LOOK_EASE, LOOK_QUICK, LOOK_QUICK_ACC, LOOK_RATE, SALUTE_S, type LapCard, lapBegins, lapDeal, lapDeck, lapHomeTime, lapMoveMay, lapOut, lapShuffle, lookBegins, lookSide, lull, lullFlight, saluteBank, saluteDue, turnStep, worldActHold } from '../core/arc';
+import { HOME_ROOM, HOME_WAIT, ORBIT_STAYS, QUIET_MS, SATS_WAIT, flipRoom, gearFirst, orbitCalm, orbitLeaves, orbitLeavesOver, orbitQuiet, orbitSettled, orbitTurnAgain, orbitTurning, orbitView } from '../core/orbit';
+import { LAP_EASE, LAP_LEAD, LOOK_EASE, LOOK_QUICK, LOOK_QUICK_ACC, LOOK_RATE, SALUTE_S, type LapCard, lapBegins, lapDeal, lapDeck, lapHomeTime, lapMoveMay, lapOut, lapShuffle, lookBegins, lookSide, lull, lullFlight, saluteBank, saluteDue, saluteHad, turnStep, worldActHold } from '../core/arc';
 import { lastTurn } from '../core/swarm';
 import { bankKeys, emitMs, jetSpeed, jets, maxRollRate, nose, tail } from '../assets/polar-handoff';
 import { debrisAt, dodge } from '../assets/dodge';
@@ -31,7 +31,7 @@ const RETRO_GAP = 62, RETRO_PUFF = 0.7, SWING_GAP = 90;
  * (a slow frame), is dropped. Their puffs last and grow this far toward the ones it makes in air (0 to 1): the short ones of the braking turn are hardly seen here.
  */
 const PULSES = jets.length * emitMs.length, JET_LATE = 120, JET_PUFF = 0.7;
-const pulseAt = (i: number) => jets[Math.floor(i / emitMs.length)][0] + emitMs[i % emitMs.length];
+const pulseAt = (i: number) => jets[Math.floor(i / emitMs.length)]![0] + emitMs[i % emitMs.length]!;
 /**
  * The step aside (assets/dodge): what is left of one that is called off eases away in this long, ms; where its thrusters sit, as the hull points of the other
  * puffs (toward the nose, across); and how many times longer their puffs last than the pack has them (150 ms is hardly seen here: this is as long as the puffs of
@@ -63,6 +63,11 @@ const GEAR_AGAIN = 45000, GEAR_LATE = 30000;
  * (the orbit's mark, where a small change of orbit lights the engine, comes round no sooner: the salute is given with the engine dark).
  */
 const SALUTE_MORE = 0.6, SALUTE_KEEP = 40, WING_U = 0.15, SALUTE_OFF = 60, LAP_SHORT = 11;
+/**
+ * A long stay's second turn up over the poles wants this long with nothing going on, s, and at least this long before the long idle's call home, ms. A page's own
+ * salute that is due asks the bay to stay shut for at most this long, ms: one that finds no room does not keep the gear in for good.
+ */
+const SECOND_REST = 20, SECOND_ROOM = 30000, SALUTE_ASK = 60000;
 /**
  * A puff of the salute's, in px where the camera draws the ship at its flat size (both grow with ship.zK): how far it gets before it is gone (let off at up to
  * jetSpeed x 170 px/s, slowed by the 3D flier's drag of 3 a second over its 0.26 s: 25.4) and how big it is by then (flame3d: 3.5 x 1.015 in radius). Those are
@@ -146,8 +151,8 @@ export function createFlight(r: Rig) {
     ship.alarm = clamp(((debrisAt(dodge.keys, d.ms, 1) - IRIS) / IRIS_MORE) * left, 0, 1);
     // The thrusters: three quick ticks, each a puff at the nose and one at the tail on the side away from the step, blowing away from it.
     let due = -1;
-    while (d.offT < 0 && d.jets < dodge.jetMs.length && d.ms >= dodge.jetMs[d.jets]) due = d.jets++; // (after a slow frame only the last tick that came due is let off)
-    if (due >= 0 && d.ms - dodge.jetMs[due] < JET_LATE) {
+    while (d.offT < 0 && d.jets < dodge.jetMs.length && d.ms >= dodge.jetMs[d.jets]!) due = d.jets++; // (after a slow frame only the last tick that came due is let off)
+    if (due >= 0 && d.ms - dodge.jetMs[due]! < JET_LATE) {
       const h = headVec(), k = world.tune.size * ship.sCur * ship.zK, q = dodge.puff, x = ship.x + stepFx.ox - h.rx * d.side * PORT_S * k, y = ship.y + stepFx.oy - h.ry * d.side * PORT_S * k;
       ship.rcsT.r = t;
       for (let u = -1; u <= 1; u += 2) emit(t, x + h.nx * u * PORT_U * k, y + h.ny * u * PORT_U * k, -d.nx * q.pxS, -d.ny * q.pxS, q.lifeMs * STEP_PUFF, q.s0, q.s1, q.alpha, RCS);
@@ -167,9 +172,12 @@ export function createFlight(r: Rig) {
   // the way it turns. `dueT`: seconds to the next reckoning of what is due, for the sky (core/arc `lull`); `gearT`: when the bay was last open or could not be.
   // A host's cues (below): `want` is the move asked for the next lap that has room for it, `hail` that a salute is asked for. `cued`: the card this lap has is
   // a host's (a small change of orbit waits while one is to come or under way, core/orbit `put`).
-  const quiet = { on: extrasOn(), flight: -1, since: -1, satsOut: false, calm: 0, out: false, quick: false, clear: 0, look: 0, wagT: -1, puffs: 0, saluted: false, askT: -1, pass: -1, markT: -1,
+  const quiet = { hosted: false, on: extrasOn(), flight: -1, since: -1, satsOut: false, calm: 0, out: false, quick: false, clear: 0, look: 0, wagT: -1, puffs: 0, saluted: false, askT: -1, pass: -1, markT: -1,
     card: null as LapCard | null, dealt: false, seen: 0, still: 0, moveT: -1, nod: { a: 0, v: 0 }, gaze: false, held: 0, side: 1, dueT: 0, gearT: 0,
-    want: null as 'roll' | 'look' | null, cued: false, hail: false, view: -1 };
+    want: null as 'roll' | 'look' | null, cued: false, hail: false, view: -1,
+    // (the flight whose first turn up over the poles was seen made, and when; the one whose orbit has gone back since; whether the pass under way or ahead is the
+    // long stay's own go-back; since when a page's own salute has been due)
+    poleOf: -1, poleT: 0, againOf: -1, second: false, dueAt: -1 };
   const deck = lapDeck();
   /** The frame's offsets with the look's turn of the nose on them (one object used over, as `stepFx` is). */
   const lookFx: Fx = { ...NO_FX };
@@ -181,22 +189,48 @@ export function createFlight(r: Rig) {
   /** When the long idle calls a ship in orbit home, on the flight's clock (Infinity: it never does). */
   const callAt = () => (world.tune.idle > 0 ? Math.max(Math.max(mind.lastScroll, mind.engageT, mind.engT) + world.tune.idle * (document.hasFocus() ? ORBIT_STAYS : 1), mind.stayFrom + world.tune.stay) : Infinity);
   // A job of the gear's that has begun is under way (flight/sats says so each frame): the long idle's call may wait for it, for as long as --rocket-act-hold allows.
-  // `busy`: satellites, rocks or wreckage have the ship (core/asks actBusy), asked when a host cues a look or a roll (flight/sats answers).
-  const act = { job: false, busy: () => false };
+  // `busy`: satellites, rocks or wreckage have the ship (core/asks actBusy), asked when a host cues a look or a roll (flight/sats answers). `owed`: a cue for
+  // the satellites, the rocks or the gear is still to begin or under way (flight/sats answers). `satsWait`, `satsFirst`: this flight's wait for its
+  // satellites, ms, and whether it has them come before its gear (--rocket-sats-first, as it stood at liftoff; flight/sats sets both). `over`: this flight has had
+  // all its satellites and nothing of theirs or of any wreckage is still round the planet (flight/sats answers).
+  const act = { job: false, busy: () => false, owed: () => false, over: () => false, satsWait: SATS_WAIT, satsFirst: false };
   /**
    * A host has asked for the turn up over the poles (`cue('turn')`) and it has still to be made: flight/sats lets the turn go before its satellites for it.
-   * `back`: on a flight that has made its turn, this pass is the one to take the orbit back on (no move of a quiet lap begins on it meanwhile).
+   * `back`: on a flight that has made its turn, this pass is the one to take the orbit back on, for a host or for a long stay's second turn
+   * (no move of a quiet lap begins on it meanwhile). `going`: the turn a host asked for was made unannounced and its burn is still lit (`turn` is spent as it begins).
    */
-  const ask = { turn: false, back: false };
-  /** Seconds to the next act that can be told ahead: the call home, the satellites, the turn. */
-  const dueIn = (t: number) => {
+  const ask = { turn: false, back: false, going: false };
+  /** A cue the flight has accepted has not begun yet, or is under way: the long idle's call waits for it (--rocket-ask-hold). */
+  const owed = () => ask.turn || ask.going || quiet.want !== null || (quiet.cued && (quiet.card === 'roll' || quiet.card === 'look')) || quiet.hail || (quiet.hosted && quiet.wagT >= 0) || act.owed();
+  /** The paths whose page has had its salute, this page load (--rocket-salute 2). */
+  const saluted = new Set<string>();
+  /** Whether the page's own salute is due, the page having been still for `rested` ms. */
+  const pageSalute = (rested: number) => world.tune.salute >= 0.5 && saluteDue(mind.prevScrollY, world.dims.sh - world.dims.vh, rested, false, world.dims.vh, world.tune.bottom)
+    && !saluteHad(world.tune.salute, quiet.saluted, saluted, location.pathname);
+  /**
+   * A long stay's second turn up over the poles (--rocket-turn-again, s after the first; once a flight, a host's go-back counting as it): ms from `t` until it
+   * may be gone back for, at the next mark after that; Infinity while it is not to be. It is for a quiet orbit: the satellites' story over and nothing left round
+   * the planet, nothing a host asked for still to come, no salute owed, no world's act out, and the long idle's call far enough off.
+   */
+  const secondIn = (t: number) => {
+    const after = world.tune.turnAgain;
+    if (after <= 0 || world.tune.polarTurn <= 0 || quiet.poleOf !== lull.flight || quiet.againOf === lull.flight || !act.over() || !lapMoveMay(lull.act)
+      || quiet.hail || quiet.want !== null || quiet.wagT >= 0 || pageSalute(Infinity)) return Infinity;
+    const at = Math.max(quiet.poleT + after * 1000, t + (SECOND_REST - lull.since) * 1000, ship.apart.satsT >= 0 ? ship.apart.satsT + QUIET_MS : 0);
+    return callAt() - at < SECOND_ROOM ? Infinity : Math.max(0, at - t);
+  };
+  /**
+   * Seconds to the next act that can be told ahead: the call home, the satellites, the turn. `cued`: it is asked for a host's own move, which the call waits
+   * for, so the call is reckoned where it will be held to; the move would otherwise find no time left once the call had come due.
+   */
+  const dueIn = (t: number, cued = false) => {
     const ob = ship.orbit;
-    const call = callAt() - t;
-    const sats = quiet.satsOut ? Infinity : Math.max(quiet.since + SATS_WAIT, ship.apart.turnT >= 0 ? ship.apart.turnT + QUIET_MS : 0) - t;
-    const turn = ob.turn === 3 ? Infinity : !ob.hold ? 0 : ship.apart.wait ? Infinity : ship.apart.satsT + QUIET_MS - t;
+    const call = callAt() + (cued ? world.tune.askHold * 1000 : 0) - t;
+    const sats = quiet.satsOut ? Infinity : Math.max(quiet.since + act.satsWait, ship.apart.turnT >= 0 ? ship.apart.turnT + QUIET_MS : 0) - t;
+    const turn = ob.turn === 3 ? secondIn(t) : !ob.hold ? 0 : ship.apart.wait ? Infinity : ship.apart.satsT + QUIET_MS - t;
     return Math.min(call, sats, turn) / 1000;
   };
-  const clearIn = (t: number) => Math.min(orbitView(ship.orbit, scrollTarget.pos.r, world.dims.cw, world.dims.vh, LAP_LOOK), dueIn(t));
+  const clearIn = (t: number, cued = false) => Math.min(orbitView(ship.orbit, scrollTarget.pos.r, world.dims.cw, world.dims.vh, LAP_LOOK), dueIn(t, cued));
   /** The hull is at its home angle: no roll, no salute and no look at the planet has it turned. What needs a side of the hull asks this (a call home, the turn's announcement, a long stay's next batch in flight/sats). */
   const level = () => art.lap.a === 0 && art.wag === 0 && quiet.nod.a === 0;
   /** Whether the hull is at its home angle, for a call home, which waits for it (`quietLap` sends it home the quick way meanwhile). What is left after HOME_HOLD is dropped, so nothing here can keep a ship up. */
@@ -215,14 +249,23 @@ export function createFlight(r: Rig) {
     if (quiet.flight !== ship.launchT) {
       quiet.flight = ship.launchT; quiet.since = -1; quiet.satsOut = quiet.out = quiet.quick = false; quiet.calm = 0; quiet.wagT = quiet.askT = -1; L.a = L.v = art.wag = 0;
       quiet.card = null; quiet.dealt = quiet.gaze = false; quiet.seen = quiet.still = quiet.held = 0; quiet.moveT = -1; G.a = G.v = 0; lapShuffle(deck); lull.since = lull.ahead = 0; lull.flight = lullFlight(lull.flight, ship.launchT, t);
-      quiet.want = null; quiet.hail = ask.turn = ask.back = false; // (what a host asked of the last flight is not owed by this one)
-      quiet.view = -1;
+      quiet.want = null; quiet.hail = ask.turn = ask.back = false; ask.going = false; // (what a host asked of the last flight is not owed by this one)
+      quiet.second = false; quiet.dueAt = -1; quiet.view = -1;
     }
     const settled = orbitSettled(ob);
     if (!ob.on) quiet.since = -1; else if (settled && quiet.since < 0) quiet.since = t;
     if (ship.poise !== 0) quiet.satsOut = true;
     // (a host's turn on a flight that has made its own: each pass may be the one to go back on. Not while satellites just let out keep the turn off.)
     if (ob.pass !== quiet.pass) { quiet.pass = ob.pass; quiet.markT = t; ask.back = ask.turn && ob.turn === 3 && !ob.hold; }
+    // A long stay's second turn (--rocket-turn-again) goes back by the same way as a host's: each mark asks whether this is the pass. Once a flight (`lull.flight`:
+    // a landing called off begins no other), and an orbit that has already gone back, or started again, has had it.
+    if (ob.on && ob.turn === 3) {
+      if (quiet.poleOf !== lull.flight) { quiet.poleOf = lull.flight; quiet.poleT = t; }
+      if (quiet.markT === t) { quiet.second = !ask.back && !ob.hold && level() && secondIn(t) <= 0; ask.back ||= quiet.second; }
+    } else if (ob.on && ob.turn === 0 && quiet.poleOf === lull.flight && quiet.againOf !== lull.flight) {
+      quiet.againOf = lull.flight;
+      if (quiet.second) logEv(t, 'back to where it turns from, to go up over the poles again');
+    }
     // No act is under way: nothing of the ship's is out, asked for or spoken for, it is not turning, stepping aside, struck, visited or called home, and
     // nothing round the planet has had it busy for a while.
     const idle = settled && ship.r3d && !orbitTurning(ob) && ship.bank === 0 && !scrollTarget.stow.busy && scrollTarget.stow.cargo === 0 && ship.poise === 0 && ship.poiseK === 0
@@ -248,8 +291,8 @@ export function createFlight(r: Rig) {
     // (with a wait tuned in, or dealt, a move looks for its room the moment the quiet has lasted, not up to a quarter second after)
     if ((dwell > 0 || dealt) && quiet.calm === 0 && quiet.card === null) quiet.look = 0;
 
-    // ---- the salute: once a visit, with the page at rest at its end; and once more where a host asks, wherever the page stands ----
-    const own = world.tune.salute >= 0.5 && saluteDue(mind.prevScrollY, world.dims.sh - world.dims.vh, t - mind.lastScroll, quiet.saluted, world.dims.vh, world.tune.bottom), due = own || quiet.hail;
+    // ---- the salute: once a page (--rocket-salute 1: once a visit), with the page at rest at its end; and once more where a host asks, wherever the page stands ----
+    const own = pageSalute(t - mind.lastScroll), due = own || quiet.hail;
     if (quiet.wagT >= 0) {
       const sec = (t - quiet.wagT) / 1000;
       if (!idle || sec >= SALUTE_S) quiet.wagT = -1; // (cut short by anything that begins, it levels below)
@@ -267,15 +310,17 @@ export function createFlight(r: Rig) {
           }
         }
       }
-    } else if (due && !ask.back && L.a === 0 && G.a === 0 && art.wag === 0 && quiet.calm >= LAP_CALM && (quiet.look -= dt) <= 0) {
+    } else if (due && !ask.back && L.a === 0 && G.a === 0 && art.wag === 0 && quiet.calm >= LAP_CALM && (world.tune.salute < 1.5 || lapMoveMay(lull.act)) && (quiet.look -= dt) <= 0) {
       // it waits for a clear view of all of it, for room from the corner button, and for nothing to be due meanwhile (looked for as often as a roll looks)
       quiet.look = LAP_AGAIN;
       const pl = world.dims.pill, keep = SALUTE_KEEP + bodyHalf() * ship.shown, need = SALUTE_S + SALUTE_MORE;
       const off = !pl.ok || Math.hypot(Math.max(pl.l - x, 0, x - pl.r), Math.max(pl.t - y, 0, y - pl.b)) >= keep;
       // (the engine dark, and to stay so: a change of orbit due at the mark is still further off than the salute is long)
       const dark = ob.thrust === 0 && ob.burn === 0 && (ob.pass + 1 < ob.next || (quiet.markT + LAP_SHORT * 1000 - t) / 1000 >= need);
-      if (off && dark && !r.blocked() && clearIn(t) >= need) {
-        // (a host's salute is not the visit's own; with the page at its end and that one still owed, the one salute is both)
+      if (off && dark && !r.blocked() && clearIn(t, quiet.hail) >= need) {
+        // (a host's salute is not the page's own; with the page at its end and that one still owed, the one salute is both)
+        quiet.hosted = quiet.hail;
+        if (own) saluted.add(location.pathname);
         if (own) quiet.saluted = true;
         quiet.wagT = t; quiet.puffs = 0; logEv(t, quiet.hail ? 'the ship rocks its wings for its host' : "the ship rocks its wings at the page's end"); quiet.hail = false;
       }
@@ -285,22 +330,23 @@ export function createFlight(r: Rig) {
     // ---- the roll ----
     if (quiet.out) {
       quiet.clear -= dt; quiet.look -= dt;
-      if (quiet.look <= 0) { quiet.look = LAP_AGAIN; quiet.clear = clearIn(t); }
+      if (quiet.look <= 0) { quiet.look = LAP_AGAIN; quiet.clear = clearIn(t, quiet.cued); }
       // the ease-home rule (core/arc lapOut): out only while the way home from here still ends in time; a salute that is due has it home first
       if (!rest || due || rate <= 0 || !lapOut(L.a, L.v, quiet.clear, rate)) quiet.out = false;
     } else if (L.a !== 0 || L.v !== 0) {
       // on its way home: in a hurry once an act has begun, the slow rate is tuned off, or the slow way would bring it home too late
       quiet.clear -= dt; quiet.look -= dt;
-      if (quiet.look <= 0) { quiet.look = LAP_AGAIN; quiet.clear = Math.min(quiet.clear, clearIn(t)); }
+      if (quiet.look <= 0) { quiet.look = LAP_AGAIN; quiet.clear = Math.min(quiet.clear, clearIn(t, quiet.cued)); }
       if (!quiet.quick && (!idle || rate <= 0 || lapHomeTime(L.a, L.v, rate) > quiet.clear - 0.5 * LAP_LEAD)) { quiet.quick = true; logEv(t, 'the slow roll is called off'); }
     } else if ((quiet.card === null || (quiet.want !== null && quiet.card === 'rest')) && (quiet.want !== null || dealt || rate > 0) && !due && !ask.back && quiet.wagT < 0 && art.wag === 0 && quiet.calm >= seen && quiet.still >= LAP_CALM
       && (quiet.want !== null || ((quiet.moveT < 0 || t - quiet.moveT >= world.tune.lapRest * 1000) && (!dealt || (!quiet.dealt && quiet.seen <= seen + LAP_FRESH)))) && lapMoveMay(lull.act) && ob.thrust === 0 && ob.burn === 0 && (quiet.look -= dt) <= 0) {
       // home and quiet, and rested since the last move: this lap's move begins if there is time for it. Dealt, a lap has one card (core/arc lapDeal) and
       // takes it as it comes into view; not dealt, it is the roll whenever there is room, as it was.
-      quiet.look = LAP_AGAIN; quiet.clear = clearIn(t);
+      quiet.look = LAP_AGAIN; quiet.clear = clearIn(t, quiet.want !== null);
       // (and the engine to stay dark for the view the move has: on a lap that changes its orbit at the mark ahead nothing begins, and the lap is not told as a quiet one)
       if (!r.blocked() && orbitCalm(ob, (t - quiet.markT) / 1000, quiet.clear, LAP_SHORT)) {
         const room = rate > 0 && lapBegins(quiet.clear, rate, reach, dwell), want = quiet.want;
+        deck.first = world.tune.lapFirst >= 0.5;
         // A host's cue: its move and no other, without the rest between two moves and whatever this lap was dealt, but only with the room any move wants
         // (it is asked again each look until a lap has it). The deck is told of it, so the same move is not dealt next.
         const card = want ? ((want === 'roll' ? room : lookBegins(quiet.clear, nod, nodHold)) ? want : null) : dealt ? lapDeal(deck, Math.random, room, lookBegins(quiet.clear, nod, nodHold)) : room ? 'roll' : null;
@@ -324,13 +370,13 @@ export function createFlight(r: Rig) {
     // still ends in time, back at once for a salute that is due or a page that moves, and back in a hurry (never a jerk) once an act has begun.
     if (quiet.gaze) {
       quiet.clear -= dt; quiet.look -= dt;
-      if (quiet.look <= 0) { quiet.look = LAP_AGAIN; quiet.clear = clearIn(t); }
+      if (quiet.look <= 0) { quiet.look = LAP_AGAIN; quiet.clear = clearIn(t, quiet.cued); }
       if (G.a === quiet.side * nod && G.v === 0) quiet.held += dt;
       // (it has to have been there before the wait can be over: with a wait of nothing it turns back the frame after it arrives)
       if (!rest || due || nod <= 0 || (quiet.held > 0 && quiet.held >= nodHold) || !lapOut(G.a, G.v, quiet.clear, LOOK_RATE, LOOK_EASE)) quiet.gaze = false;
     } else if (G.a !== 0 || G.v !== 0) {
       quiet.clear -= dt; quiet.look -= dt;
-      if (quiet.look <= 0) { quiet.look = LAP_AGAIN; quiet.clear = Math.min(quiet.clear, clearIn(t)); }
+      if (quiet.look <= 0) { quiet.look = LAP_AGAIN; quiet.clear = Math.min(quiet.clear, clearIn(t, quiet.cued)); }
       if (!quiet.quick && (!idle || lapHomeTime(G.a, G.v, LOOK_RATE, LOOK_EASE) > quiet.clear - 0.5 * LAP_LEAD)) { quiet.quick = true; logEv(t, 'the look at the planet is called off'); }
     }
     if (quiet.gaze) turnStep(G, quiet.side * nod, LOOK_RATE, LOOK_RATE / LOOK_EASE, dt);
@@ -347,6 +393,10 @@ export function createFlight(r: Rig) {
     // While a cued move waits, and while a change of orbit has the engine lit, the gear starts no turn of its own, asked of the bay the same way. Only with
     // nothing of it out or on its way: what is out is not folded away for this. (--rocket-burn-waits 0: it starts as it did.)
     if (world.tune.burnWaits > 0 && (quiet.want !== null || ob.burn > 0) && !scrollTarget.stow.busy && scrollTarget.stow.cargo === 0 && gear.ask === 0) scrollTarget.stow.req = true;
+    // The second turn gone back for, and a page's own salute that is due, ask the same of the bay: a hatch open would have the turn come unannounced, and the
+    // salute wait for its job to end. The ask stays while the salute plays: let go at its first frame, a gear job held back for it began there and cut it short.
+    if (world.tune.salute >= 1.5 && due && ob.on && quiet.wagT < 0) { if (quiet.dueAt < 0) quiet.dueAt = t; } else quiet.dueAt = -1;
+    if (((quiet.dueAt >= 0 && t - quiet.dueAt < SALUTE_ASK) || (world.tune.salute >= 1.5 && quiet.wagT >= 0) || (quiet.second && ob.on && ob.turn !== 3)) && !scrollTarget.stow.busy && scrollTarget.stow.cargo === 0 && gear.ask === 0) scrollTarget.stow.req = true;
 
     // ---- what the sky is told (core/arc `lull`): how long nothing has been going on, and how long until the next thing that can be told ahead ----
     // Going on: an act, or the salute. A quiet lap's own roll or look is no act, and the count goes on through one; the sky only waits until it is home.
@@ -360,8 +410,10 @@ export function createFlight(r: Rig) {
     if (turned) lull.ahead = 0;
     else if ((quiet.dueT -= dt) <= 0) {
       quiet.dueT = LAP_AGAIN;
-      const bay = quiet.gearT + GEAR_AGAIN - t;
-      const wave = quiet.hail || world.tune.salute >= 0.5 && saluteDue(mind.prevScrollY, world.dims.sh - world.dims.vh, Infinity, quiet.saluted, world.dims.vh, world.tune.bottom);
+      // (under --rocket-sats-first a flight's first gear is told by the wait it was dealt, core/orbit `gearFirst`, counted from when the orbit settled: the
+      // hatch that lets the satellites out does not put it off)
+      const bay = act.satsFirst && gearFirst.s > 0 ? (quiet.since >= 0 ? quiet.since : t) + gearFirst.s * 1000 - t : quiet.gearT + GEAR_AGAIN - t;
+      const wave = quiet.hail || pageSalute(Infinity);
       lull.ahead = wave ? 0 : Math.max(0, Math.min(dueIn(t), bay > -GEAR_LATE ? bay / 1000 : Infinity));
     }
   };
@@ -406,7 +458,8 @@ export function createFlight(r: Rig) {
       // a) walked away: nothing at all for the long idle (and not before the minimum stay);  b) back at the top: the mission is over.
       if (world.tune.idle > 0 && t - eng > world.tune.idle * (ship.orbit.on && document.hasFocus() ? ORBIT_STAYS : 1) && t - mind.stayFrom > world.tune.stay
         // (held for a job of the gear's that is under way, no longer than --rocket-act-hold: 0, the default, and it is never held; a pointer's call is not asked here)
-        && !callWaits(act.job, world.tune.actHold, (t - callAt()) / 1000)) { ship.landWhy = 'idle'; ship.landQuick = false; ship.landWanted = true; }
+        // (and for a cue it has accepted, no longer than --rocket-ask-hold)
+        && !callWaits(act.job, world.tune.actHold, (t - callAt()) / 1000, owed(), world.tune.askHold)) { ship.landWhy = 'idle'; ship.landQuick = false; ship.landWanted = true; }
       // Scrolling never lands it (to the top, to the bottom, fast or slow): only an idle spell, the panel opening or the cursor engaging the pill.
       if (ship.landWanted && hullHome(t) && beginLand(t)) { frameLand(t, dt); return; }
     }
@@ -475,8 +528,10 @@ export function createFlight(r: Rig) {
       else if (ob.turn === 2) logEv(t, 'the turn up over the poles begins');
       else if (ob.turn === 3) logEv(t, turnWas === 0 ? 'up over the poles, unannounced' : ob.turnT * 1000 >= bankKeys[2][0] ? 'the turn up over the poles is made' : 'the turn up over the poles is let go of');
       else if (turnWas === 1) logEv(t, 'the turn up over the poles is called off');
+      if (ob.turn === 3 && turnWas === 0) ask.going = ask.turn; // (unannounced: what was asked for is its burn, which is just lit)
       if (ob.turn === 3) ask.turn = false; // (made, or let go of: what a host asked for is spent)
     }
+    ask.going &&= ob.burn > 0;
     turnWas = ob.on ? ob.turn : 0;
     if (ob.on !== orbiting) { orbiting = ob.on; if (orbiting) r.tell('orbit'); } // (a flight's first frames have no orbit yet, so each flight tells of its own)
     if (ob.on && orbitTurning(ob)) ship.apart.turnT = t;
@@ -485,7 +540,7 @@ export function createFlight(r: Rig) {
       let due = -1;
       while (ob.jets < PULSES && ms >= pulseAt(ob.jets)) due = ob.jets++; // (after a slow frame only the last pulse that came due is let off)
       if (due >= 0 && ms - pulseAt(due) < JET_LATE) {
-        const sp = jets[Math.floor(due / emitMs.length)][1], hv = headVec();
+        const sp = jets[Math.floor(due / emitMs.length)]![1], hv = headVec();
         ship.rcsT.r = t;
         rcsPuff(t, nose[0], -sp * nose[1], -sp * jetSpeed * hv.rx, -sp * jetSpeed * hv.ry, JET_PUFF); rcsPuff(t, tail[0], sp * tail[1], sp * jetSpeed * hv.rx, sp * jetSpeed * hv.ry, JET_PUFF);
       }
@@ -547,8 +602,8 @@ export function createFlight(r: Rig) {
       const k = world.tune.burnSmoke, done = clamp(1 - (landY() - ship.y) / world.tune.flipH, 0, 1), pill = world.dims.pill;
       while (ship.smokeAcc >= 1) {
         ship.smokeAcc -= 1;
-        const q = nozzle(10), room = pill.ok ? pill.t - 1 - q.y - 3.5 * BURN_PUFF.s1 * ship.zK : Infinity;
-        emit(t, q.x, q.y, burnPuffVx(Math.random(), done, k), burnPuffVy(Math.random(), ship.vy, room, ship.zK, k), BURN_PUFF.life, BURN_PUFF.s0, BURN_PUFF.s1, 0.55);
+        const q = nozzle(10), soft = r.fx.burnSoft(world.tune.burnSoft), room = pill.ok ? pill.t - 1 - q.y - 3.5 * BURN_PUFF.s1 * soft.wide * ship.zK : Infinity;
+        emit(t, q.x, q.y, burnPuffVx(Math.random(), done, k), burnPuffVy(Math.random(), ship.vy, room, ship.zK, k), BURN_PUFF.life, BURN_PUFF.s0 * soft.wide, BURN_PUFF.s1 * soft.wide, 0.55, soft.look);
       }
       if (!seq.s.booster && pad.y - ship.y < 70 && Math.random() < dt * 40) emit(t, pad.x + (Math.random() - 0.5) * 8, pad.y + 9, (Math.random() < 0.5 ? -1 : 1) * (50 + Math.random() * 80), -10 - Math.random() * 20, 800, 0.8, 2.5, 0.5);
     }
@@ -686,10 +741,10 @@ export function createFlight(r: Rig) {
     quiet.hail = true; r.start(); return true;
   };
   // Dev checks: `go()` takes a settled ship back to the halfway orbit, to turn up over the poles again at its next pass; `state()` says where the turn stands;
-  // `quiet()` says where a quiet lap's roll and the salute stand, and `quiet(true)` lets this visit have its salute again.
+  // `quiet()` says where a quiet lap's roll and the salute stand, and `quiet(true)` lets this visit's pages have their salutes again.
   if (process.env.NODE_ENV !== 'production') (window as unknown as { __polar?: unknown }).__polar = {
     go: () => ship.orbit.on && orbitTurnAgain(ship.orbit),
-    quiet: (again = false) => { if (again) quiet.saluted = false; return { ...quiet, nod: quiet.nod.a, nodRate: quiet.nod.v, deck: deck.left.join(' '), lull: lull.since, due: lull.ahead, lap: art.lap.a, rate: art.lap.v, wag: art.wag, ahead: ship.orbit.on ? clearIn(now()) : 0, x: ship.x, y: ship.y, z: ship.orbit.z, cargo: scrollTarget.stow.cargo, busy: scrollTarget.stow.busy, thrust: ship.orbit.thrust, satsT: ship.apart.satsT, turnT: ship.apart.turnT, wait: ship.apart.wait, hold: ship.orbit.hold, call: ship.landWanted }; },
+    quiet: (again = false) => { if (again) { quiet.saluted = false; saluted.clear(); } return { ...quiet, nod: quiet.nod.a, nodRate: quiet.nod.v, deck: deck.left.join(' '), lull: lull.since, due: lull.ahead, lap: art.lap.a, rate: art.lap.v, wag: art.wag, ahead: ship.orbit.on ? clearIn(now()) : 0, x: ship.x, y: ship.y, z: ship.orbit.z, cargo: scrollTarget.stow.cargo, busy: scrollTarget.stow.busy, thrust: ship.orbit.thrust, satsT: ship.apart.satsT, turnT: ship.apart.turnT, wait: ship.apart.wait, hold: ship.orbit.hold, call: ship.landWanted }; },
     state: () => {
       const o = ship.orbit;
       return { on: o.on, turn: o.turn, t: o.turnT, lead: o.lead, bank: o.bank, shown: ship.bank, jets: o.jets, pass: o.pass, next: o.next, by: o.by, put: o.put, waited: o.waited, r: scrollTarget.pos.r, free: o.free, far: o.far, inc: o.inc, ax: o.ax, want: { ...o.want }, close: o.close, z: o.z, quick: o.quick, lag: o.lag, hurry: o.hurry, burn: o.burn, flip: o.flip, pace: o.pace, cx: o.cx, cy: o.cy, view: o.on ? orbitView(o, scrollTarget.pos.r, world.dims.cw, world.dims.vh, 8) : 0 };

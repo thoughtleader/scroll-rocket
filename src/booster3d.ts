@@ -120,7 +120,7 @@ function haloGeometry() {
   for (const shapes of [[hull, ...bells], fins]) {
     const g = new ShapeGeometry(shapes).toNonIndexed();
     const p = g.getAttribute('position').array;
-    for (const [ox, oy] of offs) for (let i = 0; i < p.length; i += 3) out.push(p[i] + ox, p[i + 1] + oy, 0);
+    for (const [ox, oy] of offs) for (let i = 0; i < p.length; i += 3) out.push(p[i]! + ox, p[i + 1]! + oy, 0);
     g.dispose();
     body ||= out.length / 3;
   }
@@ -155,13 +155,13 @@ export function keyOutline(out: Float32Array, g: number, finW: number, finH: num
   // up the right side: the bells' outer corner, the flare, the hull, round the fin, the hull again, the rim
   p[0] = 6.4; p[1] = -HALF_LEN; p[2] = R_FLARE; p[3] = Y_TAIL; p[4] = R_HULL; p[5] = -14.8; p[6] = R_HULL; p[7] = f0; p[8] = R_HULL + w; p[9] = f0;
   p[10] = R_HULL + w; p[11] = f1; p[12] = R_HULL; p[13] = f1; p[14] = R_HULL; p[15] = 21.9; p[16] = 5.7; p[17] = Y_TOP;
-  for (let i = 0; i < KEY_PTS / 2; i++) { const j = KEY_PTS - 1 - i; p[2 * j] = -p[2 * i]; p[2 * j + 1] = p[2 * i + 1]; }
+  for (let i = 0; i < KEY_PTS / 2; i++) { const j = KEY_PTS - 1 - i; p[2 * j] = -p[2 * i]!; p[2 * j + 1] = p[2 * i + 1]!; }
   for (let i = 0; i < KEY_PTS; i++) {
-    const x = p[2 * i], y = p[2 * i + 1];
+    const x = p[2 * i]!, y = p[2 * i + 1]!;
     // the way out of the hull on the stretch before this corner and on the one after it (to the right of the way round), and the miter between
     let ax = 0, ay = 0, bx = 0, by = 0;
-    if (i > 0) { const dx = x - p[2 * i - 2], dy = y - p[2 * i - 1], l = Math.hypot(dx, dy); ax = dy / l; ay = -dx / l; }
-    if (i < KEY_PTS - 1) { const dx = p[2 * i + 2] - x, dy = p[2 * i + 3] - y, l = Math.hypot(dx, dy); bx = dy / l; by = -dx / l; }
+    if (i > 0) { const dx = x - p[2 * i - 2]!, dy = y - p[2 * i - 1]!, l = Math.hypot(dx, dy); ax = dy / l; ay = -dx / l; }
+    if (i < KEY_PTS - 1) { const dx = p[2 * i + 2]! - x, dy = p[2 * i + 3]! - y, l = Math.hypot(dx, dy); bx = dy / l; by = -dx / l; }
     if (i === 0) { ax = bx; ay = by; } else if (i === KEY_PTS - 1) { bx = ax; by = ay; }
     const k = g / (1 + ax * bx + ay * by);
     out[6 * i] = x; out[6 * i + 1] = y; out[6 * i + 2] = 0;
@@ -182,7 +182,7 @@ export const GLINT = { w: 1.5, h: 3, core: 0.6, edge: 0.5, reach: 2.2, slow: 1.8
 const GLINT_TOP = ring.glintY + ring.glintHalfH, GLINT_HH = ring.glintHalfH * GLINT.h, GLINT_HW = ring.glintHalfW * GLINT.w, GLINT_Y = GLINT_TOP - GLINT_HH;
 /** The glint's own clock for a staging clock of `ms`, and whether it is still crossing then. */
 export const glintMs = (ms: number) => ms / GLINT.slow;
-const GLINT_END = hotStage.find((row, i) => i > 0 && row[6] === 0 && hotStage[i - 1][6] > 0)?.[0] ?? CUE_MS;
+const GLINT_END = hotStage.find((row, i) => i > 0 && row[6] === 0 && hotStage[i - 1]![6] > 0)?.[0] ?? CUE_MS;
 export const glintRuns = (ms: number | undefined) => ms !== undefined && ms >= 0 && glintMs(ms) < GLINT_END;
 /**
  * The staging flash, one mesh whose y = 0 is the middle of the ring's openings. `aHeart` says which part a vertex is: 0 and 1 the two short
@@ -192,7 +192,7 @@ export const glintRuns = (ms: number | undefined) => ms !== undefined && ms >= 0
 function flashGeometry() {
   const pos: number[] = [], heart: number[] = [];
   const tongue = (pts: [number, number][], sg: number, c: number, z: number) => {
-    for (let i = 1; i < pts.length - 1; i++) for (const [x, y] of [pts[0], pts[i], pts[i + 1]]) { pos.push(sg * x, y, z); heart.push(c); }
+    for (let i = 1; i < pts.length - 1; i++) for (const [x, y] of [pts[0]!, pts[i]!, pts[i + 1]!]) { pos.push(sg * x, y, z); heart.push(c); }
   };
   for (const sg of [1, -1]) {
     tongue([[3, 0.9], [9, 1.5], [14, 0], [9, -1.5], [3, -0.9]], sg, 0, 0);
@@ -345,7 +345,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
     if (!src) throw new Error(`booster3d: the ship has no material of kind ${kind}`);
     const m = new ShaderMaterial({
       vertexShader: src.vertexShader, fragmentShader: src.fragmentShader, side: DoubleSide, defines: { ...src.defines },
-      uniforms: { ...src.uniforms, uShade, uFade, uBase: { value: (src.uniforms.uBase.value as Vector3).clone() }, uDecal: { value: 0 }, uSkin: { value: 1 }, uFace: { value: 3 }, uInner: { value: inner }, uWear: { value: 0 }, uDim: { value: 0 } },
+      uniforms: { ...src.uniforms, uShade, uFade, uBase: { value: (src.uniforms.uBase!.value as Vector3).clone() }, uDecal: { value: 0 }, uSkin: { value: 1 }, uFace: { value: 3 }, uInner: { value: inner }, uWear: { value: 0 }, uDim: { value: 0 } },
     });
     return { m, src };
   };
@@ -403,7 +403,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
   const finA = [NaN, NaN, NaN, NaN];
   const m4 = new Matrix4(), m = new Matrix4(), v = new Vector3();
   function setFins(fold: number, a0: number, a1: number, a2: number, a3: number) {
-    if (Math.abs(fold - finFold) < 1e-3 && Math.abs(a0 - finA[0]) < 0.05 && Math.abs(a1 - finA[1]) < 0.05 && Math.abs(a2 - finA[2]) < 0.05 && Math.abs(a3 - finA[3]) < 0.05) return;
+    if (Math.abs(fold - finFold) < 1e-3 && Math.abs(a0 - finA[0]!) < 0.05 && Math.abs(a1 - finA[1]!) < 0.05 && Math.abs(a2 - finA[2]!) < 0.05 && Math.abs(a3 - finA[3]!) < 0.05) return;
     finFold = fold; finA[0] = a0; finA[1] = a1; finA[2] = a2; finA[3] = a3;
     const n = base.p.length / 3;
     // right, left, front, back: each turned to its azimuth, hinged at the hull
@@ -412,7 +412,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
         .multiply(m.makeTranslation(R_HULL + 0.35 * fold, FIN_Y, 0))
         .multiply(m.makeRotationY((fold * Math.PI) / 2))
         .multiply(m.makeTranslation((-FIN / 2) * fold, 0, 0))
-        .multiply(m.makeRotationX(finA[k] * D2R));
+        .multiply(m.makeRotationX(finA[k]! * D2R));
       for (let i = 0; i < n; i++) {
         const j = (k * n + i) * 3;
         v.fromArray(base.p, i * 3).applyMatrix4(m4).toArray(finP.array as Float32Array, j);
@@ -434,9 +434,9 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
     keyK = u > 0 ? clamp(looks.keyline, 0, 1) * keyNear(u) * (1 - fade) : 0;
     key.visible = keyK > 0.004;
     if (!key.visible) return;
-    keyMat.uniforms.uOpacity.value = keyK;
+    keyMat.uniforms.uOpacity!.value = keyK;
     // the fins as seen: the pair more across the screen stands out farthest, and is the pair that tilts
-    const c = Math.abs(Math.cos(rollDeg * D2R)), s = Math.abs(Math.sin(rollDeg * D2R)), tilt = finA[c >= s ? 0 : 2] * D2R;
+    const c = Math.abs(Math.cos(rollDeg * D2R)), s = Math.abs(Math.sin(rollDeg * D2R)), tilt = finA[c >= s ? 0 : 2]! * D2R;
     const g = keyGrow(u), w = ((R_HULL + FIN) * Math.max(c, s) + 0.35 * Math.min(c, s) - R_HULL) * (1 - finFold), h = (FIN * Math.abs(Math.cos(tilt)) + 0.7 * Math.abs(Math.sin(tilt))) / 2;
     if (Math.abs(g - keyBuilt.g) < 0.03 * g && Math.abs(w - keyBuilt.w) < 0.05 && Math.abs(h - keyBuilt.h) < 0.05) return;
     keyBuilt.g = g; keyBuilt.w = w; keyBuilt.h = h;
@@ -481,19 +481,19 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
     if (!glintRuns(gAt) || at.reduced || !(glintK > 0)) glinting = false;
     if (glinting) {
       const g = glintMs(gAt as number);
-      u.uGlintX.value = cue.dir * stageValue(g, 5); u.uGlint.value = stageValue(g, 6) * k * Math.min(1, glintK) * at.shade * (1 - (at.fade ?? 0)); u.uEdge.value = Math.min(0.8, GLINT.edge * glintK);
-    } else u.uGlint.value = 0;
+      u.uGlintX!.value = cue.dir * stageValue(g, 5); u.uGlint!.value = stageValue(g, 6) * k * Math.min(1, glintK) * at.shade * (1 - (at.fade ?? 0)); u.uEdge!.value = Math.min(0.8, GLINT.edge * glintK);
+    } else u.uGlint!.value = 0;
     // the jets are cut at the hull whenever the light is in use, so the pink never lies on the steel
-    u.uCut.value = light > 0 ? R_HULL : 0;
-    if (!cue.on) { u.uLight.value = 0; u.uK.value = 0.35 + 0.65 * flashK; u.uOpacity.value = flashK; }
+    u.uCut!.value = light > 0 ? R_HULL : 0;
+    if (!cue.on) { u.uLight!.value = 0; u.uK!.value = 0.35 + 0.65 * flashK; u.uOpacity!.value = flashK; }
     else {
       const ms = cue.ms;
-      u.uLight.value = stageValue(ms, 1) * k;
-      (u.uGain.value as Vector3).set(stageValue(ms, 2), stageValue(ms, 3), stageValue(ms, 4));
-      u.uRoll.value = roll; u.uFront.value = cue.front;
-      u.uK.value = stageValue(ms, 7); u.uOpacity.value = stageValue(ms, 8);
+      u.uLight!.value = stageValue(ms, 1) * k;
+      (u.uGain!.value as Vector3).set(stageValue(ms, 2), stageValue(ms, 3), stageValue(ms, 4));
+      u.uRoll!.value = roll; u.uFront!.value = cue.front;
+      u.uK!.value = stageValue(ms, 7); u.uOpacity!.value = stageValue(ms, 8);
     }
-    flash.visible = u.uOpacity.value > 0.01 || u.uLight.value > 0.01 || u.uGlint.value > 0.01;
+    flash.visible = u.uOpacity!.value > 0.01 || u.uLight!.value > 0.01 || u.uGlint!.value > 0.01;
   }
   /** Place the flame and step its puffs: `rx, ry` is the window point on the camera's axis, `by` the booster's middle, `u` its px per unit. */
   function burn(at: At, rx: number, ry: number, by: number, u: number, a: number, fz: number) {
@@ -622,7 +622,7 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
       const puffs = flame.puffs as InstancedMesh, at = puffs.instanceMatrix.array;
       const fz = view.camD / (view.camD - root.position.z);
       for (let i = 0; i < puffs.count; i++) {
-        const k = i * 16, px = cx + at[k + 12] * fz, py = cy - at[k + 13] * fz, r = at[k] * fz * 1.6 + 2;
+        const k = i * 16, px = cx + at[k + 12]! * fz, py = cy - at[k + 13]! * fz, r = at[k]! * fz * 1.6 + 2;
         x0 = Math.min(x0, px - r); x1 = Math.max(x1, px + r); y0 = Math.min(y0, py - r); y1 = Math.max(y1, py + r);
       }
       x0 = clamp(Math.floor(x0), 0, view.cw); x1 = clamp(Math.ceil(x1), 0, view.cw);
@@ -634,9 +634,9 @@ export function createBooster3D(env: { parts: RocketParts; haloMat: ShaderMateri
       renderer.setScissorTest(false);
     },
     setPalette(p) {
-      for (const { m: own, src } of [hullMat, finMat, bellMat]) (own.uniforms.uBase.value as Vector3).copy(src.uniforms.uBase.value as Vector3);
-      flashMat.uniforms.uA.value.set(...p.accent); flashMat.uniforms.uB.value.set(...p.core); flashMat.uniforms.uInk.value.set(...p.ink);
-      (keyMat.uniforms.uCol.value as Vector3).set(...p.ink);
+      for (const { m: own, src } of [hullMat, finMat, bellMat]) (own.uniforms.uBase!.value as Vector3).copy(src.uniforms.uBase!.value as Vector3);
+      flashMat.uniforms.uA!.value.set(...p.accent); flashMat.uniforms.uB!.value.set(...p.core); flashMat.uniforms.uInk!.value.set(...p.ink);
+      (keyMat.uniforms.uCol!.value as Vector3).set(...p.ink);
       flame.setPalette(p);
       soot.setInk(p.ink);
     },

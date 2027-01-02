@@ -37,8 +37,8 @@ function Steel({ id, x0, x1 }: { id: string; x0: number; x1: number }) {
 
 /** A mark's outline, kept inside the hull's own. */
 function scarPath(m: Scar) {
-  const rows = scarRows(m).map(([y, x, w]) => { const R = hullR(y) - 0.25, in_ = (v: number) => Math.max(12 - R, Math.min(12 + R, v)); return [y, in_(x - w), in_(x + w)]; });
-  return `M${[...rows.map(([y, l]) => `${f2(l)} ${f2(y)}`), ...rows.slice().reverse().map(([y, , r]) => `${f2(r)} ${f2(y)}`)].join(' L')}Z`;
+  const rows = scarRows(m).map(([y, x, w]) => { const R = hullR(y)! - 0.25, in_ = (v: number) => Math.max(12 - R, Math.min(12 + R, v)); return [y, in_(x - w), in_(x + w)]; });
+  return `M${[...rows.map(([y, l]) => `${f2(l!)} ${f2(y!)}`), ...rows.slice().reverse().map(([y, , r]) => `${f2(r!)} ${f2(y!)}`)].join(' L')}Z`;
 }
 /**
  * What its flights home have left on the tiles facing us (core/wear shipScars; the 3D hull paints the same, rocketParts3d): pale scars, ash white and
@@ -60,7 +60,7 @@ function ShipWear() {
  */
 export function paintScars(seed: number) {
   const marks = shipScars(seed);
-  for (const el of document.querySelectorAll<SVGPathElement>('.rocket__wear [data-scar]')) el.setAttribute('d', scarPath(marks[Number(el.dataset.scar)]));
+  for (const el of document.querySelectorAll<SVGPathElement>('.rocket__wear [data-scar]')) el.setAttribute('d', scarPath(marks[Number(el.dataset.scar)]!));
 }
 
 export function RocketBody() {
@@ -88,7 +88,7 @@ const HULL_R: number[] = (() => {
   const pts: Array<[number, number]> = [];
   for (let i = 0; i <= 400; i++) {
     const t = i / 400, m = 1 - t;
-    const b = (c: readonly number[]) => m * m * m * c[0] + 3 * m * m * t * c[1] + 3 * m * t * t * c[2] + t * t * t * c[3];
+    const b = (c: readonly number[]) => m * m * m * c[0]! + 3 * m * m * t * c[1]! + 3 * m * t * t * c[2]! + t * t * t * c[3]!;
     pts.push([b(NOSE.y), b(NOSE.r)]);
   }
   const out: number[] = [];
@@ -97,8 +97,8 @@ const HULL_R: number[] = (() => {
     if (y <= NOSE.apexY) { out.push(0); continue; }
     if (y >= NOSE.runY) { out.push(6); continue; }
     let j = 1;
-    while (j < pts.length - 1 && pts[j][0] < y) j++;
-    const [y0, r0] = pts[j - 1], [y1, r1] = pts[j];
+    while (j < pts.length - 1 && pts[j]![0] < y) j++;
+    const [y0, r0] = pts[j - 1]!, [y1, r1] = pts[j]!;
     out.push(r0 + ((r1 - r0) * (y - y0)) / Math.max(1e-6, y1 - y0));
   }
   return out;
@@ -106,7 +106,7 @@ const HULL_R: number[] = (() => {
 /** The hull's half-width at drawing y (exported for the geometry test). */
 export const hullR = (y: number) => {
   const k = Math.min(112, Math.max(0, y * 4)), i = Math.floor(k), f = k - i;
-  return i >= 112 ? HULL_R[112] : HULL_R[i] + (HULL_R[i + 1] - HULL_R[i]) * f;
+  return i >= 112 ? HULL_R[112] : HULL_R[i]! + (HULL_R[i + 1]! - HULL_R[i]!) * f;
 };
 const D2R = Math.PI / 180;
 /** Half the width of the tiled side, degrees round the hull from the window (the 3D hull's TILES_DEG). */
@@ -132,11 +132,11 @@ export function rocketRollArt(phi: number): RollArt {
   let seen = false;
   for (let i = 0; i < 48; i++) {
     const b = (i / 48) * 2 * Math.PI, dx = 2.8 * Math.cos(b), y = 12 + 2.8 * Math.sin(b), R = hullR(y);
-    const a = Math.asin(Math.max(-1, Math.min(1, dx / R))) + w;
+    const a = Math.asin(Math.max(-1, Math.min(1, dx / R!))) + w;
     if (Math.cos(a) > 0) seen = true;
     const aa = Math.cos(a) > 0 ? a : Math.sin(a) >= 0 ? Math.PI / 2 : -Math.PI / 2;
     // Kept 0.7 inside the limb, so the porthole going round never bites the hull's outline.
-    pts.push(`${f2(12 + Math.max(-(R - 0.7), Math.min(R - 0.7, R * Math.sin(aa))))} ${f2(y)}`);
+    pts.push(`${f2(12 + Math.max(-(R! - 0.7), Math.min(R! - 0.7, R! * Math.sin(aa))))} ${f2(y)}`);
   }
   const win = seen ? `M${pts.join(' L')} Z` : '';
   // The bare steel, all of the hull but the TILES each side of the window: what of it has come round into view, at either edge.
@@ -148,8 +148,8 @@ export function rocketRollArt(phi: number): RollArt {
     const left: string[] = [], right: string[] = [];
     for (let y: number = NOSE.apexY; y < 26.01; y = y === NOSE.apexY ? 2 : y < 6 ? y + 0.5 : y + 2) {
       const R = hullR(y);
-      left.push(`${f2(12 + R * Math.sin(lo * D2R))} ${f2(y)}`);
-      right.unshift(`${f2(12 + R * Math.sin(hi * D2R))} ${f2(y)}`);
+      left.push(`${f2(12 + R! * Math.sin(lo * D2R))} ${f2(y)}`);
+      right.unshift(`${f2(12 + R! * Math.sin(hi * D2R))} ${f2(y)}`);
     }
     steel += `M${left.join(' L')} L${right.join(' L')} Z`;
   }
@@ -327,10 +327,10 @@ export function moonOutline(seed: number): string {
   }
   // Catmull-Rom through the points, as cubic Beziers.
   const P = (i: number) => pts[(i + n) % n];
-  let d = `M${P(0)[0].toFixed(2)} ${P(0)[1].toFixed(2)}`;
+  let d = `M${P(0)![0].toFixed(2)} ${P(0)![1].toFixed(2)}`;
   for (let i = 0; i < n; i++) {
     const p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
-    d += `C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(2)} ${(p1[1] + (p2[1] - p0[1]) / 6).toFixed(2)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(2)} ${(p2[1] - (p3[1] - p1[1]) / 6).toFixed(2)} ${p2[0].toFixed(2)} ${p2[1].toFixed(2)}`;
+    d += `C${(p1![0] + (p2![0] - p0![0]) / 6).toFixed(2)} ${(p1![1] + (p2![1] - p0![1]) / 6).toFixed(2)} ${(p2![0] - (p3![0] - p1![0]) / 6).toFixed(2)} ${(p2![1] - (p3![1] - p1![1]) / 6).toFixed(2)} ${p2![0].toFixed(2)} ${p2![1].toFixed(2)}`;
   }
   return `${d}Z`;
 }

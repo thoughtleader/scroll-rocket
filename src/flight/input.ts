@@ -68,7 +68,7 @@ export function createInput(r: Rig) {
         ship.goAround = ship.stage === 'flip'; ship.bAy.m = 0;
         // (the sway it fell with is where its nose is seen: the nose goes on from there)
         ship.ang = wrap(ship.ang + swayAt(ship, world.tune.deorbit, t));
-        ship.phase = 'chase'; ship.rising = true; ship.inLane = false; ship.launchT = -1e9; ship.touched = false; ship.tThumbPrev = thumb(); ship.acc = 0; ship.plasmaCur = 0; mind.engageT = t; mind.stayFrom = t; mind.maxScroll = scrollY;
+        ship.phase = 'chase'; ship.rising = true; ship.inLane = false; ship.launchT = -1e9; ship.touched = false; ship.tThumbPrev = thumb(); if (!(world.tune.goAim > 0)) ship.acc = 0; ship.plasmaCur = 0; mind.engageT = t; mind.stayFrom = t; mind.maxScroll = scrollY;
         logEv(t, 'relight (scrolled mid-landing)');
         seq.send({ type: 'relight' });
         burst(t, q.x, q.y, 6, 80, 30);
@@ -196,7 +196,7 @@ export function createInput(r: Rig) {
     const kinds: Man['kind'][] = ship.phase === 'chase' ? ['tumble', 'side', 'flip'] : ['tumble', 'side'];
     const kind = kinds[ship.manCount++ % kinds.length];
     const dir = Math.random() < 0.5 ? -1 : 1;
-    ship.man = { kind, t0: t, dur: kind === 'tumble' ? 2000 : kind === 'side' ? 1300 : 1700, dir, n: 0, acc: t };
+    ship.man = { kind: kind!, t0: t, dur: kind === 'tumble' ? 2000 : kind === 'side' ? 1300 : 1700, dir, n: 0, acc: t };
     mind.engageT = t; markEng('manoeuvre', t); ship.landWanted = false;
     r.tell('manoeuvre'); // (it writes no line in the log, so the host is told by name)
     if (kind === 'tumble') { const h = headVec(); rcsPuff(t, 1, dir, dir * h.rx, dir * h.ry, 0); rcsPuff(t, -1, -dir, -dir * h.rx, -dir * h.ry, 0); }

@@ -19,7 +19,7 @@ export type Keepout = Box & { on: boolean; clear: number; fade: number; lead: nu
  */
 export const SAT_REACH = 8.8, SHARD_REACH = 2, FLASH_REACH = 5;
 /** The farthest any place of a solid (loose triangles: x, y, z after each other) is from its middle. */
-export const reachOf = (positions: ArrayLike<number>) => { let m = 0; for (let i = 0; i < positions.length; i += 3) m = Math.max(m, Math.hypot(positions[i], positions[i + 1], positions[i + 2])); return m; };
+export const reachOf = (positions: ArrayLike<number>) => { let m = 0; for (let i = 0; i < positions.length; i += 3) m = Math.max(m, Math.hypot(positions[i]!, positions[i + 1]!, positions[i + 2]!)); return m; };
 
 /** How far (x, y) is from the box, px: 0 inside it. */
 export const boxGap = (x: number, y: number, b: Box) => Math.hypot(Math.max(b.l - x, 0, x - b.r), Math.max(b.t - y, 0, y - b.b));
@@ -75,7 +75,7 @@ export function pathFit(xs: ArrayLike<number>, ys: ArrayLike<number>, n: number,
   if (l < 0 && r > 0 && t < 0 && bt > 0) return 0;
   let fit = 1;
   for (let i = 0; i < n; i++) {
-    const x = xs[i], y = ys[i];
+    const x = xs[i]!, y = ys[i]!;
     // where the way out from the middle to this place enters the grown box, as a share of that way
     let a = 0, z = fit;
     if (x !== 0) { const u = l / x, v = r / x; a = Math.max(a, Math.min(u, v)); z = Math.min(z, Math.max(u, v)); } else if (l > 0 || r < 0) continue;
@@ -86,7 +86,7 @@ export function pathFit(xs: ArrayLike<number>, ys: ArrayLike<number>, n: number,
     const px = c & 1 ? r : l, py = c & 2 ? bt : t;
     for (let i = 0, j = n - 1; i < n; j = i++) {
       // the corner as so much of place j and so much of place i: between the two (neither share below 0), the stretch reaches it at the sum of the shares
-      const x0 = xs[j], y0 = ys[j], x1 = xs[i], y1 = ys[i], d = x0 * y1 - y0 * x1;
+      const x0 = xs[j]!, y0 = ys[j]!, x1 = xs[i]!, y1 = ys[i]!, d = x0 * y1 - y0 * x1;
       if (Math.abs(d) < 1e-9) continue;
       const u = (px * y1 - py * x1) / d, v = (x0 * py - y0 * px) / d;
       if (u >= 0 && v >= 0 && u + v < fit) fit = u + v;

@@ -3,7 +3,7 @@ import { seaInk } from '../src/assets/sea';
 import { tyreLoad } from '../src/assets/small-details';
 import { GROUND, TYRES, WORK, restPose, tyreCarry, tyreSpread, workPose } from '../src/core/scene';
 import { initialPad } from '../src/core/pad';
-import { type Matrix, REACT, SEA, WATERLINE, crestAt, etaStep, fanAt, lampAt, ripplesAt, washClock, waterAt, waterClock } from '../src/core/sea';
+import { type Matrix, REACT, SEA, WATERLINE, bargeMs, crestAt, etaStep, fanAt, lampAt, ripplesAt, seaAt, washClock, waterAt, waterClock } from '../src/core/sea';
 
 const WIDTH = 216, AXIS = WIDTH * SEA.rest;
 const m = (): Matrix => [9, 9, 9, 9, 9, 9];
@@ -76,6 +76,28 @@ describe('the wash, the ripples and the wake', () => {
     const one = m(), two = m();
     expect(crestAt(140, 1, AXIS, 4, 2, two)).toBe(crestAt(140, 1, AXIS, 4, 1, one));
     expect(two[3]).toBeGreaterThan(one[3]);
+  });
+});
+
+describe('the water\'s answer on the barge that floats up', () => {
+  const land = 4600, ms = bargeMs(land, 75), sea = (since: number) => seaAt(land + since, WIDTH, ms, land, 75);
+
+  it('the wash, the crests and the ripples meet the barge in its place, the sea up', () => {
+    for (const since of [-REACT.lead, 0, 400]) expect(sea(since)).toMatchObject({ x: AXIS, rise: 1 });
+  });
+
+  it('the wake opens behind a barge that is on its way, and it and the lit lamp are seen before the sea is gone', () => {
+    const q = m();
+    for (const since of [940, 1320, 1780]) {
+      expect(fanAt('wake', since, 1, sea(since).x, 4, 1, q)).toBeGreaterThan(0.5);
+      expect(sea(since).x).toBeLessThan(sea(since - 100).x);
+      expect(sea(since).rise).toBeGreaterThan(0.9);
+    }
+    expect(sea(REACT.secured + REACT.lampOn).rise).toBe(1);
+    let gone = 0;
+    while (!sea(gone).gone) gone += 10;
+    // what is left of the wake as the last of the sea goes is not to be seen
+    expect(fanAt('wake', gone, 1, sea(gone).x, 4, 1, q)).toBeLessThan(0.05);
   });
 });
 

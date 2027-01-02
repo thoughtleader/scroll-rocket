@@ -9,14 +9,14 @@ export function debrisEase(ms: number, from: number, to: number): number {
 
 export function debrisAt(keys: Keys, ms: number, column = 1, linear = false): number {
   for (let i = 1; i < keys.length; ++i) {
-    const b = keys[i];
-    if (ms <= b[0]) {
-      const a = keys[i - 1];
-      const s = linear ? Math.max(0, (ms - a[0]) / (b[0] - a[0])) : debrisEase(ms, a[0], b[0]);
-      return a[column] + (b[column] - a[column]) * s;
+    const b = keys[i]!;
+    if (ms <= b[0]!) {
+      const a = keys[i - 1]!;
+      const s = linear ? Math.max(0, (ms - a[0]!) / (b[0]! - a[0]!)) : debrisEase(ms, a[0]!, b[0]!);
+      return a[column]! + (b[column]! - a[column]!) * s;
     }
   }
-  return keys[keys.length - 1][column];
+  return keys[keys.length - 1]![column]!;
 }
 
 // t=0 when the fragment commits. It crosses the undisturbed pivot at 1250.
@@ -72,5 +72,5 @@ export const flinch = {
 
 /** How far the iris is pinched `ms` after the alarm began, 0 (not at all) to 1 (by the whole of `flinch.depth`). */
 export function flinchAt(ms: number): number {
-  return ms < 0 || ms >= flinch.keys[flinch.keys.length - 1][0] ? 0 : debrisAt(flinch.keys, ms);
+  return ms < 0 || ms >= flinch.keys[flinch.keys.length - 1]![0] ? 0 : debrisAt(flinch.keys, ms);
 }

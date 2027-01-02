@@ -240,8 +240,12 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
 }
 /* Reduced motion, where the rocket would fly: the whole stack stands, still. */
 @media (min-width: 768px) and (hover: hover) and (prefers-reduced-motion: reduce) {
-  .rocket-pill[data-booster] .rocket-pill__icon { scale: var(--rocket-pad-scale, 0.86); }
-  html .rocket-pill[data-booster] .rocket-pill__glyph { margin-inline-start: -0.625rem !important; }
+  :where(html:not([data-rocket-room="off"])) .rocket-pill[data-booster] .rocket-pill__icon { scale: var(--rocket-pad-scale, 0.86); }
+  html:where(:not([data-rocket-room="off"])) .rocket-pill[data-booster] .rocket-pill__glyph { margin-inline-start: -0.625rem !important; }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  :where(html[data-rocket-room="on"]) .rocket-pill[data-booster] .rocket-pill__icon { scale: var(--rocket-pad-scale, 0.86); }
+  html:where([data-rocket-room="on"]) .rocket-pill[data-booster] .rocket-pill__glyph { margin-inline-start: -0.625rem !important; }
 }
 
 /* The rocket's target: where the rocket flies, the native scrollbar is hidden from first paint (the same query as TARGET_MQ in
@@ -260,8 +264,22 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
   html[data-rocket-grounded] :is(.scroll-target, .scroll-target__label, .scroll-target__glhost, .starfield) { display: none !important; }
   /* The flight did not come up: the scrollbar is back (above), so the section marks at rest and their tick are not drawn beside it, as for grounded. */
   html[data-rocket-failed] .scroll-target__marks { display: none !important; }
+  .scroll-target, .scroll-target__label { display: block; }
+}
+/* A page's own --rocket-minw (core/tune markRoom): "on" does under 768 px what the block above does from 768, and "off" takes it back from 768. */
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  html:where([data-rocket-room="on"]) { scrollbar-width: none; }
+  html:where([data-rocket-room="on"]):is([data-rocket-failed], [data-rocket-gone], [data-rocket-grounded]) { scrollbar-width: auto; }
+  :where(html[data-rocket-room="on"]) :is(.scroll-target, .scroll-target__label) { display: block; }
+  html[data-rocket-room="on"][data-rocket-grounded] :is(.scroll-target, .scroll-target__label, .scroll-target__glhost, .starfield) { display: none !important; }
+  html[data-rocket-room="on"][data-rocket-failed] .scroll-target__marks { display: none !important; }
+  html:where([data-rocket-room="off"]) { scrollbar-width: auto; }
+  :where(html[data-rocket-room="off"]) :is(.scroll-target, .scroll-target__label, .scroll-target__glhost) { display: none; }
+}
+/* The rest of the planet's rules, whatever the width: nothing of it is on the page unless one of the two above shows it. */
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
   .scroll-target {
-    display: block; position: fixed; z-index: 899; inset-block: 0; inset-inline-end: 0; width: 0; overflow: hidden;
+    position: fixed; z-index: 899; inset-block: 0; inset-inline-end: 0; width: 0; overflow: hidden;
     pointer-events: none; visibility: hidden; user-select: none;
   }
   .scroll-target[data-show="1"] { visibility: visible; }
@@ -302,7 +320,7 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
      small and muted on a little of the page's paper, left of the moons' reach. Let go, it stays a moment (--target-mark-hold) and fades.
      The name is drawn from data-name, so there is no text node for the star field to clear room round. */
   .scroll-target__label {
-    display: block; position: fixed; z-index: 899; left: 0; top: 0; box-sizing: border-box; padding: 3px 7px; border-radius: 6px;
+    position: fixed; z-index: 899; left: 0; top: 0; box-sizing: border-box; padding: 3px 7px; border-radius: 6px;
     background: color-mix(in oklab, var(--paper) 94%, transparent); color: var(--muted); font-size: 0.8125rem; font-weight: 500; line-height: 1.2;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; user-select: none;
     opacity: 0; transition: opacity var(--target-mark-fade, 180ms) ease-in var(--target-mark-hold, 150ms);
@@ -319,6 +337,11 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
 @media (min-width: 768px) and (prefers-reduced-motion: no-preference) and (hover: hover) {
   .scroll-target__glhost { display: block; position: fixed; z-index: 901; top: 0; bottom: 0; right: 0; width: 0; pointer-events: none; }
   .scroll-target__glhost[data-gl="0"] { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  :where(html[data-rocket-room="on"]) .scroll-target__glhost { display: block; position: fixed; z-index: 901; top: 0; bottom: 0; right: 0; width: 0; pointer-events: none; }
+  :where(html[data-rocket-room="on"]) .scroll-target__glhost[data-gl="0"] { display: none; }
+  :where(html[data-rocket-room="off"]) .scroll-target__glhost { display: none; }
 }
 .scroll-target__gl { position: absolute; left: 0; top: 0; display: block; pointer-events: none; }
 .scroll-target[data-gl="1"] .target__art > :not(.target__hit) { display: none; }
@@ -349,26 +372,45 @@ html[data-tower]:not([data-tower="off"]) .pad__beacon { animation: tower-beacon 
 /* With a mouse and 768px or more the pill stands narrow in the window's corner, and the rocket and its pad stand directly on its top
    edge. --rocket-stand-room is the height they take above it, which the planet keeps clear of. */
 @media (min-width: 768px) and (hover: hover) {
-  .rocket-pill {
+  :where(html:not([data-rocket-room="off"])) .rocket-pill {
     --rocket-stand-room: 57px;
     inset-inline-end: 0.5rem; inline-size: 4rem; block-size: 2.625rem; padding: 0; gap: 0;
   }
   /* The grow starts as a line at the pill's top edge, under the rocket's feet, and opens down and out. */
-  .rocket-pill[data-pill="off"]::before { inset: 0 50% 100% 50%; }
-  .rocket-pill .rocket-pill__glyph { position: absolute; inset-inline-start: 50%; inset-block-end: calc(100% + 0.2px); margin: 0 0 0 -0.625rem; transition: none; }
-  html[data-tower]:not([data-tower="off"]) .rocket-pill { translate: none; }
+  :where(html:not([data-rocket-room="off"])) .rocket-pill[data-pill="off"]::before { inset: 0 50% 100% 50%; }
+  :where(html:not([data-rocket-room="off"])) .rocket-pill .rocket-pill__glyph { position: absolute; inset-inline-start: 50%; inset-block-end: calc(100% + 0.2px); margin: 0 0 0 -0.625rem; transition: none; }
+  html[data-tower]:not([data-tower="off"]):where(:not([data-rocket-room="off"])) .rocket-pill { translate: none; }
   /* The bare rocket (no booster under it) takes less room over the button. */
-  .rocket-pill:not([data-booster]) { --rocket-stand-room: 30px; }
+  :where(html:not([data-rocket-room="off"])) .rocket-pill:not([data-booster]) { --rocket-stand-room: 30px; }
   /* Open: the rocket stays on its pad above; the word gives way to an x, and stays in the tree as the button's name. */
-  .rocket-pill[data-open] .rocket-pill__label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .rocket-pill[data-open] .rocket-pill__close { display: grid; }
+  :where(html:not([data-rocket-room="off"])) .rocket-pill[data-open] .rocket-pill__label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  :where(html:not([data-rocket-room="off"])) .rocket-pill[data-open] .rocket-pill__close { display: grid; }
+}
+/* The same under 768px where the page's --rocket-minw says so. */
+@media (hover: hover) {
+  :where(html[data-rocket-room="on"]) .rocket-pill {
+    --rocket-stand-room: 57px;
+    inset-inline-end: 0.5rem; inline-size: 4rem; block-size: 2.625rem; padding: 0; gap: 0;
+  }
+  :where(html[data-rocket-room="on"]) .rocket-pill[data-pill="off"]::before { inset: 0 50% 100% 50%; }
+  :where(html[data-rocket-room="on"]) .rocket-pill .rocket-pill__glyph { position: absolute; inset-inline-start: 50%; inset-block-end: calc(100% + 0.2px); margin: 0 0 0 -0.625rem; transition: none; }
+  html[data-tower]:not([data-tower="off"]):where([data-rocket-room="on"]) .rocket-pill { translate: none; }
+  :where(html[data-rocket-room="on"]) .rocket-pill:not([data-booster]) { --rocket-stand-room: 30px; }
+  :where(html[data-rocket-room="on"]) .rocket-pill[data-open] .rocket-pill__label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  :where(html[data-rocket-room="on"]) .rocket-pill[data-open] .rocket-pill__close { display: grid; }
 }
 
 /* The plain pill (under 768px, or on touch) has the rocket alone, and the icon turns into an x while the panel is open. */
 @media not all and (min-width: 768px) and (hover: hover) {
-  .rocket-pill .pad { display: none; }
-  .rocket-pill[data-open] .rocket-pill__icon { opacity: 0; rotate: 90deg; }
-  .rocket-pill[data-open] .rocket-pill__x { opacity: 1; rotate: 0deg; }
+  :where(html:not([data-rocket-room="on"])) .rocket-pill .pad { display: none; }
+  :where(html:not([data-rocket-room="on"])) .rocket-pill[data-open] .rocket-pill__icon { opacity: 0; rotate: 90deg; }
+  :where(html:not([data-rocket-room="on"])) .rocket-pill[data-open] .rocket-pill__x { opacity: 1; rotate: 0deg; }
+}
+/* The same from 768px where the page's --rocket-minw says the window is too narrow. */
+@media (hover: hover) {
+  :where(html[data-rocket-room="off"]) .rocket-pill .pad { display: none; }
+  :where(html[data-rocket-room="off"]) .rocket-pill[data-open] .rocket-pill__icon { opacity: 0; rotate: 90deg; }
+  :where(html[data-rocket-room="off"]) .rocket-pill[data-open] .rocket-pill__x { opacity: 1; rotate: 0deg; }
 }
 
 /* The barge's sea by the pad's button (flight/sea): under the planet (899), the pill and the panel (900), and it takes no pointer. */

@@ -16,6 +16,18 @@ export const FROST = 'radial-gradient(circle, #fff 42%, color-mix(in oklab, var(
 /** A flake's width as a share of a puff's (7 px), and how long it lasts for each ms the drawing gives it (a puff fades all its life, so it is gone to the eye well before its end). */
 const FLAKE = 0.3, FLAKE_LAST = 1.4;
 
+/** How much wider a fully soft puff of the landing burn is: a fade from the middle to nothing then holds the ink the flat round did. */
+const SOFT_WIDE = 0.7;
+let soft = { k: 0, wide: 1, look: SMOKE };
+/**
+ * A puff of the landing burn as soft vapour, `k` the tune's `burnSoft`: `look` is what its span is painted with, solid as far as 1 - `k` of the way out
+ * and clear at its edge, and `wide` what its size is multiplied by. At 0 it is the flat round it was. Made again only where `k` has changed.
+ */
+export function burnSoft(k: number) {
+  if (k !== soft.k) soft = { k, wide: 1 + SOFT_WIDE * k, look: k > 0 ? `radial-gradient(circle closest-side, ${SMOKE} ${Math.round(100 * (1 - k))}%, transparent)` : SMOKE };
+  return soft;
+}
+
 // Smoke moves in straight lines; vapor (vap) is integrated instead: heavier than air, it sinks (g), slows (k), and on the floor it spreads and rolls.
 export type Puff = { el: HTMLSpanElement; t0: number; life: number; x: number; y: number; vx: number; vy: number; s0: number; s1: number; a: number; live: boolean; vap: boolean; g: number; k: number; floor: number; cx: number };
 
@@ -80,8 +92,8 @@ export function createParticles(r: Rig) {
     if (ship.liftT !== lift) { lift = ship.liftT; if (lift >= 0 && seq.s.booster && seq.s.stacked) { frostT = lift; shed = 0; } }
     if (frostT < 0) return;
     const amount = world.tune.frost, n = Math.min(frost.drops.length, Math.round(frost.drops.length * amount));
-    while (shed < n && t - frostT >= frost.drops[shed][0]) {
-      const [, , ax, ay, vx, vy, life, , , size] = frost.drops[shed++];
+    while (shed < n && t - frostT >= frost.drops[shed]![0]) {
+      const [, , ax, ay, vx, vy, life, , , size] = frost.drops[shed++]!;
       const h = headVec(), u = (world.tune.size / 24) * ship.sCur * ship.zK, s = FLAKE * size * Math.max(1, amount);
       emit(t, ship.x + ship.fxNow.ox + (h.rx * (ax - 12) - h.nx * (ay - 14.6)) * u, ship.y + ship.fxNow.oy + (h.ry * (ax - 12) - h.ny * (ay - 14.6)) * u,
         (driftX(life, vx) / life) * 1000, (fallY(life, vy) / life) * 1000, life * FLAKE_LAST, s, s * 0.8, 0.95, FROST);
@@ -125,6 +137,6 @@ export function createParticles(r: Rig) {
       p.el.style.opacity = (p.a * (1 - k) * (1 - k)).toFixed(2);
     }
   };
-  return { puffs, puffQ, emit, anyPuff, rcsPuff, rcsSpot, rcsAxial, rcsSide, burst, renderPuffs, RCS };
+  return { puffs, puffQ, emit, anyPuff, rcsPuff, rcsSpot, rcsAxial, rcsSide, burst, burnSoft, renderPuffs, RCS };
 }
 export type Particles = ReturnType<typeof createParticles>;

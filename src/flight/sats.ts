@@ -173,14 +173,17 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     card = dealFate(fates, rand, still ? 0 : tune.nearPass, tune.gearJobs > 0 && !still ? tune.salvage : 0, still ? 0 : tune.dodge, tune.loss);
     doomed = card === NEAR || card === ASIDE || card === STRUCK;
     plan = card === NEAR ? WATCHES : card === ASIDE ? STEPS : card === STRUCK ? (!still && tune.dodge > 0 && rand() < SHORT_OF ? SHORT : STAYS) : -1;
-    r.logEv(t, FATES[card]);
+    r.logEv(t, FATES[card]!);
   };
   // since when the ship has been home with things still round the planet (-1: it is not)
   let leftAt = -1;
   // a host has asked for a turn of the gear on this flight (`cue('gear')`), and how many it has asked for on this visit
   let geared = false, gearCues = 0;
+  // a cue for the satellites, the rocks or the gear has been accepted and what it asked for has not begun yet, or is under way: the long idle's call may wait
+  // for it (flight/flight, --rocket-ask-hold). And whether this flight has its satellites before its gear (--rocket-sats-first, read at liftoff).
+  let satsOwed = false, rocksOwed = false, gearOwed = false, satsFirst = false;
   /** The ship's own part is over: nothing more is let out, thrown or aimed. What is out stays where it is. */
-  const quiet = () => { left = 0; ship.poise = 0; done = false; had = 0; again = false; forced = false; cued = false; missed = false; shutAt = 0; rocksAt = -1; rocksCued = false; noCloud(); passing = coming = false; bay.cargo = 0; if (geared) { geared = false; gear.force = 0; } };
+  const quiet = () => { left = 0; ship.poise = 0; done = false; had = 0; again = false; forced = false; cued = false; missed = false; shutAt = 0; rocksAt = -1; rocksCued = false; satsOwed = rocksOwed = gearOwed = false; noCloud(); passing = coming = false; bay.cargo = 0; if (geared) { geared = false; gear.force = 0; } };
   const reset = () => { clearSwarm(sw); quiet(); leftAt = -1; if (space) send(false); };
 
   /** What ScrollTarget has in slot `i`, moved to the planet's middle, its depth in px like the swarm's. */
@@ -195,8 +198,8 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   const step = (dt: number, aim: Obstacle | null) => {
     const n = scrollTarget.moonN / 2;
     for (let i = 0; i < moons.length; i++) {
-      if (i < n) { look(i, moons[i]); look(n + i, clouds[i]); }
-      else moons[i].r = clouds[i].r = 0;
+      if (i < n) { look(i, moons[i]!); look(n + i, clouds[i]!); }
+      else moons[i]!.r = clouds[i]!.r = 0;
     }
     const struck = stepSwarm(sw, dt, scrollTarget.pos.r, moons, clouds, aim, aim && way);
     for (let i = 0; i < moons.length; i++) if (struck & (1 << i)) { r.logEv(r.time.clock, 'a piece strikes a moon'); scrollTarget.blastMoon(i); }
@@ -214,11 +217,11 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   const rocks = (anyway: boolean) => {
     const p = scrollTarget.pos;
     for (let i = 0; i < sw.sats.length && thrown < 2; i++) {
-      if (!sw.sats[i].live || sw.rocks.some((k) => k.live && k.prey === i) || !(anyway || inView(ahead(sw, i, ROCK_TIME[thrown], there2)))) continue;
+      if (!sw.sats[i]!.live || sw.rocks.some((k) => k.live && k.prey === i) || !(anyway || inView(ahead(sw, i, ROCK_TIME[thrown]!, there2)))) continue;
       from.x = scrollTarget.glLeft + 6 - p.cx; from.z = 0.8 * p.r;
       from.y = Math.min(world.dims.vh - 30, Math.max(30, p.cy + (thrown ? 2.1 : -2.3) * p.r)) - p.cy;
       sw.hard = world.tune.strike;
-      if (throwRock(sw, from, i, ROCK_TIME[thrown], thrown) && !thrown++) r.logEv(r.time.clock, 'two rocks come in');
+      if (throwRock(sw, from, i, ROCK_TIME[thrown]!, thrown) && !thrown++) r.logEv(r.time.clock, 'two rocks come in');
     }
     return thrown >= 2;
   };
@@ -306,7 +309,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   /** Nothing is asked of the gear and nothing is offered: the flight is over, or the ship is not whole. A panel it had hold of is gone with it. */
   const gearOff = () => {
     const gp = gear.panel;
-    if ((gp.on >= 2 || gear.staged) && sw.pieces[gp.i]) sw.pieces[gp.i].live = false;
+    if ((gp.on >= 2 || gear.staged) && sw.pieces[gp.i]) sw.pieces[gp.i]!.live = false;
     gear.ask = 0; gear.lit = -1; gear.white = 0; gp.on = 0; gp.i = -1; gear.staged = false;
     relayOf = 0; relayDue = relayNow = salvageOf = salvageDue = kept = false; asked = taken = 0; calmBy = 0;
     r.flight.act.job = false;
@@ -363,11 +366,11 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
       let best = -1, near = SALVAGE_NEAR;
       if (salvageDue && gear.jobs > 0 && free && hatch && lull.act <= 0 && cloud > SALVAGE_AFTER && sw.hunter < 0 && !sw.rocks.some((k) => k.live))
         for (let i = 0; i < sw.pieces.length; i++) {
-          const b = sw.pieces[i], d = Math.hypot(b.x - mark.x, b.y - mark.y, b.z - mark.z);
+          const b = sw.pieces[i]!, d = Math.hypot(b.x - mark.x, b.y - mark.y, b.z - mark.z);
           if (b.live && b.shape === 1 && b.kind === 0 && d < near && (b.life - b.age) * 1000 >= salvage.minLifeMs && inView(b)) { near = d; best = i; }
         }
       if (best >= 0) {
-        const b = sw.pieces[best];
+        const b = sw.pieces[best]!;
         gp.on = 1; gp.i = best; gp.x = b.x; gp.y = b.y; gp.z = b.z; gp.turn = b.turn; gp.rate = b.rate; gp.size = b.size;
         if (orbitSeen(o, p.r, SALVAGE_VIEW, world.dims.cw, world.dims.vh, o.z > 0 && mark.x < -0.5 * p.r)) want = 2;
       } else if (gp.on === 1) { gp.on = 0; gp.i = -1; }
@@ -407,7 +410,10 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     // it by the day or the page), and is dealt the wait before its own gear first comes out (--rocket-wait-jitter; the gear reads it, rocketParts3d)
     if (home) {
       if (leftAt >= 0) reset();
-      const tune = world.tune, dealt = flightDeal(opens, opensNext, opens === null ? firstOpens(tune.opens, today(), planetFor(location.pathname, 3), pageDraw(location.pathname)) : 'sats', tune.waitJitter, Math.random());
+      const tune = world.tune;
+      satsFirst = tune.satsFirst >= 0.5;
+      const dealt = flightDeal(opens, opensNext, opens === null ? firstOpens(tune.opens, today(), planetFor(location.pathname, 3), pageDraw(location.pathname)) : 'sats', tune.waitJitter, Math.random(), satsFirst);
+      r.flight.act.satsWait = satsWait(dealt.opens, 1, satsFirst); r.flight.act.satsFirst = satsFirst;
       turnFirst = opens === null && opensNext === null && dealt.opens === 'turn';
       home = false; salvaged = false; trips++; opens = dealt.opens; opensNext = null; had = 0; again = false; lastOut = -1; poled = false;
       gearFirst.s = waitNext >= 0 ? waitNext : dealt.gear; waitNext = -1;
@@ -441,9 +447,10 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     poled = o.turn === 3;
     const encore = done && left === 0 && mayEncore(world.tune.batches, had, out, Math.max(lastOut, ship.apart.satsT, ship.apart.turnT), t) && r.flight.level();
     // (a first flight that the page load's draw has open with the turn waits for them as long as any flight that opens with the turn)
-    const due = slowAt >= 0 && orbitSettled(o) && (done ? encore : t - slowAt >= satsWait(opens, turnFirst ? 2 : trips) && orbitQuiet(ship.apart.turnT, t));
+    const due = slowAt >= 0 && orbitSettled(o) && (done ? encore : t - slowAt >= satsWait(opens, turnFirst ? 2 : trips, satsFirst) && orbitQuiet(ship.apart.turnT, t));
     // A host's cue keeps the quiet stretch after the turn up over the poles, as their own wait does. It is for this flight: one that is on its way down has
     // lost it. And it never adds to satellites that are out (the cue is refused while any are; this holds it too).
+    if (cued) satsOwed = true;
     if (cued && ship.phase !== 'chase') cued = false;
     if (cued && left === 0 && there && flying && orbitQuiet(ship.apart.turnT, t) && !sw.sats.some((b) => b.live)) { cued = false; forced = true; }
     if (left === 0 && there && flying && !ship.returning && (forced || (due && !company && !bay.busy && orbitSeen(o, p.r, SATS_VIEW, world.dims.cw, world.dims.vh, o.z > 0.7 * p.r && x < p.cx + 0.2 * p.r)))) {
@@ -471,7 +478,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
         train.th = o.th;
         const i = launch(sw, train, from, p.r, left * apart, out ? bay.dx * EJECT : 0, out ? bay.dy * EJECT : 0);
         // now and then one catches the light on a panel as it opens (never with motion reduced)
-        if (i >= 0) { released++; sw.sats[i].glint = !calm.matches && (glintNext || glintDue(released, world.tune.glint)); glintNext = false; }
+        if (i >= 0) { released++; sw.sats[i]!.glint = !calm.matches && (glintNext || glintDue(released, world.tune.glint)); glintNext = false; }
         // (the host hears of them here, with the hatch open and the first one out of it: not when they were asked for, which can be long before)
         if (i >= 0 && !told) { told = true; r.tell('satellites'); }
         left = i < 0 ? 0 : left - 1;
@@ -483,6 +490,8 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     // It stands upright from the moment they are due until the hatch has shut behind the last, and the hatch opens only once it stands.
     ship.poise = flying && !ship.returning && (left > 0 || t < shutAt + STAND_AFTER) ? 1 : 0;
     if (ship.poise) ship.apart.satsT = t;
+    // (a cue for them is met once the hatch has shut behind the last, whether they were let out for it or were about to be anyway)
+    satsOwed &&= cued || forced || ship.poise !== 0;
     // On a flight that opens with them the turn up over the poles waits until they have been asked for (from then the quiet stretch after them keeps it off),
     // or until a host asks for the turn (`cue('turn')`: it then goes first, and the satellites keep their quiet stretch after it);
     // not where there is no planet in 3D to let them out round, or the turn would wait for ever. (Under a trace none of this runs: the turn comes as recorded.)
@@ -504,11 +513,15 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     bay.cargo = hatchAsk(flying, ship.returning, left > 0, ship.poiseK >= 0.98 || !ship.r3d, t < shutAt, (due && !company) || dodging || stir);
     // (a relay and a salvage wait for the quiet stretch after the turn up over the poles, as the satellites do: core/orbit orbitQuiet; a check's own do not)
     gearStep(t, dt, flying && there && !company && seenShip && !!ship.r3d && orbitSettled(o) && (orbitQuiet(ship.apart.turnT, t) || relayNow || gear.staged));
+    // A cued turn of the gear is still waiting while the bay has not taken the word, and then under way until the bay is shut again.
+    gearOwed = geared && (gear.force > 0 || (gearOwed && bay.busy));
+    if (rocksCued) rocksOwed = true;
     if (rocksAt >= 0 && t >= rocksAt) {
       if (!flying || !sw.sats.some((b) => b.live)) rocksAt = -1;
       else if (there) rocksAt = rocks(t >= aimBy) || t >= aimBy ? -1 : t + 250;
     }
     if (rocksAt < 0) rocksCued = false;
+    rocksOwed &&= rocksCued || sw.rocks.some((k) => k.live);
     if (!swarmBusy(sw)) { noCloud(); if (passing || coming) callOff(t); if (space) send(false); return; }
     if (there) {
       let pieces = 0;
@@ -571,7 +584,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
           // On a fair line beside the hull, in view, and it will not touch: it is held to its pass from here. The ship makes no push and fires nothing: it turns
           // its nose a little toward the piece and opens its porthole wide as it goes by (flight/flight, from a step of no length with its thrusters spent).
           const g = NEAR_GAP * mark.r;
-          if (!ship.man && onLine(sw, mark.r) && inView(sw.pieces[sw.hunter]) && roomy(p.cx + way.x, p.cy + way.y) && orbitView(o, p.r, world.dims.cw, world.dims.vh, PASS_VIEW) >= PASS_VIEW
+          if (!ship.man && onLine(sw, mark.r) && inView(sw.pieces[sw.hunter]!) && roomy(p.cx + way.x, p.cy + way.y) && orbitView(o, p.r, world.dims.cw, world.dims.vh, PASS_VIEW) >= PASS_VIEW
             && passGap(sw, way.ay * nearSide, -way.ax * nearSide, g, true) >= NEAR_LEAST * mark.r && commit(sw)) {
             passing = played = true; passAt = t;
             d.ms = 0; d.offT = -1; d.jets = dodge.jetMs.length; d.side = nearSide; d.px = 0; d.nx = d.ny = 0;
@@ -579,7 +592,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
           } else if (sw.hunt > HUNT + LINE_WAIT) { letGo(sw); tries++; tryAt = t + AGAIN; }
         } else if (sw.hunter >= 0 && sw.way.lead !== 0) {
           // On a fair line, in view, with room to step: it is held to its pass from here, and the ship fires (flight/flight reads `ship.dodge`).
-          const piece = sw.pieces[sw.hunter], short = plan === SHORT;
+          const piece = sw.pieces[sw.hunter]!, short = plan === SHORT;
           if (!ship.man && onLine(sw, mark.r) && inView(piece) && orbitView(o, p.r, world.dims.cw, world.dims.vh, PASS_VIEW) >= PASS_VIEW && stepTo(dodgeDistance(mark.r, short), !short) && commit(sw)) {
             passing = played = true; passAt = t;
             d.ms = 0; d.offT = -1; d.jets = 0; d.side = step2.side; d.px = step2.far; d.nx = -way.ay * step2.side; d.ny = way.ax * step2.side;
@@ -635,8 +648,11 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     hatch: bay.cargo > 0, coming: left > 0 || cued || forced, standing: ship.poise !== 0 || ship.poiseK !== 0, job: relayDue || asked !== 0 || taken !== 0,
     rocks: hitAt >= 0 || sw.hunter >= 0 || passing || ship.dodge.ms >= 0 || gearWaits(rocksAt >= 0 || sw.rocks.some((k) => k.live), doomed === null ? -1 : cloud, doomed === true, SALVAGE_AFTER),
   });
+  r.flight.act.owed = () => !off && (satsOwed || rocksOwed || gearOwed);
+  // (for a long stay's second turn: this flight's batches have all been out, and nothing of theirs or of any wreckage is still round the planet)
+  r.flight.act.over = () => !off && done && left === 0 && !cued && !forced && !swarmBusy(sw) && !mayEncore(world.tune.batches, had, 0, 0, QUIET_MS);
   /** The satellites that are out with no rock on its way to them: the ones a rock can still be thrown at (`rocks`). */
-  const preySats = () => { let n = 0; for (let i = 0; i < sw.sats.length; i++) if (sw.sats[i].live && !sw.rocks.some((k) => k.live && k.prey === i)) n++; return n; };
+  const preySats = () => { let n = 0; for (let i = 0; i < sw.sats.length; i++) if (sw.sats[i]!.live && !sw.rocks.some((k) => k.live && k.prey === i)) n++; return n; };
   r.cues.satellites = () => {
     if (off || !seq.s.booster || blocked() || !scrollTarget.gl) return false;
     if (!maySats({ flying: ship.phase === 'chase', whole: ship.lostT < 0 && hitAt < 0, homeward: r.homeOwed(), asked: cued || forced, coming: left, live: liveSats() })) return false;
@@ -727,7 +743,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
     salvage: (fate: 0 | 1 | 2 = 0) => {
       const i = sw.pieces.findIndex((b) => !b.live), o = ship.orbit;
       if (i < 0 || ship.phase !== 'chase' || !o.on || ship.lostT >= 0 || hitAt >= 0 || taken || kept || gear.staged) return false;
-      Object.assign(sw.pieces[i], { live: true, age: 0, life: 90, kind: 0, size: 1, shape: 1, far: o.far, inc: o.inc, ax: o.ax, th: o.th, wfar: o.far, winc: o.inc, wax: o.ax, pace: 1, wpace: 1, ox: 0, oy: 0, oz: 0, vx: 0, vy: 0, vz: 0, k: 0.3, lag: 0, x: mark.x, y: mark.y, z: mark.z, turn: 0.6, rate: 1.1 });
+      Object.assign(sw.pieces[i]!, { live: true, age: 0, life: 90, kind: 0, size: 1, shape: 1, far: o.far, inc: o.inc, ax: o.ax, th: o.th, wfar: o.far, winc: o.inc, wax: o.ax, pace: 1, wpace: 1, ox: 0, oy: 0, oz: 0, vx: 0, vy: 0, vz: 0, k: 0.3, lag: 0, x: mark.x, y: mark.y, z: mark.z, turn: 0.6, rate: 1.1 });
       Object.assign(gear.panel, { on: 1, i, turn: 0.6, rate: 1.1, size: 1 });
       gear.staged = true; gear.fate = fate; doomed = false; sw.r = scrollTarget.pos.r; r.start();
       return true;
@@ -745,7 +761,7 @@ export function createSats(r: Rig, rand: () => number = Math.random) {
   /** For the visitor (flight/alien): a satellite it could go after, in view on our side of the planet (-1: none); where one is, window px; and one taken, with no pieces. */
   const pick = () => {
     const p = scrollTarget.pos;
-    for (let i = 0; i < sw.sats.length; i++) { const b = sw.sats[i]; if (b.live && b.z > 0 && p.cx + b.x < r.world.dims.cw - 30 && p.cy + b.y > 30) return i; }
+    for (let i = 0; i < sw.sats.length; i++) { const b = sw.sats[i]!; if (b.live && b.z > 0 && p.cx + b.x < r.world.dims.cw - 30 && p.cy + b.y > 30) return i; }
     return -1;
   };
   const at = (i: number, out: { x: number; y: number }) => { const b = sw.sats[i], p = scrollTarget.pos; if (!b?.live) return false; out.x = p.cx + b.x; out.y = p.cy + b.y; return true; };

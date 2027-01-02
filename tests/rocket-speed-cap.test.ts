@@ -88,10 +88,21 @@ describe('the speed of the ship from the parting to its orbit', () => {
   });
 
   it('keeps the full bow where the window has room for it and flattens it where the canvas edge would hold the ship', () => {
-    for (const cy of heights(900, 62, 5)) { const f = fly(900, 1440, cy, 62); expect(f.out).toBeGreaterThanOrEqual(f.bow); }
-    // (2560 by 1440 with the planet low: the full bow ran the ship along the canvas edge, where it stood still for half a second)
-    const tall = fly(1440, 2560, 1133, 73);
+    // (with the wide way to a low planet off, --rocket-wide-arc: its bow runs the other way round, and takes only what room the canvas leaves that)
+    for (const cy of heights(900, 62, 5)) { const f = fly(900, 1440, cy, 62, { tune: { wideArc: 0 } }); expect(f.out).toBeGreaterThanOrEqual(f.bow); }
+    // (2560 by 1440 with the planet low: the full bow ran the ship along the canvas edge, where it stood still for half a second: as it is with no limit on the top, --rocket-top-most 0)
+    const tall = fly(1440, 2560, 1133, 73, { tune: { topMost: 0, wideArc: 0 } });
     expect(tall.out).toBeLessThan(tall.bow * 0.5); expect(tall.held).toBe(0); expect(tall.slow).toBeLessThan(0.1);
+  });
+
+  it('bows as measured to a low planet at the defaults, to 1.5 px, clear of the canvas edge and with no stall', () => {
+    // (the window, the planet and the bow taken, px; with --rocket-wide-arc 0 the first four are 129, 155, 151 and 151)
+    for (const [vh, cw, cy, r, out] of [[900, 1440, 600, 62, 87.4], [900, 1440, 660, 62, 72.7], [900, 1440, 711, 62, 55.3], [1080, 1920, 840, 78, 62.3], [1440, 2560, 1133, 73, 125.5]]) {
+      const f = fly(vh, cw, cy, r), at = `${vh}x${cw} planet at ${cy} r ${r}`;
+      expect(Math.abs(f.out - out), at).toBeLessThan(1.5);
+      expect(f.held, at).toBe(0);
+      expect(f.slow, at).toBeLessThan(0.1);
+    }
   });
 });
 
@@ -158,9 +169,9 @@ describe('the way up after the parting: the nose on its path, and into the orbit
 
 describe('over the top with way on (--rocket-over-top)', () => {
   /** A flight at 1440 by 900 with the planet at `cy`: its frames up to a tenth of a second into the orbit, and what is read off the way from the parting to the join. */
-  function overTop(cy: number, over: number) {
+  function overTop(cy: number, over: number, tune: Record<string, number> = {}) {
     const seen: Seen[] = [];
-    const f = fly(900, 1440, cy, 55, { tune: { overTop: over }, after: 0.1, see: (m) => seen.push(m) });
+    const f = fly(900, 1440, cy, 55, { tune: { overTop: over, ...tune }, after: 0.1, see: (m) => seen.push(m) });
     const way = seen.filter((m) => m.el <= f.join);
     return { f, seen, slow: Math.min(...way.filter((m) => m.el >= 0.3).map((m) => m.v)) / f.part, turn: Math.max(...seen.map((m) => Math.abs(m.turn))) };
   }
@@ -173,7 +184,7 @@ describe('over the top with way on (--rocket-over-top)', () => {
     expect(now.f.held).toBe(0); // the bow stays inside the canvas
     expect(now.f.jump).toBeLessThan(20);
     // (as it was: from the middle of the window down it came nearly to rest; at 480 it did not)
-    if (cy > 500) expect(overTop(cy, 0).slow).toBeLessThan(0.4);
+    if (cy > 500) expect(overTop(cy, 0, { wideArc: 0 }).slow).toBeLessThan(0.4);
   });
 
   it('leaves the climb to a high planet as it was, frame for frame, and a window with no room over the parting', () => {

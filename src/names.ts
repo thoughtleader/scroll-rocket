@@ -8,3 +8,5 @@
  */
 export { ROCKET_CUES, ROCKET_EVENTS } from './flight/rig';
 export type { RocketCue, RocketEvent, RocketEventName, RocketHandle, RocketPhase } from './flight/rig';
+// (a flight plan's types, for the same pages: `./remote` flies one)
+export type { RocketPlanEnd, RocketPlanNote, RocketPlanStep } from './remote';

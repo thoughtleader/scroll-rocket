@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planetFor, readWorlds, RING_SPAN, WORLD_SET, WORLDS, WORLDS_APART, worldOn } from '../src/core/tune';
+import { SPOT_MOST } from '../src/planet3d';
 
 const vars = (set: Record<string, number>) => (name: string, d: number) => (name in set && Number.isFinite(set[name]) ? set[name] : d);
 
@@ -77,6 +78,12 @@ describe('a planet of its own for each page', () => {
     const [, , fine, bare, broad] = WORLDS_APART;
     expect(fine.ring.length && broad.ring.length).toBeGreaterThan(0); // (a ring to tip, and one to sweep)
     expect(bare.zoneWide).toBeGreaterThan(1);                          // (a wide cap for the storm to be seen on)
+  });
+
+  it('shrinks the pink spot only where the band is moved up to a pole, and leaves the first world\'s band at the body\'s own latitude', () => {
+    expect([WORLDS_APART[0].zoneLat, WORLDS_APART[0].zoneWide]).toEqual([0, 1]);   // (so the switch changes nothing on it)
+    expect([...WORLDS, ...WORLDS_APART].filter((w) => w.zoneWide > SPOT_MOST)).toEqual([WORLDS_APART[3]]);
+    expect(WORLDS_APART[3].zoneLat).toBe(90);
   });
 
   it('keeps every world inside what the one planet\'s shaders, column and lane are made for', () => {

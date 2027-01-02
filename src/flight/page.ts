@@ -3,7 +3,7 @@ import { scrollTarget } from '../ScrollTarget';
 import { stageFits } from '../core/boosterPath';
 import { clamp } from '../core/math';
 import { ARMS_CATCH_Y } from '../core/scene';
-import { pageFlies, pageScrolls, readTune as readTuneInto, SHORT_AT } from '../core/tune';
+import { markRoom, NARROW, pageFlies, pageScrolls, readTune as readTuneInto, SHORT_AT } from '../core/tune';
 import type { Rig } from './rig';
 
 const MEASURE_MS = 500;
@@ -15,21 +15,29 @@ export function createPage(r: Rig) {
   const readTune = () => {
     const cs = getComputedStyle(docEl);
     readTuneInto((name, d) => { const v = parseFloat(cs.getPropertyValue(name)); return Number.isFinite(v) ? v : d; }, world);
+    // (under 768 px no sea is laid by the button: it would lie over the page's text)
+    if (innerWidth < NARROW) world.tune.barge = 0;
   };
   const arrowOf = () => (/Mac/.test(navigator.userAgent) ? 0 : Math.max(0, innerWidth - docEl.clientWidth));
+  // the limit as the last look at the page had it (--rocket-minw)
+  let seenLimit = NaN;
   const measure = (t: number) => {
     world.lastMeasure = t;
     readTune();
+    const limit = markRoom(docEl, world.tune.minW), moved = !Number.isNaN(seenLimit) && limit !== seenLimit;
+    seenLimit = limit;
     rocketEl.style.width = `${world.tune.size}px`;
     world.dims.vh = innerHeight; world.dims.cw = docEl.clientWidth; world.dims.sh = docEl.scrollHeight; world.dims.arrow = arrowOf();
     const grid = document.querySelector(at.current.grid);
     const cols = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').map(parseFloat).filter(Number.isFinite) : [];
-    world.dims.room = cols.length ? cols[cols.length - 1] : 0;
+    world.dims.room = cols.length ? cols[cols.length - 1]! : 0;
     measurePad();
     // (with a booster, only in a window with the height for the stack to climb to where it parts: in a shorter one it stays on the pad, or is called home)
     world.eligible = world.dims.pad.ok && arrivedRef.current && !blocked() && !openRef.current && innerWidth >= world.tune.minW
       && (!r.seq.s.booster || stageFits(r.geo.artY(ARMS_CATCH_Y), r.draw.stagedUnit(), r.geo.bodyHalf() + 2));
     if (!world.eligible && ship.phase === 'chase') { ship.landWanted = true; ship.landWhy = 'ineligible'; }
+    // (a limit changed with no resize, as by a slider: one is sent, so that the pad, the planet and the styles change over together with the flight)
+    if (moved) dispatchEvent(new Event('resize'));
   };
   /** The pad (the launcher's glyph box) and the pill round it, read live: the pill widens as the catch tower comes and goes. */
   function measurePad() {

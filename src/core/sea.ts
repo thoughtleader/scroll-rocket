@@ -3,7 +3,7 @@
  * the deck is. Pure: no DOM and no clock of its own, so the booster's path and the drawing agree on where the barge is at any moment.
  */
 import { seaInk, seaValue } from '../assets/sea';
-import { HALF_LEN } from './boosterPath';
+import { HALF_LEN, even } from './boosterPath';
 import { clamp, lerp, smooth } from './math';
 
 /** The box the sea is drawn in, px; its foot is the window's bottom. */
@@ -29,6 +29,35 @@ export const SEA = {
   lean: 0.7,
   leanMost: 3.5,
 } as const;
+
+/**
+ * The barge that floats up (--rocket-barge-drift above 0): sea and barge come up together, fading in, and the barge drifts the last of its way to rest; on the way
+ * out it drifts a little back and they sink together. Nothing of the barge moves faster than 60 px a second.
+ */
+export const FLOAT = {
+  /** The sea coming up, ms, and how far down it starts, px; both are less by the same share where the barge has less time. */
+  liftMs: 1400,
+  depth: 18,
+  /** The barge is at rest by this share of the booster's way down: before its landing burn, which lights no sooner than 0.387 of it (core/boosterPath). */
+  share: 0.38,
+  /** Its fastest sideways, px a second, and the share of a drift it takes to get to that, and to stop. Where there is no time for the whole drift, it drifts less. */
+  speed: 54,
+  ease: 0.2,
+  /** On the way out: the share of the drift it goes back, and how long that takes, ms. */
+  outShare: 0.6,
+  outMs: 1800,
+  /** The sea starts down this long after the barge sets off, and takes this long to be gone, ms. */
+  sinkAfterMs: 1000,
+  sinkMs: 1100,
+  /** Half the barge's hull, px: it does not start with its middle nearer the sea's open end than this. */
+  half: 35,
+  /** With the booster aboard its middle stays this far from the open end, px: clear of the fade there (styles.css, .rocket-sea__clip). */
+  open: 47,
+} as const;
+
+/** How long the barge takes to its place, ms, for a booster `eta` ms from touchdown; `drift`: --rocket-barge-drift. */
+export const bargeMs = (eta: number, drift: number) =>
+  drift > 0 ? clamp(FLOAT.share * eta, 1, SEA.driftMs) : Math.min(SEA.driftMs, Math.max(300, 0.6 * eta - SEA.driftDelayMs));
 
 /** The sea's widest, the least it is worth showing, and its clearances from the text and the button, px. */
 const WIDEST = 300, NARROWEST = 150, TEXT_GAP = 12, PILL_GAP = 6;
@@ -82,14 +111,14 @@ export const LINES: readonly WaveLine[] = [
   { y: WATERLINE + 9, swell: 1.6, crest: 3.2, crests: [0.75, 1, 0.65], speed: 16, phase: 4, strokes: [[0.03, 0.62], [0.7, 0.97]], tone: 'ink', width: 1.15 },
 ];
 /** The line the barge floats on. */
-const OWN = LINES[2];
+const OWN = LINES[2]!;
 
 /** The line at `x` px along it, from its rest height: rounded troughs, pointed crests. */
 function shape(line: WaveLine, x: number) {
   const u = (((x / PERIOD) % 1) + 1) % 1;
   const n = u * line.crests.length, i = Math.floor(n);
   const swell = line.swell * Math.sin(u * 2 * Math.PI + line.phase);
-  return swell + line.crest * (line.crests[i] * Math.abs(Math.sin(Math.PI * n)) ** 0.8 - 0.62);
+  return swell + line.crest * (line.crests[i]! * Math.abs(Math.sin(Math.PI * n)) ** 0.8 - 0.62);
 }
 /** How far a line has slid at `t` seconds, within one period. */
 export const slid = (line: WaveLine, t: number) => ((((line.speed * t) % PERIOD) + PERIOD) % PERIOD);
@@ -115,14 +144,35 @@ const out = (k: number) => 1 - (1 - clamp(k, 0, 1)) ** 3;
 const sink = (k: number) => clamp(k, 0, 1) ** 3;
 
 /**
- * The sea `ms` after it was called: how far up it is, the barge's way in (0 the open end, 1 at rest), its place in the box and on the
- * swell. `landed`: when the booster stood on it (null: not yet), after which the barge goes back out and the sea sinks away.
+ * The sea `ms` after it was called: how far up it is, the barge's way in (0 where it starts, 1 at rest), its place in the box and on the
+ * swell. `landed`: when the booster stood on it (null: not yet), after which the barge goes out and the sea sinks away.
+ * `float`: --rocket-barge-drift; 0, the barge comes in from the open end and goes back out to it; above 0, it floats up (FLOAT). `drop` is how far
+ * below its place the sea is drawn, px, `fade` its opacity and `show` the barge's own.
  */
-export function seaAt(ms: number, width: number, driftMs: number, landed: number | null) {
-  const leave = landed === null ? Infinity : landed + SEA.beatMs, down = leave + 0.7 * SEA.leaveMs;
-  const rise = out(ms / SEA.riseMs) * (1 - sink((ms - down) / SEA.sinkMs));
-  const drift = out((ms - SEA.driftDelayMs) / driftMs) * (1 - smooth(clamp((ms - leave) / SEA.leaveMs, 0, 1)));
-  const x = lerp(-36, width * SEA.rest, drift), t = ms / 1000;
+export function seaAt(ms: number, width: number, driftMs: number, landed: number | null, float = 0) {
+  const leave = landed === null ? Infinity : landed + SEA.beatMs, rest = width * SEA.rest, t = ms / 1000;
+  let rise: number, drift: number, x: number, drop: number, fade = 1, show: number, gone: boolean;
+  if (float > 0) {
+    const lift = Math.min(FLOAT.liftMs, driftMs), down = leave + FLOAT.sinkAfterMs;
+    const far = Math.max(0, Math.min(float, (FLOAT.speed * (1 - FLOAT.ease) * driftMs) / 1000, rest - FLOAT.half));
+    const away = Math.max(0, Math.min(float * FLOAT.outShare, rest - FLOAT.open));
+    rise = smooth(clamp(ms / lift, 0, 1)) * (1 - smooth(clamp((ms - down) / FLOAT.sinkMs, 0, 1)));
+    drift = even(ms / driftMs, FLOAT.ease);
+    x = rest - far * (1 - drift) - away * even((ms - leave) / FLOAT.outMs, FLOAT.ease);
+    drop = (1 - rise) * ((FLOAT.depth * lift) / FLOAT.liftMs);
+    // the barge fades with the water under it, as one
+    fade = rise;
+    show = 1;
+    gone = ms >= Math.max(down + FLOAT.sinkMs, leave + FLOAT.outMs);
+  } else {
+    const down = leave + 0.7 * SEA.leaveMs;
+    rise = out(ms / SEA.riseMs) * (1 - sink((ms - down) / SEA.sinkMs));
+    drift = out((ms - SEA.driftDelayMs) / driftMs) * (1 - smooth(clamp((ms - leave) / SEA.leaveMs, 0, 1)));
+    x = lerp(-36, rest, drift);
+    drop = (1 - rise) * SEA.depth;
+    show = Math.min(1, drift * 3);
+    gone = ms >= Math.max(down + SEA.sinkMs, leave + SEA.leaveMs);
+  }
   // on the swell under its whole length
   let sum = 0, slope = 0, span = 0;
   for (let u = -30; u <= 30; u += 10) {
@@ -133,7 +183,7 @@ export function seaAt(ms: number, width: number, driftMs: number, landed: number
   }
   // eased into its most, so a steep wave never holds the deck stiff
   const lean = SEA.leanMost * Math.tanh((Math.atan(slope / span) * SEA.lean * (180 / Math.PI)) / SEA.leanMost);
-  return { rise, drift, x, y: sum / 7, lean, t, gone: ms >= Math.max(down + SEA.sinkMs, leave + SEA.leaveMs) };
+  return { rise, drift, x, y: sum / 7, lean, t, drop, fade, show, gone };
 }
 
 /** A booster standing on the deck of a barge whose waterline's middle is at (x, y) px in the window: its middle and heading. */

@@ -38,7 +38,7 @@ export function motionLines(out: Float32Array | number[], vx: number, vy: number
   // (ux, uy): the way it goes; (-uy, ux): to the right of it, y down
   const ux = vx / speed, uy = vy / speed;
   for (let i = 0; i < LINES; i++) {
-    const [side, long, back] = strokes[i], off = side === 0 ? 0 : Math.sign(side) * Math.max(LINE_ASIDE, Math.abs(side) * half), from = half + LINE_GAP + back * len, to = from + long * len;
+    const [side, long, back] = strokes[i]!, off = side === 0 ? 0 : Math.sign(side) * Math.max(LINE_ASIDE, Math.abs(side) * half), from = half + LINE_GAP + back * len, to = from + long * len;
     out[4 * i] = -ux * from - uy * off; out[4 * i + 1] = -uy * from + ux * off;
     out[4 * i + 2] = -ux * to - uy * off; out[4 * i + 3] = -uy * to + ux * off;
   }

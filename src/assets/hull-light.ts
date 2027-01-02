@@ -39,15 +39,15 @@ export const sun = [
 
 /** Numeric columns count from 1 after time. Pass a table by reference. */
 export function channel(keys: readonly (readonly number[])[], ms: number, col: number): number {
-  if (ms <= 0) return keys[0][col]
+  if (ms <= 0) return keys[0]![col]!
   for (let i = 1; i < keys.length; i++) {
-    const a = keys[i - 1], b = keys[i]
-    if (ms <= b[0]) {
-      const p = (ms - a[0]) / (b[0] - a[0])
-      return a[col] + (b[col] - a[col]) * p * p * (3 - 2 * p)
+    const a = keys[i - 1]!, b = keys[i]!
+    if (ms <= b[0]!) {
+      const p = (ms - a[0]!) / (b[0]! - a[0]!)
+      return a[col]! + (b[col]! - a[col]!) * p * p * (3 - 2 * p)
     }
   }
-  return keys[keys.length - 1][col]
+  return keys[keys.length - 1]![col]!
 }
 
 /** Start of the first set with room to darken. A saturated ship has no fresh edge. */

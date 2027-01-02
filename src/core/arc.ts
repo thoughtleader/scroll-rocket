@@ -93,7 +93,7 @@ export const lookSide = (nx: number, ny: number, dx: number, dy: number) => (nx 
  * dealt last; `hull`: the roll or the look, whichever was dealt last.
  */
 export type LapCard = 'roll' | 'look' | 'rest';
-export type LapDeck = { left: LapCard[]; last: LapCard | null; hull: LapCard | null };
+export type LapDeck = { left: LapCard[]; last: LapCard | null; hull: LapCard | null; first?: boolean };
 const LAP_CARDS: readonly LapCard[] = ['roll', 'look', 'rest'];
 export const lapDeck = (): LapDeck => ({ left: [], last: null, hull: null });
 /** Back to no cards dealt (a new flight). */
@@ -101,10 +101,11 @@ export function lapShuffle(d: LapDeck) { d.left.length = 0; d.last = d.hull = nu
 /**
  * The next card (`rand`: 0 to 1), or null where none may be played now. `roll`, `look`: whether there is room for each on this pass (a view too short for the
  * roll and its wait; the look tuned off). A card with no room stays in the deck; when nothing that is left may be played the deck is laid aside and a new one
- * begun, and only then, with no room for the other of the two, may the roll follow a roll or the look a look.
+ * begun, and only then, with no room for the other of the two, may the roll follow a roll or the look a look. With `d.first` (--rocket-lap-first) a flight's
+ * first deal is no rest where there is room for the roll or the look: rest joins from the second.
  */
 export function lapDeal(d: LapDeck, rand: () => number, roll: boolean, look: boolean): LapCard | null {
-  const may = (c: LapCard) => c !== d.last && (c === 'rest' || ((c === 'roll' ? roll : look) && (c !== d.hull || !(c === 'roll' ? look : roll))));
+  const may = (c: LapCard) => c !== d.last && (c === 'rest' ? !(d.first && d.last === null && (roll || look)) : ((c === 'roll' ? roll : look) && (c !== d.hull || !(c === 'roll' ? look : roll))));
   for (let go = 0; go < 2; go++) {
     if (go === 1 || d.left.length === 0) { d.left.length = 0; d.left.push(...LAP_CARDS); }
     let n = 0;
@@ -112,7 +113,7 @@ export function lapDeal(d: LapDeck, rand: () => number, roll: boolean, look: boo
     if (n === 0) continue;
     let k = Math.min(n - 1, Math.floor(clamp(rand(), 0, 1) * n));
     for (let i = 0; i < d.left.length; i++) {
-      const c = d.left[i];
+      const c = d.left[i]!;
       if (!may(c) || k-- > 0) continue;
       d.left.splice(i, 1); d.last = c;
       if (c !== 'rest') d.hull = c;
@@ -191,7 +192,7 @@ export function worldActStep(a: WorldActState, dt: number, kind: WorldAct | unde
 }
 
 /**
- * The salute at the page's end (flight/flight `quietLap`): once a visit the ship rocks its wings, SALUTE_DEG one way, as far the other, and level. It turns no
+ * The salute at the page's end (flight/flight `quietLap`): once a page, or once a visit (saluteHad), the ship rocks its wings, SALUTE_DEG one way, as far the other, and level. It turns no
  * faster than SALUTE_PEAK deg/s and each of its three legs spends SALUTE_EASE of its time gathering speed and as much losing it; SALUTE_S, s, follows from those.
  * The page must have been still this long, ms.
  */
@@ -199,10 +200,15 @@ export const SALUTE_DEG = 20, SALUTE_PEAK = 60, SALUTE_EASE = 0.2, SALUTE_REST =
 export const SALUTE_S = (4 * SALUTE_DEG) / (SALUTE_PEAK * (1 - SALUTE_EASE));
 /**
  * Whether the salute is due: the page (`max` px of scroll, in a window `vh` tall) is at least two windows long, it stands within `bottom` px of its end (and in
- * its lower half, whatever `bottom` is), it has been still for `restedMs`, and this visit has not had one (`done`).
+ * its lower half, whatever `bottom` is), it has been still for `restedMs`, and it has not had one (`done`: saluteHad).
  */
 export const saluteDue = (scrollY: number, max: number, restedMs: number, done: boolean, vh: number, bottom: number) =>
   !done && vh > 0 && max >= vh && max - scrollY <= Math.min(Math.max(0, bottom), max / 2) && restedMs >= SALUTE_REST;
+/**
+ * Whether the salute has been had, by `how` --rocket-salute is set: from 1.5 each page has its own, and `pages` holds the paths saluted (`path`: this one);
+ * below that the visit has the one (`visit`).
+ */
+export const saluteHad = (how: number, visit: boolean, pages: ReadonlySet<string>, path: string) => (how >= 1.5 ? pages.has(path) : visit);
 /** 0 to 1 over `x` 0 to 1, from rest to rest: speed gathered evenly over the first `e` of the time, held, and lost over the last `e`. */
 const glide = (x: number, e: number) => (x < e ? (x * x) / (2 * e * (1 - e)) : x > 1 - e ? 1 - ((1 - x) * (1 - x)) / (2 * e * (1 - e)) : (x - e / 2) / (1 - e));
 /** The salute's bank `s` seconds in, deg: a quarter of its time out to one side, half of it across to the other, a quarter back to level. 0 before and after. */
@@ -239,8 +245,14 @@ export function planetLeave(k: number, y: number, r: number) {
   return { x: 26 * go - 1.5 * wind, y: -(y + 34 + 0.4 * r) * go + 3 * wind, size: (1 + 0.03 * wind) * lerp(1, 0.3, smooth(p)) };
 }
 
+/**
+ * The most the top of an arc stands over the catch, px (`--rocket-top-most`; 0: no limit, as it was). Half the window with no limit made the way up in a tall
+ * window climb to its very top and all but stop there. The flight writes it each step it is in the air (core/physics stepChase), and what is asked between steps
+ * how low the planet is (`arcLow`) reads the same top as the way it flies.
+ */
+export const arcTop = { most: 0 };
 /** How high over the catch the top of an arc is when the planet's place is lower than that, px. */
-const top = (vh: number, catchY: number) => Math.min(0.5 * vh, catchY - 90);
+const top = (vh: number, catchY: number) => Math.min(0.5 * vh, catchY - 90, arcTop.most > 0 ? arcTop.most : Infinity);
 /** How far down toward the pad the planet's place `y` is: 0 at the top of the arc or above, 1 close by the pad. */
 export const arcLow = (y: number, catchY: number, vh: number) => { const h = top(vh, catchY); return h < 40 ? 0 : smooth(clamp((y - (catchY - h)) / (0.6 * h), 0, 1)); };
 
@@ -281,15 +293,44 @@ export function bowOut(q: number, early: number) {
 }
 
 /**
+ * The wide way to a low planet (`--rocket-wide-arc`). With the planet low the bows above threw the ship out to the side first and up after, so it went round the
+ * top the wrong way about and came down across its own path: a loop. The wide way is one broad curve, all of it turning one way: up first, over, down on the
+ * far side of the climb and into the orbit from the left. It rises `rise` px over the way as steered, and its sideways bow (`out` times --rocket-bow, no wider
+ * than the canvas has room for) is the one above run backwards (bowLate, widest as late as `late` has it).
+ * `rise` is no more than the share `room` of the height between the top of the window and the higher of the ship and the join, so a short window's top does not
+ * hold it. It is planned to take no less than `least` s: on a shorter one the top came inside the first second, the ship leaning hard over to get round it, and
+ * the nose had not come round by the orbit. No orbit begins within a little of the height the ship is caught at (catchY): the curve aims no lower than `clear`
+ * over that, and a join within `floor` of it is flown the old way.
+ * Just after the parting the nose leans no farther from the planet than `lean` deg (heldLean). The limit is on what the nose is aimed at: after `hold` s it opens,
+ * by `give` deg times the square of the seconds since, so the nose goes on round with the way at its own turning rate and nothing is handed back.
+ */
+export const WIDE = { rise: 180, room: 0.35, out: 2, late: 0.75, least: 3.4, floor: 36, clear: 48, lean: 42, hold: 1.15, give: 600 } as const;
+/**
+ * Whether the way to the planet would cross itself, and so is flown wide: the join stands `dy` px under the parting (negative: over it) and `dx` px to its right
+ * (negative: left). It crosses from a little over the parting all the way down. How far over was measured, and depends on the window's height (overRoom) and,
+ * for a small planet, whose join is hardly left of the parting, on how far left that is.
+ */
+export function wideWay(dy: number, dx: number, vh: number) {
+  const o = overRoom(vh);
+  return dy > -Math.min(lerp(44, 68, o * o), lerp(20, 34, o) + 0.65 * Math.max(0, 9 - dx));
+}
+/** The sideways bow run backwards (bowOut): the farther `late` is above 0 the later it is widest. */
+export function bowLate(q: number, late: number) {
+  const o = bowOut(1 - q, late);
+  o.rate = -o.rate;
+  return o;
+}
+
+/**
  * The widest sideways bow, px, that keeps the ship right of `wall` all the way: it is steered from `x0`, going `v0` px/s, to be at `x1` going `v1` after `T` s, and
- * the bow (bowOut, widest as soon as `early` has it) is laid over that toward the left. Without this a wide bow in a tall window ran the ship along the edge of the
+ * the bow (bowOut, widest as soon as `early` has it; `back`: run backwards, bowLate) is laid over that toward the left. Without this a wide bow in a tall window ran the ship along the edge of the
  * canvas it is drawn in, which stopped it dead sideways. Never less than 0.
  */
-export function bowRoom(x0: number, v0: number, x1: number, v1: number, T: number, early: number, wall: number) {
+export function bowRoom(x0: number, v0: number, x1: number, v1: number, T: number, early: number, wall: number, back = false) {
   const n = 2 + 2 * early, a = 2 / (2 + n), k = 1 / (a * a * (1 - a) ** n);
   let room = Number.POSITIVE_INFINITY;
   for (let i = 1; i < 24; i++) {
-    const q = i / 24, at = k * q * q * (1 - q) ** n;
+    const q = i / 24, u = back ? 1 - q : q, at = k * u * u * (1 - u) ** n;
     const x = x0 + v0 * T * q * (1 - q) * (1 - q) + (x1 - x0) * q * q * (3 - 2 * q) - v1 * T * q * q * (1 - q);
     if (at > 0.02) room = Math.min(room, (x - wall) / at);
   }

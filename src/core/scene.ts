@@ -227,10 +227,10 @@ export const UMBILICAL = { lead: -umbilical.release[0][0], back: 320, clear: 300
 
 /** The hose `k` of the way from plugged in (0) to folded on the mast (1): turned this far clockwise about its pin (degrees), with this reach and depth. */
 export function hoseAt(k: number): { deg: number; sx: number; sy: number } {
-  const rows = umbilical.release, ms = lerp(rows[0][0], rows[rows.length - 1][0], clamp(k, 0, 1));
+  const rows = umbilical.release, ms = lerp(rows[0][0], rows[rows.length - 1]![0], clamp(k, 0, 1));
   let i = 1;
-  while (i < rows.length - 1 && rows[i][0] < ms) i++;
-  const a = rows[i - 1], b = rows[i], f = clamp((ms - a[0]) / (b[0] - a[0]), 0, 1);
+  while (i < rows.length - 1 && rows[i]![0] < ms) i++;
+  const a = rows[i - 1]!, b = rows[i]!, f = clamp((ms - a[0]) / (b[0] - a[0]), 0, 1);
   return { deg: lerp(a[1], b[1], f), sx: lerp(a[2], b[2], f), sy: lerp(a[3], b[3], f) };
 }
 

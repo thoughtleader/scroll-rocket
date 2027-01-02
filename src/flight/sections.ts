@@ -98,7 +98,7 @@ export function createSections(o: {
   };
   /** The key the element in place `i` of the list is asked under: its page, its cue and name, and which of those so called it is. */
   const keyOf = (i: number) => {
-    const r = record(list[i], o.page());
+    const r = record(list[i]!, o.page());
     return (r.key ??= [r.page, r.sig, list.slice(0, i).filter((x) => sigOf(x) === r.sig).length].join('\n'));
   };
   // The section the reader is in is the last, as the page is written, of those at or above the line. Only that one is reached: one jumped over is not.
@@ -106,12 +106,12 @@ export function createSections(o: {
     if (o.off()) return stop();
     if (switched()) return;
     let i = list.length - 1;
-    while (i >= 0 && !inside.has(list[i])) i--;
+    while (i >= 0 && !inside.has(list[i]!)) i--;
     if (i < 0) { current = ''; return; }
     const key = keyOf(i);
     if (key === current) return;
     current = key;
-    const el = list[i], value = el.getAttribute(ASK) ?? '';
+    const el = list[i]!, value = el.getAttribute(ASK) ?? '';
     const cue = !asked.has(key) && (ROCKET_CUES as readonly string[]).includes(value) ? (value as RocketCue) : null;
     asked.add(key);
     o.tell(sectionName(el));

@@ -12,6 +12,7 @@
     "./flight": "./src/Rocket.tsx",
     "./names": "./src/names.ts",
     "./remote": "./src/remote.ts",
+    "./button": "./src/RocketButton.tsx",
     "./styles.css": "./styles.css"
   },
   "scripts": {

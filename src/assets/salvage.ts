@@ -13,14 +13,14 @@ export function debrisEase(ms: number, from: number, to: number): number {
 
 export function debrisAt(keys: Keys, ms: number, column = 1, linear = false): number {
   for (let i = 1; i < keys.length; ++i) {
-    const b = keys[i];
-    if (ms <= b[0]) {
-      const a = keys[i - 1];
-      const s = linear ? Math.max(0, (ms - a[0]) / (b[0] - a[0])) : debrisEase(ms, a[0], b[0]);
-      return a[column] + (b[column] - a[column]) * s;
+    const b = keys[i]!;
+    if (ms <= b[0]!) {
+      const a = keys[i - 1]!;
+      const s = linear ? Math.max(0, (ms - a[0]!) / (b[0]! - a[0]!)) : debrisEase(ms, a[0]!, b[0]!);
+      return a[column]! + (b[column]! - a[column]!) * s;
     }
   }
-  return keys[keys.length - 1][column];
+  return keys[keys.length - 1]![column]!;
 }
 
 // ms, heading delta in degrees, hatchK, depK, target weight, prong radians.

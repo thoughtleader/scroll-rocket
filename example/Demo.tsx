@@ -1,24 +1,7 @@
-import { type ComponentType, type ComponentProps, Fragment, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CatchTower, ICON_BOX, PadBack, PadBooster, PadFront, PadUnder, RocketBody, RocketHalo } from '@thoughtleader/scroll-rocket/art';
-import type { Rocket, RocketEvent, RocketHandle } from '@thoughtleader/scroll-rocket/flight';
-import { type PadStage, createPadStage } from '@thoughtleader/scroll-rocket/pad';
-import { ScrollTarget } from '@thoughtleader/scroll-rocket/target';
+import { Fragment, Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { RocketButton } from '@thoughtleader/scroll-rocket/button';
+import type { RocketEvent, RocketHandle } from '@thoughtleader/scroll-rocket/flight';
 import hostLoop from './host-loop.webm';
-
-// The selectors the package finds the page by. Keep them module constants: `anchors` is read once.
-const PILL = { pill: '.rocket-pill' };
-const STAGE = { glyph: '.rocket-pill__glyph', ship: '.rocket-pill__ship' };
-const BARE = {
-  ...PILL,
-  glyph: STAGE.glyph,
-  count: '.rocket-pill__count > span',
-  tower: '.rocket-pill__tower',
-  icon: '.rocket-pill__icon',
-  grid: '.page',
-  label: 'Menu',
-};
-// With a booster the tower is the pad's own, and the whole stack is what shivers and flinches.
-const ON_BOOSTER = { ...BARE, tower: '.rocket-pill__glyph > .pad', icon: '.rocket-pill__stack' };
 
 /** `?bare` shows the rocket on the button alone, without the booster and the truck. */
 const BOOSTER = !new URLSearchParams(location.search).has('bare');
@@ -45,8 +28,8 @@ const HOST = ASKED.has('host'), FILM = HOST && ASKED.get('host') !== 'bar';
 const TunePanel = ASKED.has('tune') ? lazy(() => import('./TunePanel').then((m) => ({ default: m.TunePanel }))) : null;
 const RESNAP = 'rocket:tune';
 /**
- * `?remote` adds buttons in plain HTML, with no handler and no ref: the `./remote` entry's one listener serves them once the flight is up. They are a block
- * of their own under the words, so the page without the switch is as it is.
+ * `?remote` adds buttons in plain HTML, with no handler and no ref: the `./remote` entry's one listener serves them once the flight is up, the last one a
+ * flight plan (`data-rocket-plan`). They are a block of their own under the words, so the page without the switch is as it is.
  */
 const REMOTE = ASKED.has('remote');
 /**
@@ -76,12 +59,6 @@ export function Demo() {
     addEventListener('hashchange', onRoute);
     return () => removeEventListener('hashchange', onRoute);
   }, []);
-  const [arrived, setArrived] = useState(false);
-  const [pill, setPill] = useState<'off' | 'grow' | 'on'>('off');
-  const [Flight, setFlight] = useState<ComponentType<ComponentProps<typeof Rocket>> | null>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const icon = useRef<SVGSVGElement>(null);
-  const stage = useRef<PadStage | null>(null);
   // What the rocket tells of (`onEvent`, experimental): each flight of this visit as one line, shown in the Menu. And its ref, for the buttons at the top.
   const flight = useRef<RocketHandle>(null);
   const [flights, setFlights] = useState<string[][]>([]);
@@ -90,57 +67,6 @@ export function Demo() {
     if (e.flight < 1) return; // (the first stack set down, before any flight: a countdown carries the number of the flight it starts)
     setFlights((was) => was.toSpliced(e.flight - 1, 1, [...(was[e.flight - 1] ?? []), e.name.replaceAll('-', ' ') + (e.detail ? ` (${e.detail})` : '')]));
   };
-
-  // 1. The pad, before the first paint. The flight is handed its `host`.
-  useLayoutEffect(() => {
-    if (!BOOSTER || !button.current) return;
-    const made = createPadStage(button.current, STAGE);
-    stage.current = made;
-    return () => {
-      made.dispose();
-      stage.current = null;
-    };
-  }, []);
-
-  // 2. The arrival: the truck drives the stack in. Where nothing is driven in (no booster, a narrow or touch screen,
-  //    reduced motion) the icon fades in.
-  useLayoutEffect(() => {
-    let fade: Animation | undefined;
-    const done = () => setArrived(true);
-    const frame = requestAnimationFrame(() => {
-      if (stage.current?.deliver({ delay: 150, ms: 1100 })) return done();
-      fade = icon.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, fill: 'backwards' });
-      if (fade) fade.onfinish = done;
-      else done();
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      fade?.cancel();
-    };
-  }, []);
-
-  // 3. The pill grows out from behind the rocket, and counts as there when the growth has ended.
-  useEffect(() => {
-    if (arrived && pill === 'off') setPill('grow');
-  }, [arrived, pill]);
-  useEffect(() => {
-    if (pill !== 'grow') return;
-    const timer = setTimeout(() => setPill('on'), matchMedia(REDUCED).matches ? 260 : 940);
-    return () => clearTimeout(timer);
-  }, [pill]);
-
-  // 4. The flight, loaded after the page. If it cannot load, the native scrollbar comes back.
-  useEffect(() => {
-    let dead = false;
-    import('@thoughtleader/scroll-rocket/flight')
-      .then((m) => {
-        if (!dead) setFlight(() => m.Rocket);
-      })
-      .catch(() => document.documentElement.setAttribute('data-rocket-failed', ''));
-    return () => {
-      dead = true;
-    };
-  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -158,13 +84,6 @@ export function Demo() {
       document.removeEventListener('pointerdown', onDown, true);
     };
   }, [open]);
-
-  const rocket = (
-    <svg ref={icon} className="rocket-pill__icon" viewBox={ICON_BOX} width="20" height="20">
-      <RocketHalo />
-      <RocketBody />
-    </svg>
-  );
 
   const [, , title, part] = PAGES.find(([path]) => path === route) ?? PAGES[0];
 
@@ -188,7 +107,8 @@ export function Demo() {
         {REMOTE && (
           <p>
             Or by attribute (<code>./remote</code>, experimental): <button type="button" data-rocket-ask="launch">Launch the rocket</button>{' '}
-            <button type="button" data-rocket-ask="home">Call it home</button> <button type="button" data-rocket-ask="satellites">Ask for satellites</button>
+            <button type="button" data-rocket-ask="home">Call it home</button> <button type="button" data-rocket-ask="satellites">Ask for satellites</button>{' '}
+            <button type="button" data-rocket-plan="launch satellites rocks salute home">Fly a plan</button>
           </p>
         )}
         {FILM && <video className="host-loop" src={hostLoop} width={480} height={270} autoPlay loop muted playsInline aria-hidden="true" ref={(v) => { if (v) { v.muted = true; void v.play().catch(() => {}); } }} />}
@@ -201,51 +121,19 @@ export function Demo() {
         ))}
       </main>
 
-      <button
-        ref={button}
-        type="button"
-        className="rocket-pill"
-        data-pill={pill}
-        data-open={open ? '' : undefined}
-        data-booster={BOOSTER ? '' : undefined}
-        aria-expanded={open}
+      {/* The button, the pad, the flight and the planet. `.page` is the grid whose last column the rocket may fly in. */}
+      <RocketButton
+        label="Menu"
+        open={open}
         onClick={() => setOpen((o) => !o)}
-      >
-        <span className="rocket-pill__glyph" aria-hidden="true">
-          {BOOSTER ? (
-            <>
-              <PadBack />
-              <span className="rocket-pill__stack">
-                <PadUnder />
-                <span className="rocket-pill__ship">{rocket}</span>
-                <PadBooster />
-              </span>
-              <PadFront />
-            </>
-          ) : (
-            <>
-              <svg className="rocket-pill__tower" viewBox="0 -2 25 22" width="25" height="22">
-                <CatchTower />
-              </svg>
-              {rocket}
-            </>
-          )}
-          <svg className="rocket-pill__x" viewBox="0 0 20 20" width="20" height="20">
-            <path d="M5.5 5.5l9 9M14.5 5.5l-9 9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-        </span>
-        <span className="rocket-pill__words">
-          <span className="rocket-pill__label">{open ? 'Close' : 'Menu'}</span>
-          <span className="rocket-pill__close" aria-hidden="true">
-            ×
-          </span>
-          <span className="rocket-pill__count" aria-hidden="true">
-            <span>3</span>
-            <span>2</span>
-            <span>1</span>
-          </span>
-        </span>
-      </button>
+        pathname={route}
+        grid=".page"
+        booster={BOOSTER}
+        ref={flight}
+        onEvent={onEvent}
+        grounded={grounded}
+        resnapEvent={TunePanel ? RESNAP : undefined}
+      />
 
       {open && (
         <div className="panel" role="dialog" aria-label="Menu">
@@ -258,24 +146,10 @@ export function Demo() {
         </div>
       )}
 
-      <ScrollTarget pathname={route} anchors={PILL} resnapEvent={TunePanel ? RESNAP : undefined} />
       {TunePanel && (
         <Suspense fallback={null}>
           <TunePanel flight={flight} menu={open} booster={BOOSTER} grounded={grounded} ground={setGrounded} resnap={RESNAP} />
         </Suspense>
-      )}
-      {Flight && (
-        <Flight
-          open={open}
-          pill={pill === 'on'}
-          arrived={arrived}
-          pathname={route}
-          anchors={BOOSTER ? ON_BOOSTER : BARE}
-          pad={stage.current?.host}
-          ref={flight}
-          onEvent={onEvent}
-          grounded={grounded}
-        />
       )}
     </>
   );

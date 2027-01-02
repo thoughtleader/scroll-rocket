@@ -46,7 +46,7 @@ export function createVaporFx(r: Rig) {
       const mean = 1000 / (Math.max(0.2, world.tune.vaporRate) * (1 + 0.6 * cnt.heat));
       vap.burstNext = t + clamp(-Math.log(1 - Math.random()) * mean, 70, mean * 3);
       const r = Math.random();
-      const [R, v] = r < VENTS[0][2] ? VENTS[0] : r < VENTS[0][2] + VENTS[1][2] ? VENTS[1] : VENTS[2];
+      const [R, v] = r < VENTS[0]![2] ? VENTS[0]! : r < VENTS[0]![2] + VENTS[1]![2] ? VENTS[1]! : VENTS[2]!;
       const side = Math.random() < 0.5 ? -1 : 1, big = Math.random() < 0.18 ? 1.5 : 1;
       const n = Math.round((3 + Math.random() * 5) * world.tune.vapor * big * (0.4 + 0.6 * vap.fuelLvl) * (1 + 0.5 * cnt.heat));
       for (let i = 0; i < n; i++) vent(t, 12 + side * R, v + (Math.random() - 0.5) * 2, side, big);
@@ -55,7 +55,7 @@ export function createVaporFx(r: Rig) {
     if (t >= vap.trickleNext) {
       vap.trickleNext = t + (90 + Math.random() * 160) / Math.max(0.2, world.tune.vapor);
       const side = Math.random() < 0.5 ? -1 : 1;
-      vent(t, 12 + side * VENTS[0][0], VENTS[0][1], side, 0.6);
+      vent(t, 12 + side * VENTS[0]![0], VENTS[0]![1], side, 0.6);
     }
   };
   const startFuel = () => {

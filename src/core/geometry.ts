@@ -24,7 +24,7 @@ export type Seen = { x: number; y: number; on: boolean };
 export const drawnUnder = (seen: readonly Seen[], x: number, y: number, reach: number, may: (i: number) => boolean) => {
   let best = -1, near = reach;
   for (let i = 0; i < seen.length; i++) {
-    const s = seen[i], d = Math.hypot(x - s.x, y - s.y);
+    const s = seen[i]!, d = Math.hypot(x - s.x, y - s.y);
     if (s.on && d <= near && may(i)) { best = i; near = d; }
   }
   return best;

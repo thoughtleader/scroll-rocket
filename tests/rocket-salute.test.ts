@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MARK_LIFE, MARK_SIZE } from '../src/flight/particles';
 import { type Tuned, readTune } from '../src/core/tune';
-import { SALUTE_DEG, SALUTE_PEAK, SALUTE_REST, SALUTE_S, saluteBank, saluteDue } from '../src/core/arc';
+import { SALUTE_DEG, SALUTE_PEAK, SALUTE_REST, SALUTE_S, saluteBank, saluteDue, saluteHad } from '../src/core/arc';
 
 /** The salute at the page's end (core/arc.ts; flight/flight `quietLap` asks `saluteDue` each frame and draws `saluteBank`). */
 describe("the salute at the page's end", () => {
@@ -13,8 +13,19 @@ describe("the salute at the page's end", () => {
     expect(saluteDue(max - 150, max, 5000, false, vh, bottom)).toBe(true);
   });
 
-  it('once a visit', () => {
+  it('once where it has been had', () => {
     expect(saluteDue(max, max, 5000, true, vh, bottom)).toBe(false);
+  });
+
+  it('is had once a page, by its path, and going back to one does not repeat it', () => {
+    const pages = new Set(['/journal']);
+    expect(saluteHad(2, true, pages, '/guide')).toBe(false);
+    expect(saluteHad(2, true, pages, '/journal')).toBe(true);
+  });
+
+  it('at 1 is had once a visit, whatever the page', () => {
+    expect(saluteHad(1, true, new Set(), '/guide')).toBe(true);
+    expect(saluteHad(1, false, new Set(['/guide']), '/guide')).toBe(false);
   });
 
   it('not while the page still moves, nor short of its end', () => {

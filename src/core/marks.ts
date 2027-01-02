@@ -41,7 +41,7 @@ export type MarkDash = { i: number; from: number; p: number; y: number };
 export function markHeights(offsets: readonly number[], scrollMax: number, t: MarkTrack, max = MARKS_MAX, gap = MARK_GAP) {
   const out: MarkDash[] = [];
   for (const i of thinMarks(offsets.length, max)) {
-    const p = clamp(offsets[i] / Math.max(1, scrollMax), 0, 1), y = markY(p, t), prev = out[out.length - 1];
+    const p = clamp(offsets[i]! / Math.max(1, scrollMax), 0, 1), y = markY(p, t), prev = out[out.length - 1];
     if (prev && y - prev.y < gap) { if (p >= 1) { prev.i = i; prev.p = p; prev.y = y; } continue; }
     out.push({ i, from: i, p, y });
   }
@@ -68,7 +68,7 @@ export function markNow(offsets: readonly number[], top: number, scrollMax: numb
   let lo = 0, hi = offsets.length - 1, at = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    if (Math.min(offsets[mid] - lead, scrollMax) <= top + MARK_SLACK) { at = mid; lo = mid + 1; } else hi = mid - 1;
+    if (Math.min(offsets[mid]! - lead, scrollMax) <= top + MARK_SLACK) { at = mid; lo = mid + 1; } else hi = mid - 1;
   }
   return at;
 }

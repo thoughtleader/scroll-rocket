@@ -25,8 +25,8 @@ export const hotStage = [
 // Linear position and clearance, smoothstep for the other lanes. Clamp both ends.
 export function stageValue(ms: number, lane: 1|2|3|4|5|6|7|8|9|10): number {
   let k = 1
-  while (k < hotStage.length - 1 && hotStage[k][0] < ms) k++
-  const a = hotStage[k - 1], b = hotStage[k]
+  while (k < hotStage.length - 1 && hotStage[k]![0] < ms) k++
+  const a = hotStage[k - 1]!, b = hotStage[k]!
   const t = Math.max(0, Math.min(1, (ms - a[0]) / (b[0] - a[0])))
   return a[lane] + (b[lane] - a[lane]) * (lane === 5 || lane === 10 ? t : t*t*(3-2*t))
 }

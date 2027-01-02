@@ -43,6 +43,8 @@ export function createCrewPlan(rand: () => number) {
     /** The ship has left the pad: the next time it stands there is a new spell. */
     leave() { spent = false; },
     get spent() { return spent; },
+    /** A visit came without being asked for here (the greeting, `createCrewReturn`): it is this spell's. */
+    took() { spent = true; first = false; },
     /** Ask once, when the visitor would set out. */
     take(pct: number) {
       if (spent || pct <= 0) return false;
@@ -51,6 +53,45 @@ export function createCrewPlan(rand: () => number) {
       first = false;
       return go;
     },
+  };
+}
+
+/** What the visitor does at the booster: looks up and taps it, waves to the reader, or crouches to check its foot, steps back and points up at the ship. */
+export const CREW_JOBS = ['taps', 'wave', 'check'] as const;
+export type CrewJob = (typeof CREW_JOBS)[number];
+
+/** The jobs from a shuffled deck of the three: each once before a new deck, and never the same one twice running. */
+export function createCrewDeck(rand: () => number) {
+  let deck: CrewJob[] = [], last: CrewJob | null = null;
+  return {
+    next(): CrewJob {
+      if (!deck.some((job) => job !== last)) {
+        deck = [...CREW_JOBS];
+        for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [deck[i], deck[j]] = [deck[j]!, deck[i]!]; }
+      }
+      return ((last = deck.splice(deck.findIndex((job) => job !== last), 1)[0]!)!!);
+    },
+    /** A job was done that the deck did not deal: the next one dealt is another. */
+    saw(job: CrewJob) { last = job; },
+  };
+}
+
+/** Away at least this long (ms), the reader is greeted on the way back. */
+export const CREW_AWAY = 20000;
+
+/** The greeting owed to a reader who comes back to the tab: once for each absence of CREW_AWAY or more. The clock's reading comes in. */
+export function createCrewReturn() {
+  let went: number | null = null, owed = false;
+  return {
+    hide(t: number) { went = t; },
+    /** Seen again; `on`: whether a greeting may be had at all. */
+    show(t: number, on: boolean) {
+      if (went !== null && on && t - went >= CREW_AWAY) owed = true;
+      went = null;
+    },
+    get owed() { return owed; },
+    /** It set out, or its moment has gone (the ship left the pad). */
+    spend() { owed = false; },
   };
 }
 

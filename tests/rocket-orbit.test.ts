@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { markPhase, maxRollRate } from '../src/assets/polar-handoff';
-import { BATCHES_MOST, GEAR_WAIT, GEAR_WAIT_MOST, GEAR_WAIT_SATS, type Opens, QUIET_MS, SATS_WAIT, firstOpens, flightDeal, mayEncore, orbitCalm } from '../src/core/orbit';
+import { BATCHES_MOST, GEAR_WAIT, GEAR_WAIT_AFTER, GEAR_WAIT_MOST, GEAR_WAIT_SATS, type Opens, QUIET_MS, SATS_WAIT, SATS_WAIT_FIRST, SATS_WAIT_LATER, firstOpens, flightDeal, mayEncore, orbitCalm, satsWait } from '../src/core/orbit';
 import { WORLDS, pageDraw, planetFor } from '../src/core/tune';
 import { GEAR_VIEW, HOME_ROOM, HOME_WAIT, type Orbit, createOrbit, flipRoom, homeRoom, orbitJoin, orbitLeaves, orbitMove, orbitPoint, orbitSeen, orbitSettled, orbitShade, orbitStart, orbitTall, orbitTug, orbitTurnAgain, orbitTurning, orbitView } from '../src/core/orbit';
 import { SCORCH_MAX, scorchLand, scorchStep } from '../src/core/wear';
@@ -512,6 +512,24 @@ describe('long stays and return visits', () => {
     // before satellites the gear's longest turn (some 27 s from its hatch opening to it shut again) is over before they come due
     expect(GEAR_WAIT_SATS + 27).toBeLessThan(SATS_WAIT / 1000 - 2);
     expect(flightDeal(null, null, 'sats', 1, 1).gear).toBe(GEAR_WAIT_SATS); expect(flightDeal('sats', null, 'sats', 1, 1).gear).toBe(GEAR_WAIT_MOST);
+  });
+});
+
+describe('satellites before the gear on a flight that opens with them (--rocket-sats-first)', () => {
+  it('has them 20 s into the slow orbit and the gear after them at 45 s, whatever the jitter draws', () => {
+    for (const flight of [1, 2, 5]) expect(satsWait('sats', flight, true)).toBe(SATS_WAIT_FIRST);
+    for (const u of [0, 0.5, 1]) expect(flightDeal(null, null, 'sats', 1, u, true)).toEqual({ opens: 'sats', gear: GEAR_WAIT_AFTER });
+    expect(SATS_WAIT_FIRST).toBe(20000); expect(GEAR_WAIT_AFTER).toBe(45);
+    expect(GEAR_WAIT_AFTER).toBeGreaterThan(SATS_WAIT_FIRST / 1000 + 20);
+  });
+
+  it('leaves a flight that opens with the turn, and every flight with it off, as they were', () => {
+    expect(satsWait('turn', 1, true)).toBe(SATS_WAIT); expect(satsWait('turn', 2, true)).toBe(SATS_WAIT_LATER);
+    for (const flight of [1, 2]) for (const opens of ['sats', 'turn'] as Opens[]) expect(satsWait(opens, flight, false)).toBe(satsWait(opens, flight));
+    for (const u of [0, 0.5, 1]) {
+      expect(flightDeal(null, 'turn', 'sats', 1, u, true)).toEqual(flightDeal(null, 'turn', 'sats', 1, u));
+      expect(flightDeal(null, null, 'sats', 1, u, false)).toEqual(flightDeal(null, null, 'sats', 1, u));
+    }
   });
 });
 

@@ -93,7 +93,7 @@ const TRIP_LEG = 100, TRIP_FAR = 150, TRIP_WAIT = 12;
  */
 const TRIP_SEES = [1, 2, 3, 3.8, 4.8], TRIP_HOLD = 6, MOONS = 4;
 /** The arm at a wear mark: how far off the hull the claw stays, in the drawing's units, and when it has done, ms. */
-const CLAW_OFF = 0.5, LOOK_MS = inspection[inspection.length - 1][0], LOOK_BACK = inspection[6][0];
+const CLAW_OFF = 0.5, LOOK_MS = inspection[inspection.length - 1]![0], LOOK_BACK = inspection[6][0];
 /**
  * The salvage (assets/salvage). Where the panel is to pass, in the arm's own terms: out from the hatch, toward the nose, and round toward the eye (rad); how far out a
  * pass goes that is to miss; when the claw closes, s; how slow and how quick a pass may be there, px/s. An offered panel is taken up from this near that place to this
@@ -401,7 +401,7 @@ function finLens(pivotY: number): BufferGeometry {
   const verts: [number, number, number][] = [];
   for (let i = 0; i <= N; i++) for (let j = 0; j <= N - i; j++) {
     const s = i / N, t = j / N, b2 = 1 - s - t;
-    const x = A[0] + s * (B[0] - A[0]) + t * (C[0] - A[0]), y = A[1] + s * (B[1] - A[1]) + t * (C[1] - A[1]);
+    const x = A[0]! + s * (B[0]! - A[0]!) + t * (C[0]! - A[0]!), y = A[1]! + s * (B[1]! - A[1]!) + t * (C[1]! - A[1]!);
     const h = 0.32 * Math.sqrt(Math.max(0, 27 * s * t * b2));
     verts.push([x, y, h]);
   }
@@ -425,11 +425,11 @@ function splitProfile(prof: Vector2[]) {
   const upper: Vector2[] = [];
   let rc = 0;
   for (let i = 0; i < prof.length - 1; i++) {
-    const a = prof[i], b = prof[i + 1];
+    const a = prof[i]!, b = prof[i + 1]!;
     if (a.y >= CUT && b.y < CUT) { const t = (a.y - CUT) / (a.y - b.y); rc = lerp(a.x, b.x, t); }
   }
   upper.push(new Vector2(rc, CUT));
-  for (let i = prof.length - 1; i >= 0; i--) if (prof[i].y > CUT) upper.push(prof[i]);
+  for (let i = prof.length - 1; i >= 0; i--) if (prof[i]!.y > CUT) upper.push(prof[i]!);
   return { upper, rc };
 }
 
@@ -499,7 +499,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   let painted = -1, marks: Scar[] = [];
   const paint = (seed: number) => {
     painted = seed;
-    (marks = shipScars(seed)).forEach((m, i) => { shared.uScarAt.value[i].set(m.x - 12, m.top, m.bottom, m.half); shared.uScarAs.value[i].set(m.lean, m.waist, m.tone === 'ash' ? 1 : 0, m.alpha); });
+    (marks = shipScars(seed)).forEach((m, i) => { shared.uScarAt.value[i]!.set(m.x - 12, m.top, m.bottom, m.half); shared.uScarAs.value[i]!.set(m.lean, m.waist, m.tone === 'ash' ? 1 : 0, m.alpha); });
   };
   const ownRU = { ...env.RU, uShade: { value: 1 }, uFade: { value: 0 } };
   const baseColors: { m: ShaderMaterial; f: (p: Palette) => Vector3 }[] = [];
@@ -532,7 +532,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   const prof = noseProfile();
   const { upper, rc } = splitProfile(prof);
   const bodyPts: Vector2[] = [new Vector2(0, pivotY - 26), new Vector2(6, pivotY - 26), new Vector2(6, -4.4)];
-  for (let i = prof.length - 1; i >= 0; i--) if (prof[i].y < CUT && prof[i].y > -4.4) bodyPts.push(prof[i]);
+  for (let i = prof.length - 1; i >= 0; i--) if (prof[i]!.y < CUT && prof[i]!.y > -4.4) bodyPts.push(prof[i]!);
   bodyPts.push(new Vector2(rc, CUT));
   const spinParts = new Group();
   const attached = new Group();
@@ -547,7 +547,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   const knuckle = new Mesh(g(new CylinderGeometry(0.42, 0.42, 1.6, 12).rotateX(Math.PI / 2)), nozzleMat);
   attached.add(knuckle);
   setCapSide(-1);
-  const rBay = (() => { let r = 5; for (let i = 0; i < prof.length - 1; i++) if (prof[i].y >= BAY_FLOOR && prof[i + 1].y < BAY_FLOOR) r = lerp(prof[i].x, prof[i + 1].x, (prof[i].y - BAY_FLOOR) / (prof[i].y - prof[i + 1].y)); return r - 0.1; })();
+  const rBay = (() => { let r = 5; for (let i = 0; i < prof.length - 1; i++) if (prof[i]!.y >= BAY_FLOOR && prof[i + 1]!.y < BAY_FLOOR) r = lerp(prof[i]!.x, prof[i + 1]!.x, (prof[i]!.y - BAY_FLOOR) / (prof[i]!.y - prof[i + 1]!.y)); return r - 0.1; })();
   const floor = new Mesh(g(new CircleGeometry(rBay, 24)), capMat);
   floor.rotation.x = -Math.PI / 2; floor.position.y = BAY_FLOOR;
   spinParts.add(floor);
@@ -767,9 +767,9 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     const sw = c.sats, rf = c.rf;
     if (!sw || !rf) return -1;
     let ox = 0, oy = 0, best = -1, near = Infinity;
-    if (besides >= 0) { if (!sw.sats[besides].live || !seen(c, sw.sats[besides])) return -1; ox = here.x; oy = here.y; }
+    if (besides >= 0) { if (!sw.sats[besides]!.live || !seen(c, sw.sats[besides]!)) return -1; ox = here.x; oy = here.y; }
     for (let i = 0; i < sw.sats.length; i++) {
-      const b = sw.sats[i];
+      const b = sw.sats[i]!;
       if (!b.live || i === besides || b.age * 1000 < dish.matureMs || !seen(c, b)) continue;
       const d = Math.hypot(here.x - rf.x, here.y - rf.y);
       if (d >= near || (besides >= 0 && Math.hypot(here.x - ox, here.y - oy) < RELAY_APART)) continue;
@@ -782,7 +782,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   /** Turn `aimDir` to satellite `i`. False, and its last bearing is kept, when it is gone, behind the planet or out of the dish's reach. */
   const lock = (c: PartsCtx, i: number) => {
     const sw = c.sats;
-    if (i < 0 || !sw || !c.rf || !sw.sats[i].live || !seen(c, sw.sats[i])) return false;
+    if (i < 0 || !sw || !c.rf || !sw.sats[i]!.live || !seen(c, sw.sats[i]!)) return false;
     if (bearing(c, here.x, here.y, here.z, DISH_TOP, tmpC) < dish.minRangePx || tmpC.y < dish.minLocalY) return false;
     aimDir.copy(tmpC);
     return true;
@@ -809,8 +809,8 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     if (!pf) { moonT = -1; return; }
     const h = now - moonT, known = moonT >= 0 && h > 0 && h < 0.1;
     for (let i = 0; i < pf.moons.length && i < MOONS; i++) {
-      const m = pf.moons[i], j = 3 * i;
-      if (known) { moonV[j] = (m.x - moonWas[j]) / h; moonV[j + 1] = (m.y - moonWas[j + 1]) / h; moonV[j + 2] = (m.z - moonWas[j + 2]) / h; }
+      const m = pf.moons[i]!, j = 3 * i;
+      if (known) { moonV[j] = (m.x - moonWas[j]!) / h; moonV[j + 1] = (m.y - moonWas[j + 1]!) / h; moonV[j + 2] = (m.z - moonWas[j + 2]!) / h; }
       else if (moonT < 0) moonV[j] = moonV[j + 1] = moonV[j + 2] = 0;
       moonWas[j] = m.x; moonWas[j + 1] = m.y; moonWas[j + 2] = m.z;
     }
@@ -818,10 +818,10 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   };
   /** Whether moon `i` will be in plain view at each of the times a trip needs it (it goes round the planet's middle in a circle, as fast as it goes now). */
   const moonStays = (c: PartsCtx, i: number) => {
-    const m = c.pf!.moons[i], j = 3 * i, vx = i < MOONS ? moonV[j] : 0, vy = i < MOONS ? moonV[j + 1] : 0, vz = i < MOONS ? moonV[j + 2] : 0;
-    const d = Math.hypot(m.x, m.y, m.z), w = d > 0 ? Math.hypot(vx, vy, vz) / d : 0;
+    const m = c.pf!.moons[i]!, j = 3 * i, vx = i < MOONS ? moonV[j] : 0, vy = i < MOONS ? moonV[j + 1] : 0, vz = i < MOONS ? moonV[j + 2] : 0;
+    const d = Math.hypot(m.x, m.y, m.z), w = d > 0 ? Math.hypot(vx!, vy!, vz!) / d : 0;
     if (!(w > 1e-4)) return true;
-    for (const t of TRIP_SEES) { const co = Math.cos(w * t), si = Math.sin(w * t) / w; if (!moonSeen(c, m.x * co + vx * si, m.y * co + vy * si, m.z * co + vz * si, m.r)) return false; }
+    for (const t of TRIP_SEES) { const co = Math.cos(w * t), si = Math.sin(w * t) / w; if (!moonSeen(c, m.x * co + vx! * si, m.y * co + vy! * si, m.z * co + vz! * si, m.r)) return false; }
     return true;
   };
   /** The moon to go to: the nearest whose way there, from the raised cradle to a stand beside it, is neither too short nor too long, and that stays in view (-1: none). */
@@ -839,7 +839,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   };
   /** Where wear mark `i` is, `k` of the way along it, in the arm's terms: the turn of the arm's plane to it, and the claw's place just off the hull there. */
   const scarAt = (c: PartsCtx, i: number, k: number) => {
-    const m = marks[i], y = pivotY - (m.top + k * (m.bottom - m.top)), R = hullRadius(y);
+    const m = marks[i]!, y = pivotY - (m.top + k * (m.bottom - m.top)), R = hullRadius(y);
     scarAz = inspectionAz(clamp(m.x - 12 + m.lean * (k - 0.5), -0.96 * R, 0.96 * R), R, c.spinRoll);
     scarX = (R + CLAW_OFF) / DEP_SCALE; scarY = (y - CUT) / DEP_SCALE;
   };
@@ -851,7 +851,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     for (let i = 0; i < marks.length && wear > Math.floor(i / SCARS_EACH); i++) {
       scarAt(c, i, inspection[0][4]);
       if (!scarFaces(c)) continue;
-      scarAt(c, i, inspection[inspection.length - 1][4]);
+      scarAt(c, i, inspection[inspection.length - 1]![4]);
       if (scarFaces(c)) return i;
     }
     return -1;
@@ -1016,7 +1016,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     }
     const ms = (workT - relayT0) * 1000, sw = c.sats, hold = gear.hold, first = ms < (relayDark(1, hold) + relay[2][0]) / 2;
     // (a satellite that is gone or hidden before its own light is out: the relay has not come off)
-    const lost = !sw || (ms < relayDark(1, hold) && !(sw.sats[relayA].live && seen(c, sw.sats[relayA]))) || (ms < relayDark(2, hold) && !(sw.sats[relayB].live && seen(c, sw.sats[relayB])));
+    const lost = !sw || (ms < relayDark(1, hold) && !(sw.sats[relayA]!.live && seen(c, sw.sats[relayA]!))) || (ms < relayDark(2, hold) && !(sw.sats[relayB]!.live && seen(c, sw.sats[relayB]!)));
     if (lost || ms >= relayDark(3, hold)) { quiet(); relayJob = false; endJob(lost ? 2 : 1); return; }
     lampWhite = relayWhite(ms, 0, hold);
     gear.lit = first ? relayA : relayB; gear.white = relayWhite(ms, first ? 1 : 2, hold);
@@ -1045,7 +1045,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     pT = 0; pQa = 0; pPh = rand(0, 6.28);
     probe = 'free'; wingK = 0;
     free.visible = true; cradle.grp.visible = false;
-    freeMat.uniforms.uAlpha.value = 1; freeLamp.uniforms.uOpacity.value = 1;
+    freeMat.uniforms.uAlpha!.value = 1; freeLamp.uniforms.uOpacity!.value = 1;
   };
   const roamTarget = (c: PartsCtx, t: number, out: Vector3) => {
     const pf = c.pf;
@@ -1130,7 +1130,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
       // the last of the spread waits for the probe to be clear of the ship on screen (wingRoom), though not for ever, and not once the ship has gone
       wingK = Math.min(Math.max(wingK, wingMost(c)), wingK + dt / 1.3);
       // left behind: it keeps orbiting for a beat, then fades out over a few seconds
-      if (probe === 'left') { leftT += dt; const a = 1 - smooth((leftT - 1.5) / 3); freeMat.uniforms.uAlpha.value = a; freeLamp.uniforms.uOpacity.value = a; freeMat.transparent = true; if (leftT >= 4.5) { free.visible = false; probe = 'cradle'; cradle.grp.visible = true; freeMat.transparent = false; } }
+      if (probe === 'left') { leftT += dt; const a = 1 - smooth((leftT - 1.5) / 3); freeMat.uniforms.uAlpha!.value = a; freeLamp.uniforms.uOpacity!.value = a; freeMat.transparent = true; if (leftT >= 4.5) { free.visible = false; probe = 'cradle'; cradle.grp.visible = true; freeMat.transparent = false; } }
     }
   };
 
@@ -1154,8 +1154,8 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
   /** The iris `t` seconds into a look back. */
   const glanceAp = (t: number) => {
     let i = 1;
-    while (i < GLANCE.length - 1 && GLANCE[i][0] < t) i++;
-    const [t0, a0] = GLANCE[i - 1], [t1, a1] = GLANCE[i];
+    while (i < GLANCE.length - 1 && GLANCE[i]![0] < t) i++;
+    const [t0, a0] = GLANCE[i - 1]!, [t1, a1] = GLANCE[i]!;
     return lerp(a0, a1, seg(t, t0, t1));
   };
 
@@ -1176,8 +1176,8 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     horn.scale.y = Math.max(0.01, hl); horn.position.y = hl / 2 + 0.25;
     hornLamp.position.y = 0.25 + hl; hornLamp.visible = e3 > 0.02;
     // (on a time out for a relay its lamp is held steady, so that the one white light is not one blink among others; that light is bigger than the lamp)
-    lamp.uniforms.uOpacity.value = steady ? 0.55 + 0.45 * lampWhite : 0.55 + 0.45 * Math.sin(workT * 4.2) * e3;
-    lamp.uniforms.uWhite.value = lampWhite; hornLamp.scale.setScalar(1 + (relayOptics.hornScale - 1) * lampWhite);
+    lamp.uniforms.uOpacity!.value = steady ? 0.55 + 0.45 * lampWhite : 0.55 + 0.45 * Math.sin(workT * 4.2) * e3;
+    lamp.uniforms.uWhite!.value = lampWhite; hornLamp.scale.setScalar(1 + (relayOptics.hornScale - 1) * lampWhite);
     if (dishSat >= 0) {
       // a satellite (stepDish has its bearing, and keeps the last once it is lost): swung round to, then followed closely, with no scan
       aimSm.lerp(aimDir, 1 - Math.exp(-frameDt / lerp(0.5, dish.filterMs / 1000, smooth(slewT / T_SLEW)))).normalize();
@@ -1199,14 +1199,14 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     pylon.scale.y = L; pylon.position.y = FLOOR_Y + L / 2;
     cradle.grp.position.y = FLOOR_Y + L + 1.1;
     // docked on the pylon: wings fold flat against the body
-    cradle.wings[0].rotation.z = Math.PI / 2; cradle.wings[1].rotation.z = -Math.PI / 2;
-    cradle.wings[0].scale.x = cradle.wings[1].scale.x = 0.35;
+    cradle.wings[0]!.rotation.z = Math.PI / 2; cradle.wings[1]!.rotation.z = -Math.PI / 2;
+    cradle.wings[0]!.scale.x = cradle.wings[1]!.scale.x = 0.35;
     const open = smooth(wingK);
     if (probe !== 'cradle') free.scale.setScalar(freeBase * lerp(DEP_SCALE, PROBE_SCALE, open));
-    fp.wings[0].rotation.z = lerp(Math.PI / 2, 0, open); fp.wings[1].rotation.z = -lerp(Math.PI / 2, 0, open);
-    fp.wings[0].scale.x = fp.wings[1].scale.x = lerp(0.35, 1, open);
+    fp.wings[0]!.rotation.z = lerp(Math.PI / 2, 0, open); fp.wings[1]!.rotation.z = -lerp(Math.PI / 2, 0, open);
+    fp.wings[0]!.scale.x = fp.wings[1]!.scale.x = lerp(0.35, 1, open);
     const blink = 0.5 + 0.5 * Math.sin(workT * 5.5);
-    lamp.uniforms.uOpacity.value = probe === 'cradle' ? 0.6 + 0.4 * blink : 0.8;
+    lamp.uniforms.uOpacity!.value = probe === 'cradle' ? 0.6 + 0.4 * blink : 0.8;
     free.position.copy(pP); free.quaternion.copy(pQ);
   };
   const applyArm = (c: PartsCtx) => {
@@ -1276,7 +1276,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     j0.position.set(px, sy, 0); j1.position.set(ex2, ey2, 0); j2.position.set(wx - 2 * Math.sin(th2), wy - 2 * Math.cos(th2), 0);
     claw.position.set(wx - 2 * Math.sin(th2), wy - 2 * Math.cos(th2), 0);
     claw.rotation.z = -th2;
-    prongs[0].rotation.z = -open; prongs[1].rotation.z = open;
+    prongs[0]!.rotation.z = -open; prongs[1]!.rotation.z = open;
     if (direct && sv.quit < 0 && gear.panel.on === 2 && c.rf) {
       // The panel and the claw, now that the claw is placed. At the grip: it has the panel if its middle is on it and the panel passes slowly enough, or it has
       // closed on nothing. Gripped, the panel goes where the claw's middle goes and turns with the ship; let go over the hatch, it goes on down into the bay.
@@ -1298,7 +1298,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     }
     // a fin that is being tapped glows a moment
     const tapPulse = armMode === 'tap' ? Math.pow(Math.max(0, Math.sin(armPhase * 5.2)), 6) : 0;
-    for (let k = 0; k < 4; k++) finMats[k].uniforms.uGlow.value = k === armFin ? tapPulse * 0.9 * seg(workT, 0.9, 1.4) : 0;
+    for (let k = 0; k < 4; k++) finMats[k]!.uniforms.uGlow!.value = k === armFin ? tapPulse * 0.9 * seg(workT, 0.9, 1.4) : 0;
   };
 
   // ---- the per-frame brain ----
@@ -1311,7 +1311,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
       leave(c); sv.head = 0; lookK = 0;
       stage = 0; hatchK = 0; depK = 0; aimK = 0; kind = 0; fast = false; bay = false; setKindVisible();
       sunAt = -1; glanceT = glanceDue = -1; kickT = -1; kickPx = 0; attached.position.set(0, 0, 0); spinParts.position.set(0, 0, 0);
-      if (probe !== 'cradle') { probe = 'cradle'; free.visible = false; freeMat.transparent = false; freeMat.uniforms.uAlpha.value = 1; freeLamp.uniforms.uOpacity.value = 1; cradle.grp.visible = true; }
+      if (probe !== 'cradle') { probe = 'cradle'; free.visible = false; freeMat.transparent = false; freeMat.uniforms.uAlpha!.value = 1; freeLamp.uniforms.uOpacity!.value = 1; cradle.grp.visible = true; }
     }
     last = now;
     if (frozen) dt = 0;
@@ -1450,7 +1450,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
       }
       if (glanceT >= 0) {
         glanceT += dt; blinkT = -1; nextBlink = Math.max(nextBlink, 3);
-        if (glanceT >= GLANCE[GLANCE.length - 1][0] || wide || reduced) glanceT = -1;
+        if (glanceT >= GLANCE[GLANCE.length - 1]![0] || wide || reduced) glanceT = -1;
       }
     }
     let blinkDepth = 0;
@@ -1461,7 +1461,7 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     const alarm = rf?.alarm ?? 0;
     if (alarm <= 0 || reduced) startT = -1;
     else if (alarmWas <= 0) startT = 0;
-    else if (startT >= 0) { startT += dt * 1000; if (startT >= flinch.keys[flinch.keys.length - 1][0]) startT = -1; }
+    else if (startT >= 0) { startT += dt * 1000; if (startT >= flinch.keys[flinch.keys.length - 1]![0]) startT = -1; }
     alarmWas = alarm;
     if (alarm && apOverride < 0) shared.uAp.value = (shared.uAp.value + (1 - shared.uAp.value) * clamp(alarm, 0, 1)) * (1 - flinch.depth * flinchAt(startT) * clamp(rf?.flinch ?? 1, 0, 1));
     shared.uGlintA.value = c.spinRoll;
@@ -1494,14 +1494,14 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     sunStep(sun, rf?.dim ?? 0, rf && sunAt >= 0 ? clamp((rf.t - sunAt) * 1000, 0, 100) : 0, !!rf && !reduced && gain > 0);
     sunAt = rf ? rf.t : -1;
     if (sun.ms >= 0 && was < 0) {
-      const L = env.U.uL.value as Vector3;
+      const L = env.U.uL!.value as Vector3;
       let best = -Infinity; catchFin = 0;
-      for (let k = 0; k < 4; k++) { const e = fins[k].matrixWorld.elements, v = e[0] * L.x + e[1] * L.y; if (v > best) { best = v; catchFin = k; } }
-      for (let k = 0; k < 4; k++) finMats[k].uniforms.uCatch.value = k === catchFin ? 1 : 0;
+      for (let k = 0; k < 4; k++) { const e = fins[k]!.matrixWorld.elements, v = e[0] * L.x + e[1] * L.y; if (v > best) { best = v; catchFin = k; } }
+      for (let k = 0; k < 4; k++) finMats[k]!.uniforms.uCatch!.value = k === catchFin ? 1 : 0;
     }
     shared.uDim.value = sun.dim;
     shared.uSun.value.set(sun.fin, sun.steel, sun.glass, sun.tiles);
-    capMat.uniforms.uRoll.value = c.spinRoll; // the cap does not turn with the hull, so its tiles are painted round
+    capMat.uniforms.uRoll!.value = c.spinRoll; // the cap does not turn with the hull, so its tiles are painted round
 
     applyHatch();
     if (bay && hatchK >= 1) {
@@ -1568,8 +1568,8 @@ export function createRocketParts(env: { common: string; U: Record<string, IUnif
     setPalette(p) {
       Object.assign(pal, p);
       shared.uAcc.value.set(...pal.accent);
-      for (const { m, f } of baseColors) (m.uniforms.uBase.value as Vector3).copy(f(pal));
-      lamp.uniforms.uCol.value.set(...pal.accent); freeLamp.uniforms.uCol.value.set(...pal.accent); lamp.uniforms.uInk.value.set(...pal.ink); freeLamp.uniforms.uInk.value.set(...pal.ink);
+      for (const { m, f } of baseColors) (m.uniforms.uBase!.value as Vector3).copy(f(pal));
+      lamp.uniforms.uCol!.value.set(...pal.accent); freeLamp.uniforms.uCol!.value.set(...pal.accent); lamp.uniforms.uInk!.value.set(...pal.ink); freeLamp.uniforms.uInk!.value.set(...pal.ink);
     },
     dispose() {
       mq?.removeEventListener?.('change', onMq);

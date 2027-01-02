@@ -8,7 +8,7 @@ import type { RocketAnchors } from './anchors';
 import { eventFlight, heldHome, homeOwed, shipWhole } from './core/asks';
 import { shipFrames } from './core/frames';
 import { createGeometry } from './core/geometry';
-import { orbitDrop, orbitSettled, orbitTurning } from './core/orbit';
+import { QUIET_MS, orbitDrop, orbitSettled, orbitTurning } from './core/orbit';
 import { clamp } from './core/math';
 import { pageFlies } from './core/tune';
 import { GROUNDED, GROUND_SETTLE, groundedHolds, groundedHome, orGrounded } from './grounded';
@@ -45,6 +45,8 @@ export { ROCKET_CUES, ROCKET_EVENTS } from './flight/rig';
 const REDUCED = '(prefers-reduced-motion: reduce)';
 /** With no rocket there is no orbit for the planet's track to keep clear of the button (ScrollTarget `drop`). */
 const noDrop = (_r: number) => 0;
+/** The flights on the page, the latest last, each by what says its marks on <html> again: one is what the page is meant for, and two overlap only for a moment. */
+const flightsUp: (() => void)[] = [];
 
 /**
  * A launcher button's rocket. At rest it is the pill's icon (the pill is its landing pad). Scroll and it lifts off from the pad, climbs
@@ -377,11 +379,33 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
     docEl.dataset.rocketPhase = phase;
     const unlisten = input.listen();
     measure(now());
-    const leave = register(handle, () => phase); // (the `./remote` entry answers from here on, so a host may ask from its `onMount`)
+    // (what a flight plan's `turn` or `satellites` has still to wait on the flight for, ms: the quiet stretch it keeps between the two, core/orbit orbitQuiet,
+    // and a turn taken or announced and not yet made, which comes at the orbit's own pass. Meanwhile the long idle does not call the ship home.)
+    const waits = (act: 'satellites' | 'turn') => {
+      if (ship.phase !== 'chase') return 0; // (what these remember is cleared at the next liftoff only: away from a flight's chase it is stale)
+      const t = now(), last = act === 'turn' ? ship.apart.satsT : ship.apart.turnT, quiet = last < 0 ? 0 : Math.max(0, last + QUIET_MS - t);
+      const coming = act === 'turn' && (flight.ask.turn || (ship.orbit.on && orbitTurning(ship.orbit)));
+      const left = coming ? Math.max(quiet, 1) : quiet;
+      if (left > 0) mind.engT = t;
+      return left;
+    };
+    const leave = register(handle, () => phase, waits); // (the `./remote` entry answers from here on, so a host may ask from its `onMount`)
     mounted();
     sections.look(); // (after `onMount`, so a host that listens from there hears of the section it loads in)
     crew.sync(); // the pad may be parked already
     if (seq.s.launchQueued || groundedRef.current) start(); // the page was scrolled before the flight was up, or it is grounded from the start
+    // The marks this flight holds on <html>, said again when another flight leaves the page (a page change may mount the new button before the old one has
+    // gone): the leaver takes every mark off as it goes, and this one would fly on with none of its own.
+    const restamp = () => {
+      docEl.dataset.rocketPhase = phase;
+      docEl.toggleAttribute('data-rocket-flying', ship.phase !== 'pad');
+      docEl.toggleAttribute('data-rocket-fuel', vap.shiver);
+      docEl.toggleAttribute('data-rocket-count', cnt.cdUi);
+      if (down) docEl.setAttribute(GROUNDED, '');
+      scrollTarget.arcs = seq.s.booster;
+      scrollTarget.drop = orbitDrop;
+    };
+    flightsUp.push(restamp);
     // Debug hook for captures and checks: `next dev` only (NODE_ENV is production in every `next build`, previews included).
     // Dev checks only: put a number of flights home on the ship's tiles.
     if (process.env.NODE_ENV !== 'production') dbg.__shipWear = (n: number) => { ship.scorch = ship.scorchTo = n; };
@@ -425,6 +449,8 @@ export function Rocket({ open, pill, arrived, pathname, anchors, onMount, pad, o
       // (a mark the host had set is left as it was found while `grounded` is still on: the host's word for the page with no flight up, and for the next one)
       if (down && !(hosted && groundedRef.current)) docEl.removeAttribute(GROUNDED);
       delete dbg.__rocket;
+      flightsUp.splice(flightsUp.indexOf(restamp), 1);
+      flightsUp[flightsUp.length - 1]?.();
     };
   }, [sea, handle]);
 

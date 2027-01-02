@@ -99,9 +99,10 @@ export const relayStands = (jobs: boolean, live: boolean, taken: boolean, inTime
 /**
  * Whether the long idle's call home waits this frame. `job`: a job of the gear's that has begun is still under way; `hold`: the most it may wait, s
  * (--rocket-act-hold; 0: never); `late`: how long ago the call came due, s. It waits no longer than `hold`, so nothing can keep a ship up. Only the idle
- * call asks this: a pointer's call home is never held.
+ * call asks this: a pointer's call home is never held. `owed`: a cue the flight has accepted has not begun yet, or is under way; the call waits for that
+ * too, no longer than `askHold`, s (--rocket-ask-hold; 0: never), counted from when it came due, whatever is cued meanwhile.
  */
-export const callWaits = (job: boolean, hold: number, late: number) => job && hold > 0 && late < hold;
+export const callWaits = (job: boolean, hold: number, late: number, owed = false, askHold = 0) => (job && hold > 0 && late < hold) || (owed && askHold > 0 && late < askHold);
 
 /**
  * Whether the ship's own gear stays in for what is about. `rocks`: rocks are on their way in; `cloud`: how old the cloud of wreckage is, s (below 0: there is

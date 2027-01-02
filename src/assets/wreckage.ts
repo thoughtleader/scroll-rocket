@@ -232,8 +232,8 @@ export const breakupMs = 216
 export function tumbleAngle(ms: number, column: 1 | 2 | 3): number {
   if (ms <= 0) return 0
   for (let i = 1; i < tumble.length; i++) {
-    const a = tumble[i - 1], b = tumble[i]
+    const a = tumble[i - 1]!, b = tumble[i]!
     if (ms <= b[0]) return a[column] + (b[column] - a[column]) * ((ms - a[0]) / (b[0] - a[0]))
   }
-  return tumble[tumble.length - 1][column]
+  return tumble[tumble.length - 1]![column]
 }

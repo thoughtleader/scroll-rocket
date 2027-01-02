@@ -13,12 +13,13 @@ type Row = { s: number; x: number; y: number; v: number; rate: number; turned: n
  * `land` begins the way home as the flight's own beginLand does, `fall` steps that, and `relight` calls it off as a scroll does (flight/input). A row is one
  * physics step: the speed the ship is seen to move at (its place now less its place a step ago), the rate its nose swings at, how far the nose really turned.
  */
-function flight(cy: number, seed = 1, r = 55) {
+function flight(cy: number, seed = 1, r = 55, tune: Partial<ReturnType<typeof createWorld>['tune']> = {}) {
   // the orbit draws its laps by chance: the draws here are the same every run, and `seed` picks another run of them
   let draw = seed * 2654435761 >>> 0;
   vi.spyOn(Math, 'random').mockImplementation(() => { draw = (Math.imul(draw, 1664525) + 1013904223) >>> 0; return draw / 4294967296; });
   const vh = 900, cw = 1440;
   const ship = createShip(), world = createWorld(vh, cw, 4000), time = { clock: 0 };
+  Object.assign(world.tune, tune);
   world.dims.pad = { x: cw - 40, y: vh - 67, g: 20, ok: true };
   const pos = { cx: cw + 1 + r / 5, cy, r };
   const sky = { on: true, left: cw - 40, y: cy, moonN: 0, glLeft: cw - 300, pos, gl: {}, whirl: 1, stow: { busy: false, req: false }, moonAt: () => {} } as unknown as Parameters<typeof createGeometry>[0]['sky'];
@@ -56,11 +57,11 @@ function flight(cy: number, seed = 1, r = 55) {
   const fall = (s: number) => { const t0 = sec; while (sec - t0 < s && ship.phase === 'land' && ship.stage !== 'bounce') step(true); };
   const relight = () => { ship.goAround = ship.stage === 'flip'; ship.bAy.m = 0; ship.ang = wrap(ship.ang + swayAt(ship, world.tune.deorbit, time.clock)); ship.phase = 'chase'; ship.rising = true; ship.inLane = false; ship.launchT = -1e9; ship.touched = false; ship.acc = 0; ship.plasmaCur = 0; };
   const chase = (s: number) => { const t0 = sec; while (sec - t0 < s) step(); };
-  return { ship, world, pos, phys, geo, rows, part, r, cw, vh, step, fly, leave, land, fall, relight, chase, sec: () => sec };
+  return { ship, world, sky, pos, phys, geo, rows, part, r, cw, vh, step, fly, leave, land, fall, relight, chase, sec: () => sec };
 }
 /** A ship in orbit `stay` s, called home, `fell` s into the way down when a scroll calls that off (the planet has moved `shift` px with the scroll), and 8 s on. `at`: the first row after the scroll. */
-function goAround(cy: number, stay: number, fell: number, shift = -6) {
-  const g = flight(cy);
+function goAround(cy: number, stay: number, fell: number, shift = -6, tune: Parameters<typeof flight>[3] = {}, seed = 1) {
+  const g = flight(cy, seed, 55, tune);
   g.fly(stay); g.leave();
   const lie = { ax: g.ship.orbit.ax, inc: g.ship.orbit.inc, far: g.ship.orbit.far, pass: g.ship.orbit.pass };
   g.land(); g.fall(fell);
@@ -72,19 +73,26 @@ function goAround(cy: number, stay: number, fell: number, shift = -6) {
 const CASES: [number, number, number][] = [];
 for (const [cy, stay] of [[364, 30], [364, 44], [364, 75], [810, 30], [200, 30]]) for (const fell of [0.3, 0.9, 1.5, 2.5, 4, 6]) CASES.push([cy, stay, fell]);
 /** (a scroll once the arms have the ship is only remembered, flight/input: there is no go-around from the pad) */
-const called = (c: [number, number, number]) => { const g = goAround(...c); return g.stage === 'bounce' ? null : g; };
+const called = (c: [number, number, number], tune: Parameters<typeof flight>[3] = {}) => { const g = goAround(...c, -6, tune); return g.stage === 'bounce' ? null : g; };
+/** The way home as it was before it gathered speed and showed its cause. */
+const AS_WAS = { fallGather: 0, flipTurn: 0, goAim: 0 };
 
 afterEach(() => vi.restoreAllMocks());
 
 describe('a way home called off by a scroll', () => {
-  it('the nose comes round under the turn\'s top rate, and gathers it no faster than the turn does', () => {
+  it.each([['as it was', AS_WAS], ['as shipped', {}]])('the nose comes round under the turn\'s top rate, and gathers it no faster than the turn does: %s', (_, tune) => {
     let seenRuns = 0;
     for (const c of CASES) {
-      const g = called(c); if (!g) continue;
+      const g = called(c, tune); if (!g) continue;
       seenRuns++;
       const came = Math.abs(g.rows[g.at - 1].rate);
+      let back = false;
       for (let i = g.at; i < g.rows.length; i++) {
         const q = g.rows[i], t = (i - g.at + 1) * H;
+        // (on its way again it is any orbit's nose, and that turns faster at the slow ends of a low lap, as on any lap: the shipped flip over the pad leaves
+        // one of these scrolls on a way that reaches such an end)
+        if (tune !== AS_WAS && back && !q.returning) break;
+        back ||= q.returning;
         // (a rate it came in with above the top only slows, at the gather's rate)
         expect(Math.abs(q.rate), `${c} +${t.toFixed(3)} s`).toBeLessThanOrEqual(Math.max(DEORBIT.turn, came - DEORBIT.spin * t) + 1e-6);
         expect(Math.abs(q.turned), `${c} +${t.toFixed(3)} s`).toBeLessThanOrEqual(Math.max(DEORBIT.turn, came) * H + 1e-9);
@@ -201,10 +209,10 @@ describe('the engine and the hatch on the way back', () => {
     expect(arrived).toBeGreaterThanOrEqual(runs - 2);
   });
 
-  it('the flame waits for the nose: none comes up while it is more than a few degrees off the way it goes', () => {
+  it('with --rocket-go-aim 0 the flame waits for the nose: none comes up while it is more than a few degrees off the way it goes', () => {
     let dark = 0, lit = 0;
     for (const c of CASES) {
-      const g = called(c); if (!g) continue;
+      const g = called(c, AS_WAS); if (!g) continue;
       const most = g.world.tune.main * 0.075;
       for (let i = g.at + 1; i < g.rows.length; i++) {
         const q = g.rows[i], was = g.rows[i - 1];
@@ -323,5 +331,136 @@ describe('a quiet lap\'s move and the engine', () => {
     expect(litNew).toBe(0);
     // (and every lap the guard turns away was one with a burn: it takes no quiet lap from the ship)
     expect(begunOld - begunNew).toBe(litOld);
+  });
+});
+
+describe('a ship called back shows why it gathers speed (--rocket-go-aim)', () => {
+  const OLD_FALL = { fallGather: 0, flipTurn: 0 };
+  /**
+   * Over the go-around: the longest it is seen on its way back gaining more than 100 px/s² with no flame to show it (s), the lowest it goes in the first 4 s,
+   * when it is first within 210 px of its planet again (s), and for how long a flame is seen in the first 3 s (s).
+   */
+  function seen(g: ReturnType<typeof goAround>) {
+    const most = g.world.tune.main * 0.075;
+    let dark = 0, run = 0, low = 0, near = Infinity, flame = 0, burn = 0;
+    for (let i = g.at; i < g.rows.length; i++) {
+      const q = g.rows[i], t = (i - g.at) * H;
+      run = q.seen && q.returning && t < 6 && q.v - g.rows[i - 1].v > 100 * H && q.flame < 0.05 * most ? run + H : 0;
+      dark = Math.max(dark, run);
+      if (t < 4) low = Math.max(low, q.y);
+      if (t > 0.2 && near === Infinity && Math.hypot(q.x - g.pos.cx, q.y - g.pos.cy) < 210) near = t;
+      if (t < 3) { if (q.flame > 0.1 * most) flame += H; burn = Math.max(burn, q.thrust); }
+    }
+    return { dark, low, near, flame, orbitBurn: burn };
+  }
+  const EARLY: [number, number, number][] = [];
+  for (const [cy, stay] of [[364, 30], [364, 44], [364, 75], [810, 30], [200, 30]]) for (const fell of [0.05, 0.15, 0.3, 0.4, 0.5]) EARLY.push([cy, stay, fell]);
+
+  it('over 120 go-arounds the speeding up with the engine dark is short, it goes no lower than it did and is back by its planet as soon', () => {
+    let runs = 0, longest = 0, was = 0;
+    const cases: [number, number, number][] = [...CASES, ...[0.3, 0.9, 1.5, 2.5, 4, 6].map((f) => [500, 30, f] as [number, number, number])];
+    for (const seed of [1, 2, 3, 4]) for (const c of cases) {
+      vi.restoreAllMocks();
+      const old = goAround(...c, -6, { ...OLD_FALL, goAim: 0 }, seed);
+      vi.restoreAllMocks();
+      const now = goAround(...c, -6, OLD_FALL, seed);
+      vi.restoreAllMocks();
+      const shipped = goAround(...c, -6, {}, seed);
+      if (old.stage === 'bounce' || now.stage === 'bounce' || shipped.stage === 'bounce') continue;
+      runs++;
+      const a = seen(old), b = seen(now), d = seen(shipped), at = `${c} #${seed}`;
+      was = Math.max(was, a.dark); longest = Math.max(longest, b.dark);
+      expect(b.dark, at).toBeLessThanOrEqual(0.3);
+      expect(b.low, at).toBeLessThanOrEqual(a.low + 0.5);
+      expect(b.near, at).toBeLessThanOrEqual(2.6);
+      // (as shipped the fall before it gathers speed and the flip turns slower, so the scroll finds the ship lower, faster and with its nose further round:
+      // one such scroll is a twentieth of a second over, and how low it goes is held to today's only with the fall as it was; from the same height it dips
+      // up to 12 px further)
+      expect(d.dark, at).toBeLessThanOrEqual(0.36);
+      expect(d.near, at).toBeLessThanOrEqual(2.6);
+    }
+    expect(runs).toBeGreaterThanOrEqual(110);
+    expect(was).toBeGreaterThan(0.8); // (what it did: most of a second speeding up with nothing lit)
+    expect(longest).toBeGreaterThan(0);
+  }, 60000);
+
+  it('as shipped, it goes no lower in the 4 s after the scroll than measured, by the planet\'s height, to 4 px', () => {
+    // (the lowest y in a window 900 high over these scrolls and four seeds; with the fall and the flip as they were, 687 and 740 where the planet is at 200 and 364)
+    const lowest: Record<number, number> = {};
+    const cases: [number, number, number][] = [...CASES, ...[0.3, 0.9, 1.5, 2.5, 4, 6].map((f) => [500, 30, f] as [number, number, number])];
+    for (const seed of [1, 2, 3, 4]) for (const c of cases) {
+      vi.restoreAllMocks();
+      const g = goAround(...c, -6, {}, seed);
+      if (g.stage !== 'bounce') lowest[c[0]] = Math.max(lowest[c[0]] ?? 0, ...g.rows.slice(g.at, g.at + Math.round(4 / H)).map((q) => q.y));
+    }
+    for (const [cy, y] of [[200, 738.8], [364, 771.9], [500, 748.8], [810, 905.5]]) expect(lowest[cy], `planet at ${cy}`).toBeLessThan(y + 4);
+  }, 60000);
+
+  it('as shipped, on its way again the nose stays under the turn\'s rate, but for the one low lap\'s slow end it comes to, where it is under 340 deg/s', () => {
+    const over: [string, number][] = [];
+    for (const c of CASES) {
+      vi.restoreAllMocks();
+      const g = called(c); if (!g) continue;
+      let back = false, top = 0;
+      for (let i = g.at; i < g.rows.length; i++) {
+        const q = g.rows[i];
+        if (back && !q.returning) top = Math.max(top, Math.abs(q.rate));
+        back ||= q.returning;
+      }
+      if (top > DEORBIT.turn) over.push([`${c}`, top]);
+    }
+    expect(over.filter(([c]) => c !== '810,30,1.5')).toEqual([]);
+    for (const [c, top] of over) expect(top, c).toBeLessThan(340); // (measured 334, 1.25 s after the scroll; this scroll comes after the flip has begun, from the angle the fall was drawn at)
+  });
+
+  it('on a scroll soon after the call a flame is seen for about half a second, its own where the orbit has no burn; never with the dish or the arm out', () => {
+    let shown = 0;
+    const own: [number, number, number][] = [];
+    for (const c of EARLY) {
+      vi.restoreAllMocks();
+      const g = goAround(...c);
+      if (g.stage === 'bounce') continue;
+      const s = seen(g);
+      if (s.flame >= 0.4 && s.flame <= 0.7) { shown++; if (s.orbitBurn === 0) own.push(c); }
+    }
+    expect(shown).toBeGreaterThanOrEqual(5);
+    expect(own.length).toBeGreaterThan(0);
+    for (const [cy, stay, fell] of own) {
+      vi.restoreAllMocks();
+      const g = flight(cy);
+      g.fly(stay); g.leave(); g.land(); g.fall(fell);
+      const at = g.rows.length;
+      g.relight(); g.sky.stow.busy = true; g.pos.cy -= 6; g.chase(3);
+      expect(Math.max(...g.rows.slice(at).map((q) => q.flame)), `${[cy, stay, fell]}`).toBe(0);
+    }
+  });
+
+  it('with no orbit burn and the switch off, none is lit on those scrolls', () => {
+    let lit = 0;
+    for (const c of EARLY) {
+      vi.restoreAllMocks();
+      const g = goAround(...c, -6, { goAim: 0 });
+      if (g.stage === 'bounce') continue;
+      const s = seen(g);
+      if (s.orbitBurn === 0 && s.flame > 0) lit++;
+    }
+    expect(lit).toBe(0);
+  });
+
+  it('the nose comes round before the speed does: a flame is out within a tenth of a second of the nose being more than 40 degrees off the way it goes', () => {
+    let early = 0, dark = 0;
+    for (const c of CASES) {
+      const g = called(c); if (!g) continue;
+      const most = g.world.tune.main * 0.075;
+      let off = 0;
+      for (let i = g.at + 1; i < g.rows.length; i++) {
+        const q = g.rows[i];
+        off = q.orbit && q.returning && q.off > 40 ? off + H : 0;
+        if (off > 0.1 + H) { expect(q.flame, `${c} +${((i - g.at) * H).toFixed(3)} s`).toBeLessThanOrEqual(1e-6 * most); dark++; }
+        if (q.orbit && q.returning && q.flame > 0.1 * most && q.off > 8) early++;
+      }
+    }
+    expect(dark).toBeGreaterThan(500);
+    expect(early).toBeGreaterThan(0);
   });
 });

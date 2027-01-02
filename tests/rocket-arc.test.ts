@@ -268,6 +268,21 @@ describe('quiet laps are dealt', () => {
     expect(d).toEqual({ left: [], last: null, hull: null });
   });
 
+  it("a flight's first deal, asked for, is no rest where there is room for a move, and rest joins from the second", () => {
+    let rested = 0;
+    for (let seed = 1; seed <= 100; seed++) {
+      const d = lapDeck(), rand = stream(seed);
+      d.first = true;
+      expect(lapDeal(d, rand, true, true)).not.toBe('rest');
+      if (lapDeal(d, rand, true, true) === 'rest') rested++;
+    }
+    expect(rested).toBeGreaterThan(0);
+    // (with no room for either it rests, as ever)
+    const d = lapDeck();
+    d.first = true;
+    expect(lapDeal(d, stream(7), false, false)).toBe('rest');
+  });
+
   it('the least rest between two moves: laps go by with nothing dealt until it has passed', () => {
     // the flight's rule, with the numbers of the page as shipped: a lap every 19 s, a move over 7 s into its view, and no move begun sooner than `rest` s after
     const stay = (rest: number, lap = 19, moveS = 7, seconds = 450) => {

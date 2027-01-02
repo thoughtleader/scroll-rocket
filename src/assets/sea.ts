@@ -5,16 +5,16 @@ export type SeaKey = readonly [ms: number, dx: number, sx: number, sy: number, a
 
 /** Clamped piecewise linear sample of one channel. Keep the SVG paths fixed. */
 export function seaValue(keys: readonly SeaKey[], ms: number, channel: 1 | 2 | 3 | 4): number {
-  if (ms <= keys[0][0]) return keys[0][channel]
+  if (ms <= keys[0]![0]) return keys[0]![channel]
   for (let i = 1; i < keys.length; i++) {
-    const b = keys[i]
+    const b = keys[i]!
     if (ms === b[0]) return b[channel]
     if (ms < b[0]) {
-      const a = keys[i - 1]
+      const a = keys[i - 1]!
       return a[channel] + (b[channel] - a[channel]) * ((ms - a[0]) / (b[0] - a[0]))
     }
   }
-  return keys[keys.length - 1][channel]
+  return keys[keys.length - 1]![channel]
 }
 
 export const seaInk = {

@@ -30,7 +30,7 @@ export function readMarks(found: readonly Element[], scrollTop: number, root: El
     }
     return k;
   };
-  for (const i of thinMarks(found.length, MARKS_READ)) if (lie(found[i]) < FIXED) kept.push(found[i]);
+  for (const i of thinMarks(found.length, MARKS_READ)) if (lie(found[i]!) < FIXED) kept.push(found[i]!);
   // (what each had inline, value and priority for each of the five, and whether it had a `style` attribute at all)
   const had = stuck.map((n) => n.hasAttribute('style')), was: string[] = [];
   for (const n of stuck) for (const p of HOLDS) { was.push(n.style.getPropertyValue(p), n.style.getPropertyPriority(p)); n.style.setProperty(p, p === 'position' ? 'relative' : 'auto', 'important'); }
@@ -43,7 +43,7 @@ export function readMarks(found: readonly Element[], scrollTop: number, root: El
     }
   } finally {
     for (let i = 0, k = 0; i < stuck.length; i++) {
-      const n = stuck[i];
+      const n = stuck[i]!;
       for (const p of HOLDS) { const v = was[k++], pr = was[k++]; if (v) n.style.setProperty(p, v, pr); else n.style.removeProperty(p); }
       // (one that had no `style` attribute is left with none. A browser leaves an empty one behind an inline style that was emptied, and removing the
       // attribute only takes it away once the inline style has been written into it, which reading it does.)

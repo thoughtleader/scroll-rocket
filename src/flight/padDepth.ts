@@ -40,7 +40,7 @@ export function createPadDepth(r: Rig) {
   let lines: SVGElement[] = [], braces: SVGElement[] = [], rungs: SVGElement[] = [], keys: HTMLElement[] = [];
   let simple = false;
   const mast = (f: number) => {
-    if (!lines.length || !lines[0].isConnected) {
+    if (!lines.length || !lines[0]!.isConnected) {
       const root = parts.map((p) => p.querySelector('[data-pad="mast"]')).find(Boolean);
       lines = root ? Array.from(root.querySelectorAll<SVGElement>('[data-rail],[data-rung]')) : [];
       braces = root ? Array.from(root.querySelectorAll<SVGElement>('.pad__brace')) : [];
@@ -82,7 +82,7 @@ export function createPadDepth(r: Rig) {
   const draw = () => {
     const size = world.far * world.zoom;
     if (Math.abs(size - drawn) < 0.0015 && (size !== 1 || drawn === 1)) return;
-    if (!parts.length || !parts[0].isConnected) parts = Array.from(document.querySelectorAll<HTMLElement>(`${r.at.current.pill} .pad`));
+    if (!parts.length || !parts[0]!.isConnected) parts = Array.from(document.querySelectorAll<HTMLElement>(`${r.at.current.pill} .pad`));
     drawn = size;
     // down into the distance: its foot goes behind the button's top edge, so what is under that line is cut off (a long way off it stops short of the edge: core/view)
     const go = geo.farGo(), near = drawn === 1;

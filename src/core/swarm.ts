@@ -188,7 +188,7 @@ const spread = (sw: Swarm, by: number) => (sw.rnd() * 2 - 1) * by;
 export function launch(sw: Swarm, lie: Lie, from: Point, r: number, lag = 0, vx = 0, vy = 0) {
   const i = sw.sats.findIndex((b) => !b.live);
   if (i < 0) return -1;
-  const b = sw.sats[i];
+  const b = sw.sats[i]!;
   b.live = true; b.age = 0; b.life = Infinity; b.k = LET; b.lag = lag; b.glint = false;
   b.far = b.wfar = lie.far; b.inc = b.winc = lie.inc; b.ax = b.wax = lie.ax; b.th = lie.th; b.pace = b.wpace = 1;
   orbitPoint(b, r, b.pace, P);
@@ -202,12 +202,12 @@ export function launch(sw: Swarm, lie: Lie, from: Point, r: number, lag = 0, vx 
 /** A free piece, or with all of them out the oldest. */
 function spare(sw: Swarm) {
   let old = sw.pieces[0];
-  for (const p of sw.pieces) { if (!p.live) return p; if (p.age > old.age) old = p; }
+  for (const p of sw.pieces) { if (!p.live) return p; if (p.age > old!.age) old = p; }
   return old;
 }
 
 function flash(sw: Swarm, at: Point, size: number) {
-  const f = sw.bursts[sw.next++ % BURSTS];
+  const f = sw.bursts[sw.next++ % BURSTS]!;
   f.x = at.x; f.y = at.y; f.z = at.z; f.age = 0; f.size = size; f.hard = 0;
   return f;
 }
@@ -224,19 +224,19 @@ function burst(sw: Swarm, at: Point, s: Body, n: number, kind: 0 | 1, size: numb
   for (let j = 0; j < n; j++) {
     const p = spare(sw);
     if (sw.pieces[sw.hunter] === p) forget(sw);
-    p.live = true; p.age = 0; p.life = LIFE + sw.rnd() * LIFE_MORE; p.k = BLOWN; p.lag = 0; p.kind = kind; p.size = size;
-    p.far = s.far; p.inc = s.inc; p.ax = s.ax; p.th = s.th; p.pace = s.pace;
+    p!.live = true; p!.age = 0; p!.life = LIFE + sw.rnd() * LIFE_MORE; p!.k = BLOWN; p!.lag = 0; p!.kind = kind; p!.size = size;
+    p!.far = s.far; p!.inc = s.inc; p!.ax = s.ax; p!.th = s.th; p!.pace = s.pace;
     // Half run ahead and half fall behind, or they would stay a clump and never reach another satellite.
-    p.wpace = s.pace * (j % 2 ? 1.12 + sw.rnd() * 0.7 : 0.88 - sw.rnd() * 0.33);
-    p.wfar = s.wfar + spread(sw, 0.35); p.winc = s.winc + spread(sw, 12); p.wax = s.wax + spread(sw, 15);
-    p.ox = at.x - x; p.oy = at.y - y; p.oz = at.z - z;
+    p!.wpace = s.pace * (j % 2 ? 1.12 + sw.rnd() * 0.7 : 0.88 - sw.rnd() * 0.33);
+    p!.wfar = s.wfar + spread(sw, 0.35); p!.winc = s.winc + spread(sw, 12); p!.wax = s.wax + spread(sw, 15);
+    p!.ox = at.x - x; p!.oy = at.y - y; p!.oz = at.z - z;
     // and a shove out of the blast, every which way
     const a = ((j + sw.rnd()) / n) * TAU, up = spread(sw, 1), flat = Math.sqrt(1 - up * up), v = (25 + sw.rnd() * 45) * Math.sqrt(big);
-    p.vx = Math.cos(a) * flat * v; p.vy = Math.sin(a) * flat * v; p.vz = up * v;
-    p.x = at.x; p.y = at.y; p.z = at.z;
-    p.turn = sw.rnd() * TAU; p.rate = 3 + sw.rnd() * 7;
-    p.shape = 0;
-    if (part < named && j === Math.round((part * n) / named)) { p.shape = first + ++part; p.size = partSize; p.rate *= PART_SPIN; }
+    p!.vx = Math.cos(a) * flat * v; p!.vy = Math.sin(a) * flat * v; p!.vz = up * v;
+    p!.x = at.x; p!.y = at.y; p!.z = at.z;
+    p!.turn = sw.rnd() * TAU; p!.rate = 3 + sw.rnd() * 7;
+    p!.shape = 0;
+    if (part < named && j === Math.round((part * n) / named)) { p!.shape = first + ++part; p!.size = partSize; p!.rate *= PART_SPIN; }
   }
   return f;
 }
@@ -282,7 +282,7 @@ export function ahead(sw: Swarm, i: number, secs: number, out: Point) {
 export const shardScale = (i: number) => 0.65 + 0.2 * (i % 4);
 /** How wide piece `i` is drawn `ahead` seconds from now, px at 1x: across the ball it turns in, and as small as it will have burnt away to by then. */
 export const drawnSize = (b: Body, i: number, ahead = 0) =>
-  2 * (b.shape > 0 ? PART_REACH[b.shape - 1] : SHARD_REACH * shardScale(i)) * b.size * Math.max(0, Math.min(1, (b.life - b.age - ahead) / BURN));
+  2 * (b.shape > 0 ? PART_REACH[b.shape - 1]! : SHARD_REACH * shardScale(i)) * b.size * Math.max(0, Math.min(1, (b.life - b.age - ahead) / BURN));
 
 /**
  * How far along its way in the piece that is seen coming is, `u` of its time gone. Drawn onto the ship (`way` 0): slowly at first and quickest at the last, as
@@ -303,7 +303,7 @@ function foresee(lie: Lie, eta: number, r: number) {
   for (let j = 1; j <= FORE; j++) {
     for (let s = 0; s < n; s++) move(g, dt / n, r);
     GX[j] = g.x; GY[j] = g.y; GZ[j] = g.z;
-    fast = Math.max(fast, Math.hypot(GX[j] - GX[j - 1], GY[j] - GY[j - 1], GZ[j] - GZ[j - 1]) / dt);
+    fast = Math.max(fast, Math.hypot(GX[j]! - GX[j - 1]!, GY[j]! - GY[j - 1]!, GZ[j]! - GZ[j - 1]!) / dt);
   }
   return fast;
 }
@@ -321,8 +321,8 @@ function fairWay(p: Body, mark: Point, eta: number, r: number, reach: number, le
   for (let j = 1; j <= FORE; j++) {
     for (let s = 0; s < n; s++) move(b, dt / n, r);
     // the ship then, the place the piece is making for, and the piece: as stepSwarm will have them
-    const e = comeIn(j / FORE, way), tx = mark.x + GX[j] - GX[0], ty = mark.y + GY[j] - GY[0], tz = mark.z + GZ[j] - GZ[0];
-    const ax = tx + way * (GX[FORE] - GX[j]), ay = ty + way * (GY[FORE] - GY[j]), az = tz + way * (GZ[FORE] - GZ[j]);
+    const e = comeIn(j / FORE, way), tx = mark.x + GX[j]! - GX[0]!, ty = mark.y + GY[j]! - GY[0]!, tz = mark.z + GZ[j]! - GZ[0]!;
+    const ax = tx + way * (GX[FORE]! - GX[j]!), ay = ty + way * (GY[FORE]! - GY[j]!), az = tz + way * (GZ[FORE]! - GZ[j]!);
     const dx = b.x - ax, dy = b.y - ay, dz = b.z - az, k = Math.min(1, (MEET * reach) / (Math.hypot(dx, dy, dz) || 1));
     N.x = b.x + (ax + dx * k - b.x) * e; N.y = b.y + (ay + dy * k - b.y) * e; N.z = b.z + (az + dz * k - b.z) * e;
     if (Math.hypot(N.x - px, N.y - py, N.z - pz) > fast * dt || Math.hypot(N.x, N.y, N.z) < r || (seen && !seen(N))) return 0;
@@ -355,7 +355,7 @@ export function hunt(sw: Swarm, mark: Point, eta = 0, r = 0, seen?: (at: Point) 
   // (the ship's way is looked along once for all of them; with no limit asked for, a piece still comes no faster than a rock)
   if (fair && way > 0) { fast = fair.pace * foresee(fair.lie, eta, sw.r); if (!(fair.pace > 0)) fast = ETA_FAST; }
   for (let i = 0; i < sw.pieces.length; i++) {
-    const p = sw.pieces[i];
+    const p = sw.pieces[i]!;
     if (!p.live || p.age < ARM || p.life - p.age < last) continue;
     const d = Math.hypot(p.x - mark.x, p.y - mark.y, p.z - mark.z), old = d >= least && d <= most && (eta <= 0 || !seen || seen(p));
     any ||= old;
@@ -377,7 +377,7 @@ export function hunt(sw: Swarm, mark: Point, eta = 0, r = 0, seen?: (at: Point) 
     sw.eta = eta; sw.way.n = 0;
     if (fair && way > 0) {
       const m = sw.aim;
-      m.on = way; m.x = GX[FORE]; m.y = GY[FORE]; m.z = GZ[FORE]; m.fast = fair.pace > 0 ? fast : 0;
+      m.on = way; m.x = GX[FORE]!; m.y = GY[FORE]!; m.z = GZ[FORE]!; m.fast = fair.pace > 0 ? fast : 0;
       orbitPoint(onLie(m.ship, fair.lie), sw.r, 1, P);
       m.ship.x = P.x; m.ship.y = P.y; m.ship.z = P.z;
     }
@@ -395,7 +395,7 @@ export function stalk(sw: Swarm, at: Pivot, lead: number, reach = Infinity, clea
   let near = reach;
   forget(sw); sw.hunt = 0; sw.way.n = 0;
   for (let i = 0; i < sw.pieces.length; i++) {
-    const p = sw.pieces[i];
+    const p = sw.pieces[i]!;
     if (!p.live || p.age < ARM || p.life - p.age < HUNT + PASS_LIFE) continue;
     const dx = p.x - at.x, dy = p.y - at.y, dz = p.z - at.z, end = dx * at.ax + dy * at.ay < 0 ? -lead : lead;
     if (Math.hypot(dx, dy, dz) < clear) continue;
@@ -485,12 +485,12 @@ const within = (a: Point, b: Point, d: number) => { const x = a.x - b.x, y = a.y
 
 function moveRock(sw: Swarm, k: Rock, h: number) {
   k.age += h; k.t += h; k.turn += k.rate * h;
-  if (!sw.sats[k.prey].live) {
+  if (!sw.sats[k.prey]!.live) {
     // its satellite is gone: it turns, from where it is, to another
     const j = sw.sats.findIndex((s) => s.live);
     if (j >= 0) { k.prey = j; k.fx = k.x; k.fy = k.y; k.fz = k.z; k.t = h; k.dur = 2.4; k.sweep = 0.4; }
   }
-  const s = sw.sats[k.prey];
+  const s = sw.sats[k.prey]!;
   if (s.live) Object.assign(k.like, s);
   const t = k.like;
   orbitPoint(t, sw.r, 1, P);
@@ -502,7 +502,7 @@ function moveRock(sw: Swarm, k: Rock, h: number) {
   k.z = a * k.fz + b * (t.z - P.vz * back) + c * t.z;
   let first = false;
   for (let i = 0; i < SATS; i++) {
-    const hit = sw.sats[i];
+    const hit = sw.sats[i]!;
     if (!hit.live || hit.age < ARM || !within(k, hit, ROCK_HIT)) continue;
     Object.assign(k.like, hit);
     blow(sw, i);
@@ -514,7 +514,7 @@ function moveRock(sw: Swarm, k: Rock, h: number) {
   if (!k.live) {
     const f = burst(sw, k, k.like, PER, 1, 1.6, 1.3);
     // The first strike flashes harder than the rest, between the two that met, so that the eye sees what hit what.
-    if (first) { f.hard = sw.hard; f.x = (k.x + k.like.x) / 2; f.y = (k.y + k.like.y) / 2; f.z = (k.z + k.like.z) / 2; }
+    if (first) { f!.hard = sw.hard; f!.x = (k.x + k.like.x) / 2; f!.y = (k.y + k.like.y) / 2; f!.z = (k.z + k.like.z) / 2; }
   }
 }
 
@@ -528,7 +528,7 @@ export function stepSwarm(sw: Swarm, h: number, r: number, moons: readonly Obsta
   let struck = 0;
   for (const f of sw.bursts) f.age += h;
   for (let i = 0; i < SATS; i++) {
-    const s = sw.sats[i];
+    const s = sw.sats[i]!;
     if (!s.live) continue;
     move(s, h, r);
     for (const c of clouds) if (c.r > 0 && within(s, c, c.r)) { blow(sw, i); break; }
@@ -539,11 +539,11 @@ export function stepSwarm(sw: Swarm, h: number, r: number, moons: readonly Obsta
   // (the step in which a piece that is to be seen coming was sent does not count toward its time: it is seen coming for the whole of it)
   // (nor is one on a way of its own waited for long past its time; while that time runs, the ship it was sent to meet goes on round beside the real one)
   if (sw.hunter >= 0) {
-    if (!ship || !sw.pieces[sw.hunter].live || (sw.aim.on > 0 && sw.hunt > sw.eta + LATE)) letGo(sw);
+    if (!ship || !sw.pieces[sw.hunter]!.live || (sw.aim.on > 0 && sw.hunt > sw.eta + LATE)) letGo(sw);
     else if (sw.eta <= 0 || sw.way.n > 0) { if (sw.aim.on > 0 && sw.hunt < sw.eta) move(sw.aim.ship, Math.min(h, sw.eta - sw.hunt), r); sw.hunt += h; }
   }
   for (let n = 0; n < PIECES; n++) {
-    const p = sw.pieces[n];
+    const p = sw.pieces[n]!;
     if (!p.live) continue;
     move(p, h, r);
     if (p.age >= p.life) { p.live = false; continue; }
@@ -597,13 +597,13 @@ export function stepSwarm(sw: Swarm, h: number, r: number, moons: readonly Obsta
     if (ship && !held && !(struck & SHIP) && (sw.eta > 0 ? after && ship.r > 0 && sw.hunt >= sw.eta && (sw.aim.on <= 0 || within(p, ship, ship.r)) : within(p, ship, ship.r))) { p.live = false; struck |= SHIP; sw.hx = p.x - ship.x; sw.hy = p.y - ship.y; if (after) forget(sw); continue; }
     if (after) continue;
     for (let i = 0; i < SATS; i++) {
-      const s = sw.sats[i];
+      const s = sw.sats[i]!;
       if (!s.live || s.age < ARM || !within(p, s, HIT)) continue;
       p.live = false; blow(sw, i);
       break;
     }
     if (!p.live) continue;
-    for (let m = 0; m < moons.length; m++) if (moons[m].r > 0 && within(p, moons[m], moons[m].r + 1.5)) { p.live = false; struck |= 1 << m; break; }
+    for (let m = 0; m < moons.length; m++) if (moons[m]!.r > 0 && within(p, moons[m]!, moons[m]!.r + 1.5)) { p.live = false; struck |= 1 << m; break; }
   }
   return struck;
 }
@@ -666,10 +666,10 @@ export function dealFate(d: Fates, rnd: () => number, near: number, salvage: num
     if (!left) return QUIET;
     for (; left > 0; left--) {
       let k = -1, u = left > 1 ? rnd() * (WEIGHT[0] + WEIGHT[1] + WEIGHT[2] + WEIGHT[3]) : 0;
-      for (let i = 0; i < 4; i++) if (WEIGHT[i] > 0) { k = i; if ((u -= WEIGHT[i]) < 0) break; }
-      d.cards[n++] = KINDS[k]; WEIGHT[k] = 0;
+      for (let i = 0; i < 4; i++) if (WEIGHT[i]! > 0) { k = i; if ((u -= WEIGHT[i]!) < 0) break; }
+      d.cards[n++] = KINDS[k]!; WEIGHT[k] = 0;
     }
-    const at = d.cards.indexOf(STRUCK), swap = (a: number, b: number) => { const c = d.cards[a]; d.cards[a] = d.cards[b]; d.cards[b] = c; };
+    const at = d.cards.indexOf(STRUCK), swap = (a: number, b: number) => { const c = d.cards[a]!; d.cards[a] = d.cards[b]!; d.cards[b] = c; };
     if (d.decks === 0 && at >= 0 && at < n) {
       if (n === 1) { d.cards[0] = QUIET; d.cards[n++] = STRUCK; }
       else if (at === 0) swap(0, 1);
@@ -677,7 +677,7 @@ export function dealFate(d: Fates, rnd: () => number, near: number, salvage: num
     } else if (n > 1 && d.cards[0] === last) swap(0, 1);
     d.n = n; d.at = 0; d.decks++;
   }
-  return d.cards[d.at++];
+  return d.cards[d.at++]!;
 }
 /** The card last dealt was not played (the cloud burnt away, or the ship went home, before the piece that was to end it had): it is the next cloud's again. */
 export const returnFate = (d: Fates) => { if (d.at > 0) d.at--; };

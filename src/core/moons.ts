@@ -39,7 +39,7 @@ export type MoonSpot = { x: number; y: number; r: number; z: number; wx: number;
  * depth, and with that its size and what hides it, stay as they were.
  */
 export function moonSpot(i: number, p: number, v: MoonView, out: MoonSpot) {
-  const m = MOONS[i], big = v.size / DRAWN, R0 = i === 0 ? v.orbitIn : v.orbitOut, R = R0 * big, incl = (clamp(v.tilt * m.incl, 0, 80) * Math.PI) / 180, ax = (m.axis * Math.PI) / 180;
+  const m = MOONS[i]!, big = v.size / DRAWN, R0 = i === 0 ? v.orbitIn : v.orbitOut, R = R0 * big, incl = (clamp(v.tilt * m.incl, 0, 80) * Math.PI) / 180, ax = (m.axis * Math.PI) / 180;
   const u = R * Math.cos(p), w = R * Math.sin(p) * Math.sin(incl), ca = Math.cos(ax), sa = Math.sin(ax);
   const grow = (0.9 + 0.3 * clamp((R0 - IN_MIN) / (OUT_MAX - IN_MIN), 0, 1)) * big ** 0.6;
   out.z = Math.sin(p);
@@ -50,8 +50,8 @@ export function moonSpot(i: number, p: number, v: MoonView, out: MoonSpot) {
   const d = Math.hypot(out.wx, out.wy) * f;
   const c0 = CAP0 * big * v.appr, c1 = CAP1 * big * v.appr; // the cap grows with the planet's nearness: its orbit is in proportion to its size
   let k = v.fit[i];
-  if (d > c0) k *= (c0 + (c1 - c0) * Math.tanh((d - c0) / (c1 - c0))) / d;
-  out.wx *= k; out.wy *= k;
+  if (d > c0) k! *= (c0 + (c1 - c0) * Math.tanh((d - c0) / (c1 - c0))) / d;
+  out.wx *= k!; out.wy *= k!;
   out.x = v.cx + out.wx * f; out.y = v.cy + out.wy * f;
   if (v.gl) {
     out.wr = m.size * v.moonSize * 0.5 * grow;
@@ -74,11 +74,11 @@ const fitX = new Float64Array(FIT_N), fitY = new Float64Array(FIT_N), fitAt: Moo
  * smaller orbit at the same turn is a slower moon).
  */
 export function moonFit(i: number, v: MoonView, b: Box, clear: number) {
-  const lump = MOONS[i].reach, big = v.size / DRAWN, R = (i === 0 ? v.orbitIn : v.orbitOut) * big * v.k, den = v.camD - v.zp - R;
+  const lump = MOONS[i]!.reach, big = v.size / DRAWN, R = (i === 0 ? v.orbitIn : v.orbitOut) * big * v.k, den = v.camD - v.zp - R;
   // nothing of the orbit can be this far out: the cap, and the moon at its biggest (on the near side), lumps and all
   const reach = CAP1 * big * v.appr + 0.6 * lump * v.moonSize * big ** 0.6 * (v.gl ? (den > 1 ? v.camD / den : 1e9) : 1 + NEAR_SCALE);
   if (boxGap(v.cx, v.cy, b) - clear - BOW > reach) return 1;
-  const was = v.fit[i];
+  const was = v.fit[i]!;
   let most = 0;
   v.fit[i] = 1;
   for (let j = 0; j < FIT_N; j++) {

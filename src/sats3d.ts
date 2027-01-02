@@ -98,7 +98,7 @@ const FLASH = 0.5;
 /** A rock's radius, px: a little bigger than a satellite. */
 const ROCK = 6.5;
 /** A satellite has done opening and coming round by this age, ms (the last key of assets/satellite-fold). */
-const OPENED = orientKeys[orientKeys.length - 1][0];
+const OPENED = orientKeys[orientKeys.length - 1]![0];
 /** The first strike's flash at full strength: this much bigger again, and its ring a little heavier (the inner radius of a ring of 1; the others' is 0.86). */
 const HARD_BIG = 0.45, HARD_RING = 0.82;
 /** How much wider than it starts a flash's ring has opened by its end, in the px it is modelled in. */
@@ -171,7 +171,7 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
     },
   });
   const silver = lit(0.75), black = lit(1), silverBits = bit(0.75), blackBits = bit(1), stoneBits = bit(0.12);
-  blackBits.uniforms.uGloss2.value = 0.75;
+  blackBits.uniforms.uGloss2!.value = 0.75;
   // The rocks' own stone: a narrow ramp, so each face is light or dark and the facets show as it turns.
   const stone = lit(0.12, -0.2, 0.3);
   // The one panel that catches the light: black like the rest, and only ever on one satellite at a time (they leave 1.9 s apart, it lasts an eighth of one).
@@ -181,7 +181,7 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
   // The pieces that show what broke are duller than the shards, or a fin and a broken panel would flash white as they turn over.
   const partMats = { black: bit(fragmentGloss.black), silver: bit(fragmentGloss.silver), stone: stoneBits };
   // (a silver one that comes for the ship in the full ink is drawn as a black one is: its second set, below)
-  partMats.silver.uniforms.uGloss2.value = fragmentGloss.black;
+  partMats.silver.uniforms.uGloss2!.value = fragmentGloss.black;
   const group = new Group();
   group.visible = false;
 
@@ -209,7 +209,7 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
   // (one more among the black: a silver shard that comes for the ship in the full ink is drawn there)
   const room = [PIECES / 2, PIECES / 2 + 1, PIECES];
   const shardGeos = room.map((n) => inked(new TetrahedronGeometry(2), n));
-  const bits = [silverBits, blackBits, stoneBits].map((mat, i) => new InstancedMesh(shardGeos[i], mat, room[i]));
+  const bits = [silverBits, blackBits, stoneBits].map((mat, i) => new InstancedMesh(shardGeos[i], mat, room[i]!));
   const inks = shardGeos.map((g) => g.getAttribute('aInk') as InstancedBufferAttribute);
   // One batch for each piece that shows what broke: as many as there are satellites, or the one ship. Their ink stays whole: all that is ever written of it
   // is how far one that comes for the ship is in its batch's second set, the full ink.
@@ -234,7 +234,7 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
     return { g, a, b, core, ring };
   });
   // Never shown either: the thick ring of the first strike, for the warm-up.
-  const warmRing = new Mesh(hardRingGeo, flashes[0].ring);
+  const warmRing = new Mesh(hardRingGeo, flashes[0]!.ring);
   warmRing.visible = false;
   group.add(warmRing);
   // The first strike's ring as strokes: built once, its places written again only when the tune changes how heavy it is. Two places a step, inner and outer.
@@ -257,7 +257,7 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
   };
   strokes(debrisLook.ring);
   // Never shown, and for the warm-up as well: the strokes.
-  const warmArcs = new Mesh(arcGeo, flashes[0].ring);
+  const warmArcs = new Mesh(arcGeo, flashes[0]!.ring);
   warmArcs.visible = false;
   group.add(warmArcs);
   // The motion lines of the piece that comes for the ship: LINES strokes of four places each, two at the end by the piece and two at the far end, written
@@ -277,7 +277,7 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
 
   const paint = (p: Palette) => {
     const set = (m: ShaderMaterial, col: Vector3, dark: Vector3, hi: Vector3) => {
-      (m.uniforms.uCol.value as Vector3).copy(col); (m.uniforms.uDark.value as Vector3).copy(dark); (m.uniforms.uHi.value as Vector3).copy(hi);
+      (m.uniforms.uCol!.value as Vector3).copy(col); (m.uniforms.uDark!.value as Vector3).copy(dark); (m.uniforms.uHi!.value as Vector3).copy(hi);
     };
     for (const m of [silver, pulsing, silverBits, partMats.silver]) set(m, mix(p.muted, p.paper, 0.55), mix(p.ink, p.muted, 0.55), mix(p.paper, [1, 1, 1], 0.85));
     for (const m of [black, blackBits, partMats.black]) set(m, mix(p.ink, p.muted, 0.25), mix(p.ink, [0, 0, 0], 0.3), new Vector3(1, 1, 1));
@@ -287,21 +287,21 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
     // (the rocks: the faces toward the light a clear step lighter than the rest, and both still grey)
     set(stone, mix(p.muted, p.paper, 0.1), mix(p.ink, [0, 0, 0], 0.4), mix(p.muted, p.paper, 0.35));
     ringSoft.copy(mix(p.muted, p.ink, 0.25)); ringHard.copy(mix(p.muted, p.ink, 0.8));
-    (lineInk.uniforms.uCol.value as Vector3).set(p.ink[0], p.ink[1], p.ink[2]);
+    (lineInk.uniforms.uCol!.value as Vector3).set(p.ink[0], p.ink[1], p.ink[2]);
     // The second set: a batch's own, but for the two that draw the pale shard, whose is silver with its shade side toward the body's own grey (`shade`), and
     // for the rock's pieces and the silver pieces that show what broke, whose is the black: what one of them that comes for the ship is drawn in (`hitInk`).
     uPaper.value.set(p.paper[0], p.paper[1], p.paper[2]);
     for (const m of [silverBits, blackBits, stoneBits, partMats.black, partMats.silver]) {
       const from = m === blackBits ? silverBits : m === stoneBits ? blackBits : m === partMats.silver ? partMats.black : m, u = m.uniforms;
-      for (const k of ['uCol', 'uDark', 'uHi']) (u[`${k}2`].value as Vector3).copy(from.uniforms[k].value as Vector3);
+      for (const k of ['uCol', 'uDark', 'uHi']) (u[`${k}2`]!.value as Vector3).copy(from.uniforms[k]!.value as Vector3);
     }
     shade(debrisLook.tone);
   };
   // The pale shard's shade side: the silver's near ink at tone 0, the satellite body's lit grey at 1.
   let shaded = -1;
   const shade = (tone: number) => {
-    const body = silverBits.uniforms.uCol.value as Vector3, dark = silverBits.uniforms.uDark.value as Vector3;
-    for (const m of [silverBits, blackBits]) (m.uniforms.uDark2.value as Vector3).copy(dark).lerp(body, tone);
+    const body = silverBits.uniforms.uCol!.value as Vector3, dark = silverBits.uniforms.uDark!.value as Vector3;
+    for (const m of [silverBits, blackBits]) (m.uniforms.uDark2!.value as Vector3).copy(dark).lerp(body, tone);
     shaded = tone;
   };
   paint(pal);
@@ -325,15 +325,15 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
       const inkOn = debrisLook.hitInk > 0;
       let hunter = sw.hunter, hunted = hunter >= 0 ? smooth(clamp(sw.hunt / INK_IN, 0, 1)) : 0;
       if (!inkOn) inkK = 0;
-      else if (hunter >= 0) { inkOf = hunter; inkK = hunted; inkAge = sw.pieces[hunter].age; }
-      else if (inkK > 0 && sw.pieces[inkOf].live && sw.pieces[inkOf].age >= inkAge) { hunter = inkOf; hunted = inkK = Math.max(0, inkK - INK_OUT); inkAge = sw.pieces[inkOf].age; }
+      else if (hunter >= 0) { inkOf = hunter; inkK = hunted; inkAge = sw.pieces[hunter]!.age; }
+      else if (inkK > 0 && sw.pieces[inkOf]!.live && sw.pieces[inkOf]!.age >= inkAge) { hunter = inkOf; hunted = inkK = Math.max(0, inkK - INK_OUT); inkAge = sw.pieces[inkOf]!.age; }
       else inkK = 0;
       // (how far its motion lines and the paleness beside its way are in: over the first of its way; let go of, out over a few frames, as its ink is)
       const lineS = debrisLook.lineLen > 0 ? clamp(debrisLook.lines, 0, 1) : 0, paleS = clamp(debrisLook.pale, 0, 1);
       let marked = sw.hunter;
       if (!(lineS > 0 || paleS > 0)) markK = 0;
-      else if (marked >= 0) { markOf = marked; markK = sw.way.n > 0 ? linesShown(sw.hunt) : 0; markAge = sw.pieces[marked].age; }
-      else if (markK > 0 && sw.pieces[markOf].live && sw.pieces[markOf].age >= markAge) { marked = markOf; markK = Math.max(0, markK - MARK_OUT); markAge = sw.pieces[markOf].age; }
+      else if (marked >= 0) { markOf = marked; markK = sw.way.n > 0 ? linesShown(sw.hunt) : 0; markAge = sw.pieces[marked]!.age; }
+      else if (markK > 0 && sw.pieces[markOf]!.live && sw.pieces[markOf]!.age >= markAge) { marked = markOf; markK = Math.max(0, markK - MARK_OUT); markAge = sw.pieces[markOf]!.age; }
       else markK = 0;
       if (!(markK > 0) || gather > 0) marked = -1;
       // Its way, as the planet's px have it: from the piece to the ship it is coming for (core/swarm `way`: where it is from the ship's place).
@@ -356,7 +356,7 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
         o.scale.setScalar((shied * drawn) / k);
       };
       for (let i = 0; i < sats.length; i++) {
-        const b = sw.sats[i], s = sats[i], g = s.g, seen = scrollTarget.satsSeen[i];
+        const b = sw.sats[i]!, s = sats[i]!, g = s.g, seen = scrollTarget.satsSeen[i]!;
         g.visible = b.live;
         seen.on = false;
         if (!b.live) continue;
@@ -374,36 +374,36 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
         }
         const fold = ms >= OPENED ? 0 : sample(foldKeys, ms);
         for (let h = 0; h < 2; h++) {
-          const hinge = hinges[h], a = hinge.open + (hinge.folded - hinge.open) * fold, panel = s.panels[h];
+          const hinge = hinges[h]!, a = hinge.open + (hinge.folded - hinge.open) * fold, panel = s.panels[h]!;
           panel.rotation.z = a;
           panel.position.set(hinge.pivot[0] + hinge.offset[0] * Math.cos(a), hinge.offset[0] * Math.sin(a), 0);
         }
         s.arm.scale.x = sample(armKeys, ms);
         // now and then the right panel catches the light as it swings through the angle for it: silver for a moment, no more
-        const shine = b.glint && ms > glint.armMs && ms < glint.endMs, right = s.panels[1];
-        if (shine) glinting.uniforms.uGlint.value = sample(glint.keys, ms);
+        const shine = b.glint && ms > glint.armMs && ms < glint.endMs, right = s.panels[1]!;
+        if (shine) glinting.uniforms.uGlint!.value = sample(glint.keys, ms);
         if ((right.material === glinting) !== shine) right.material = shine ? glinting : black;
         // a relay's answer: the white light in the middle of its body, where it is drawn
         const lit = i === gear.lit && gear.white > 0.004;
-        if (lit) (pulsing.uniforms.uSpot.value as Vector4).set(g.position.x, g.position.y, SPOT * g.scale.x, gear.white);
+        if (lit) (pulsing.uniforms.uSpot!.value as Vector4).set(g.position.x, g.position.y, SPOT * g.scale.x, gear.white);
         if ((s.body.material === pulsing) !== lit) s.body.material = lit ? pulsing : silver;
       }
       for (let i = 0; i < rocks.length; i++) {
-        const k = sw.rocks[i], g = rocks[i];
+        const k = sw.rocks[i]!, g = rocks[i]!;
         g.visible = k.live;
         if (!k.live) continue;
-        const which = k.shape % STONES.length, shape = STONES[which];
+        const which = k.shape % STONES.length, shape = STONES[which]!;
         place(g, k, ROCK * Math.min(1, 0.2 + k.age * 1.6), 0, rockReach[which]);
-        if (g.geometry !== rockGeos[which]) g.geometry = rockGeos[which];
+        if (g.geometry !== rockGeos[which]) g.geometry = rockGeos[which]!;
         // end over end about an axis a little off the line of sight: the long stone always shows its length, and both show their facets turning
-        g.quaternion.setFromAxisAngle(rockAxes[which], shape.phase + shape.rate * k.age);
+        g.quaternion.setFromAxisAngle(rockAxes[which]!, shape.phase + shape.rate * k.age);
       }
       for (const b of bits) b.count = 0;
       for (const b of parts) b.count = 0;
       // (the panel the ship goes after is not where the swarm has it: it is drawn below, where the ship has it)
       const gp = gear.panel, taken = gp.on === 2 || (gp.on === 1 && gear.staged) ? gp.i : -1;
       for (let i = 0; i < sw.pieces.length; i++) {
-        const b = sw.pieces[i];
+        const b = sw.pieces[i]!;
         if (!b.live || i === taken) continue;
         const full = inkOn && i === hunter, batch = shardBatch(i, b.kind, full), part = b.shape > 0 ? parts[b.shape - 1] : null, mesh = part ?? bits[batch];
         if (part && part.count >= SATS) continue;
@@ -411,28 +411,28 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
           // A plain shard's ink: a silver one, and a black one that is drawn silver at this tone, wear the pale shard's colours; all of them pale over
           // the second half of their lives, and have the hull's shade lifted from them as far as the tone goes. Not the one that comes for the ship:
           // that is as dark as a shard ever was, and in the full ink it is black whatever it was.
-          const keep = i === hunter ? 1 - hunted : 1, ink = inks[batch].array, at = 3 * mesh.count;
+          const keep = i === hunter ? 1 - hunted : 1, ink = inks[batch]!.array, at = 3 * mesh!.count;
           ink[at] = shardSecond(i, batch, tone, keep, full);
           ink[at + 1] = keep * paled(b.age, b.life, tone);
           ink[at + 2] = keep * tone;
           // (one that lies beside the way of the piece that comes for the ship is a step paler while it comes, so that piece stands out from it)
-          if (dim > 0 && i !== marked) ink[at + 1] = Math.max(ink[at + 1], dim * besideWay(b.x, b.y, way0x, way0y, way1x, way1y, wayR, wayC));
+          if (dim > 0 && i !== marked) ink[at + 1] = Math.max(ink[at + 1]!, dim * besideWay(b.x, b.y, way0x, way0y, way1x, way1y, wayR, wayC));
         } else {
           // (a piece that shows what broke: only how far it is in the full ink, and how pale beside that way, is written, and only when either changes)
-          const ink = partInks[b.shape - 1], at = 3 * part.count, k = full ? hunted : 0, pale = dim > 0 && i !== marked ? dim * besideWay(b.x, b.y, way0x, way0y, way1x, way1y, wayR, wayC) : 0;
+          const ink = partInks[b.shape - 1]!, at = 3 * part.count, k = full ? hunted : 0, pale = dim > 0 && i !== marked ? dim * besideWay(b.x, b.y, way0x, way0y, way1x, way1y, wayR, wayC) : 0;
           if (ink.array[at] !== k || ink.array[at + 1] !== pale) { ink.array[at] = k; ink.array[at + 1] = pale; ink.needsUpdate = true; }
         }
         // no two shards the same size (a piece that shows what broke is the size it was), and each burns away at its end
         place(dummy, b, b.size * (part ? 1 : shardScale(i)) * Math.min(1, (b.life - b.age) / BURN), (i % 12) / 12, part ? partReach[b.shape - 1] : SHARD_REACH);
         dummy.rotation.set(b.turn, b.turn * 0.7, i);
         dummy.updateMatrix();
-        mesh.setMatrixAt(mesh.count++, dummy.matrix);
+        mesh!.setMatrixAt(mesh!.count++, dummy.matrix);
         if (i === marked && lineS > 0 && shied > 0) {
           // Its motion lines: behind it along the way it moves on the page, where it is drawn and at its depth (so the planet hides them with it), a px
           // of the page to a unit. Each stroke a thin blade, widest by the piece.
           const n = motionLines(lineEnds, sw.way.wvx * m, sw.way.wvy * m, 0.5 * drawnSize(b, i) * m, debrisLook.lineLen);
           for (let j = 0; j < n; j++) {
-            const x0 = lineEnds[4 * j], y0 = lineEnds[4 * j + 1], x1 = lineEnds[4 * j + 2], y1 = lineEnds[4 * j + 3], len = Math.hypot(x1 - x0, y1 - y0) || 1;
+            const x0 = lineEnds[4 * j]!, y0 = lineEnds[4 * j + 1]!, x1 = lineEnds[4 * j + 2]!, y1 = lineEnds[4 * j + 3]!, len = Math.hypot(x1 - x0, y1 - y0) || 1;
             const nx = (-(y1 - y0) / len) * 0.5, ny = ((x1 - x0) / len) * 0.5, v = 4 * j;
             lineAt.setXYZ(v, x0 + nx * LINE_W, -(y0 + ny * LINE_W), 0); lineAt.setXYZ(v + 1, x0 - nx * LINE_W, -(y0 - ny * LINE_W), 0);
             lineAt.setXYZ(v + 2, x1 + nx * LINE_TIP, -(y1 + ny * LINE_TIP), 0); lineAt.setXYZ(v + 3, x1 - nx * LINE_TIP, -(y1 - ny * LINE_TIP), 0);
@@ -440,24 +440,24 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
           if (n > 0) {
             lineAt.needsUpdate = true; lines.visible = true;
             lines.position.copy(dummy.position); lines.scale.setScalar((shied * (view.camD - dummy.position.z)) / view.camD);
-            lineInk.uniforms.uOpacity.value = lineS * markK;
+            lineInk.uniforms.uOpacity!.value = lineS * markK;
           }
         }
       }
-      if (gp.on === 2 && gather === 0 && parts[0].count < SATS) {
-        const k = view.camD / (view.camD - gp.wz), panel = parts[0];
+      if (gp.on === 2 && gather === 0 && parts[0]!.count < SATS) {
+        const k = view.camD / (view.camD - gp.wz), panel = parts[0]!;
         // (in the ship's claw it is where the ship has it, and that is above the button; should it ever be beside it, it passes behind like the rest)
-        const drawn = gp.size * m, near = btn.on ? shy(view.left + view.cx + gp.wx * k, view.cy - gp.wy * k, drawn * partReach[0], btn, btn.clear, btn.fade) : 1;
+        const drawn = gp.size * m, near = btn.on ? shy(view.left + view.cx + gp.wx * k, view.cy - gp.wy * k, drawn * partReach[0]!, btn, btn.clear, btn.fade) : 1;
         dummy.position.set(gp.wx, gp.wy, gp.wz); dummy.scale.setScalar((near * drawn) / k); dummy.rotation.set(gp.turn, gp.turn * 0.7, gp.i);
         dummy.rotateOnWorldAxis(TOWARD, gp.roll);   // (in a claw it turns on the page with the ship that has it)
         dummy.updateMatrix();
         panel.setMatrixAt(panel.count++, dummy.matrix);
       }
       for (const b of bits) b.instanceMatrix.needsUpdate = true;
-      for (let i = 0; i < inks.length; i++) if (bits[i].count) inks[i].needsUpdate = true;
+      for (let i = 0; i < inks.length; i++) if (bits[i]!.count) inks[i]!.needsUpdate = true;
       for (const b of parts) { b.visible = b.count > 0; if (b.count) b.instanceMatrix.needsUpdate = true; }
       for (let i = 0; i < flashes.length; i++) {
-        const f = sw.bursts[i], o = flashes[i], k = f.age / (FLASH * Math.sqrt(f.size));
+        const f = sw.bursts[i]!, o = flashes[i]!, k = f.age / (FLASH * Math.sqrt(f.size));
         o.g.visible = k < 1;
         if (k >= 1) continue;
         // The first strike's: bigger, its white held a moment longer, and a ring nearer ink that opens from the two that met. As brief as the rest.
@@ -465,9 +465,9 @@ export function createSats3D(flat: (c: V3, order: number) => ShaderMaterial, pal
         const out = 1 - (1 - k) ** 3, hard = clamp(f.hard, 0, 2), big = 1 + HARD_BIG * hard, ring = hard > 0 ? (ringK < 1 ? arcGeo : hardRingGeo) : ringGeo;
         place(o.g, f, f.size, 0, (FLASH_REACH + FLASH_OPENS * out) * big);
         if (o.b.geometry !== ring) o.b.geometry = ring;
-        (o.ring.uniforms.uCol.value as Vector3).copy(hard > 0 ? ringHard : ringSoft);
-        o.a.scale.setScalar((3 + 7 * out) * big); o.core.uniforms.uOpacity.value = Math.min(1, (1 - k) * (1 + 0.6 * hard));
-        o.b.scale.setScalar((FLASH_REACH + FLASH_OPENS * out) * big); o.ring.uniforms.uOpacity.value = Math.min(1, 0.8 + 0.2 * hard) * (1 - k);
+        (o.ring.uniforms.uCol!.value as Vector3).copy(hard > 0 ? ringHard : ringSoft);
+        o.a.scale.setScalar((3 + 7 * out) * big); o.core.uniforms.uOpacity!.value = Math.min(1, (1 - k) * (1 + 0.6 * hard));
+        o.b.scale.setScalar((FLASH_REACH + FLASH_OPENS * out) * big); o.ring.uniforms.uOpacity!.value = Math.min(1, 0.8 + 0.2 * hard) * (1 - k);
       }
     },
     setPalette: paint,

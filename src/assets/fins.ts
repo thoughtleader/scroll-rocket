@@ -19,8 +19,8 @@ function ease(k: number): number {
 export function authorityDeg(msToBurn: number): number {
   const t = -msToBurn
   let i=1
-  while (i<authority.length-1 && authority[i][0]<t) i++
-  const a=authority[i-1], b=authority[i]
+  while (i<authority.length-1 && authority[i]![0]<t) i++
+  const a=authority[i-1]!, b=authority[i]!
   return a[1]+(b[1]-a[1])*ease((t-a[0])/(b[0]-a[0]))
 }
 // Pass the existing angleAt (seconds in, degrees out). Exclude click spin.

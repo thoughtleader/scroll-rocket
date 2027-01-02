@@ -27,15 +27,15 @@ export const armKeys = [
 ] as const
 
 export function sample(keys: Keys, ms: number): number {
-  if (ms <= keys[0][0]) return keys[0][1]
+  if (ms <= keys[0]![0]) return keys[0]![1]
   for (let i = 1; i < keys.length; i++) {
-    const a = keys[i - 1], b = keys[i]
+    const a = keys[i - 1]!, b = keys[i]!
     if (ms > b[0]) continue
     const span = b[0] - a[0], t = (ms - a[0]) / span
     return a[1] + (b[1] - a[1]) * t * t * (3 - 2 * t)
       + (span * 0.001) * t * (1 - t) * ((1 - t) * a[2] - t * b[2])
   }
-  return keys[keys.length - 1][1]
+  return keys[keys.length - 1]![1]
 }
 
 // Apply to one panel on selected releases only. Mix toward paper in the lit result.

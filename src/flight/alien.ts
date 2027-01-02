@@ -105,7 +105,7 @@ export function createAlien(r: Rig, sats: Sats | null = null, rand: () => number
     } else {
       // the stop it is at, and the one it came from (once the ship has broken away, it stays where it was left)
       const last = v.stops.length - 1, n = Math.min(last, Math.floor((u - T.peek) / HOLD));
-      const at = (i: number) => (i < 0 ? peek : i === last && v.post ? v.post : i === last && v.beam ? { x: sx + over(sy).x, y: sy + over(sy).y } : { x: sx + v.stops[i].x, y: sy + v.stops[i].y });
+      const at = (i: number) => (i < 0 ? peek : i === last && v.post ? v.post : i === last && v.beam ? { x: sx + over(sy).x, y: sy + over(sy).y } : { x: sx + v.stops[i]!.x, y: sy + v.stops[i]!.y });
       const from = at(n - 1), to = at(n), k = easeOut(clamp((u - T.peek - n * HOLD) / DART, 0, 1)), dx = to.x - from.x, dy = to.y - from.y;
       x = lerp(from.x, to.x, k); y = lerp(from.y, to.y, k);
       if (k < 1) { a = (Math.atan2(dy, dx) * 180) / Math.PI; heading = (Math.atan2(dx, -dy) * 180) / Math.PI; streak = Math.min(30, 0.6 * Math.hypot(dx, dy)) * (1 - k); }

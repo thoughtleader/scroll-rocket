@@ -61,6 +61,12 @@ export const fallLook = { gather: 0.5 };
  */
 export const turnLook = { rate: 150 };
 /**
+ * Not in a hurry on the way to the arms: the least time of that way home, s, as core/tune last read it (--rocket-booster-least; 3: as it was). A short fall is given
+ * this long, and what it gains is spent on its belly: the blast, the turn over and the pace it leaves the ship at are the same. The way to a barge's deck has its
+ * own longer least. A path may be given its own (PathInput.least).
+ */
+export const homeLook = { least: 3.8 };
+/**
  * What the fall has to give: the turn onto its belly is over by the first of these (s) or the second (a share of the whole), whichever is sooner, and the turn
  * upright may begin `early` s sooner than it did. It always ends when it did: upright before the bells reach the mast's top.
  */
@@ -100,7 +106,7 @@ const gathered = (s: number, a: number, b: number, g: { m: number; e: number; pe
  * A move spread evenly, 0 to 1: its speed comes up over the first `e` of the way, holds, and goes down over the last `e`, with no jolt at either end. Its
  * fastest is 1 / (1 - e) of its mean (a plain ease's is 1.875), so no stretch of it reads as a dash.
  */
-const even = (p: number, e = 0.25) => (p <= 0 ? 0 : p >= 1 ? 1 : (p < e ? e * s5sum(p / e) : p <= 1 - e ? p - e / 2 : 1 - e - e * s5sum((1 - p) / e)) / (1 - e));
+export const even = (p: number, e = 0.25) => (p <= 0 ? 0 : p >= 1 ? 1 : (p < e ? e * s5sum(p / e) : p <= 1 - e ? p - e / 2 : 1 - e - e * s5sum((1 - p) / e)) / (1 - e));
 /** max(0, v) with its corner rounded over `k`. */
 const over = (v: number, k: number) => (v <= -k ? 0 : v >= k ? v : ((v + k) * (v + k)) / (4 * k));
 
@@ -156,6 +162,8 @@ export type PathInput = {
   gather?: number;
   /** The fastest it may turn onto its belly and back upright, deg/s (0: no limit). Left out: as the tune has it (turnLook). */
   turn?: number;
+  /** The least time of its way to the arms, s (a deck has its own). Left out: as the tune has it (homeLook). */
+  least?: number;
 };
 export type Flip = { from: number; to: number };
 /** The extra turn: when it may start and must be over (shares of the whole), and how long it takes, s. */
@@ -187,7 +195,7 @@ export function createBoosterPath(i: PathInput) {
   /** The height it falls from. */
   const top = H + (vh * th) / 2;
   /** Seconds at the plain clock: a steady fall at about the ship's own pace, plus the blast and the slow last stretch. A landing that waits hurries the clock. */
-  const duration = i.deck ? Math.max(4.6, 2.8 + top / 125) : Math.max(3, 1.7 + top / 140);
+  const duration = i.deck ? Math.max(4.6, 2.8 + top / 125) : Math.max(i.least ?? homeLook.least, 1.7 + top / 140);
   const T = duration, fallAt = [0.25 / T, 0.52] as const;
 
   // ---- sideways: the ship's drift dies away, sooner if the window's edge is near ----

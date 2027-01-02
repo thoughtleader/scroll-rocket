@@ -218,7 +218,8 @@ describe('the booster’s phases and clock', () => {
   it('takes about 5.6 s from high up and less from low down', () => {
     expect(path.duration).toBeGreaterThan(5.2);
     expect(path.duration).toBeLessThan(5.9);
-    expect(createBoosterPath(from(70)).duration).toBeLessThan(3.5);
+    expect(createBoosterPath(from(70)).duration).toBe(3.8);
+    expect(createBoosterPath({ ...from(70), least: 3 }).duration).toBeLessThan(3.5);
   });
 
   it('is blown off the ship: it stops climbing at once and rides the air down on its belly', () => {
@@ -323,5 +324,46 @@ describe('the booster’s phases and clock', () => {
     const first = STAGING.vent[0], last = STAGING.vent[STAGING.vent.length - 1];
     expect(last).toBeLessThan(0);
     expect(last - first + left.life).toBeLessThan(0.4);
+  });
+});
+
+describe('not in a hurry to the arms', () => {
+  // the parting of a 1440 x 900 window: 156 px above the catch, the booster drawn at 1.9 px a unit
+  const input: PathInput = { ...from(0), x: PAD.x - 8, y: arms.y - 156, vx: -10, vy: -167, a: -4, va: -4, u: 1.9 }, was = createBoosterPath({ ...input, least: 3 }), now = createBoosterPath(input);
+  /** Seconds with the nose 75 degrees or more from upright. */
+  const belly = (path: typeof now) => Array.from({ length: Math.round(path.duration * 480) }, (_, i) => path.at(i / 480 / path.duration)).filter((s) => s.a <= -75).length / 480;
+
+  it('has its way home in 3.8 s where it had 3, most of the gain on its belly, and is caught where it was', () => {
+    expect(DEFAULTS.boosterLeast).toBe(3.8);
+    expect([was.duration, now.duration]).toEqual([3, 3.8]);
+    expect(belly(was)).toBeLessThan(0.5);
+    expect(belly(now)).toBeGreaterThan(0.65);
+    const a = was.at(1), b = now.at(1);
+    for (const key of ['x', 'y', 'a', 'u', 'z'] as const) expect(b[key]).toBeCloseTo(a[key], 9);
+  });
+
+  it('leaves the ship no faster and no harder than it did', () => {
+    const dt = 1 / 240;
+    const first = (path: typeof now) => {
+      const p = Array.from({ length: Math.round(0.9 / dt) }, (_, i) => path.at((i * dt) / path.duration));
+      const v = p.slice(1).map((s, i) => ({ x: (s.x - p[i].x) / dt, y: (s.y - p[i].y) / dt, a: (s.a - p[i].a) / dt }));
+      const dv = v.slice(1).map((s, i) => Math.hypot(s.x - v[i].x, s.y - v[i].y) / dt);
+      return { speed: Math.max(...v.map((s) => Math.hypot(s.x, s.y))), turn: Math.max(...v.map((s) => Math.abs(s.a))), push: Math.max(...dv) };
+    };
+    for (const [, sep] of SEPARATIONS) {
+      const a = first(createBoosterPath({ ...sep, least: 3 })), b = first(createBoosterPath(sep));
+      expect(b.speed).toBeLessThan(a.speed + 0.5);
+      expect(b.turn).toBeLessThan(a.turn + 0.5);
+      expect(b.push).toBeLessThan(a.push * 1.001 + 1);
+    }
+  });
+
+  it('leaves a long fall, and the way to a deck, as they were', () => {
+    const high = from(520, -40), deck: PathInput = { ...from(240), arms: { x: 1200, y: 850, u: 0.6 }, mast: { x: 1840, top: 780 }, deck: true };
+    for (const i of [high, deck]) {
+      const a = createBoosterPath({ ...i, least: 3 }), b = createBoosterPath({ ...i, least: 3.8 });
+      expect(b.duration).toBe(a.duration);
+      for (const p of [0.1, 0.4, 0.7, 1]) expect(b.at(p)).toEqual(a.at(p));
+    }
   });
 });

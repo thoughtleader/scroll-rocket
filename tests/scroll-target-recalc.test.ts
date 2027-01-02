@@ -222,7 +222,7 @@ describe('section marks', () => {
     // A track that ends somewhere else under marks on show at rest (the rocket's measure come late, a resize): the lay itself sees it, however it was called.
     const lay = source.slice(source.indexOf('const layMarks = () => {'), source.indexOf('const onMarkClick'));
     expect(lay).toMatch(/const was = mk\.track\.rest;[\s\S]+mk\.track\.rest = restsAt\(\);[\s\S]+if \(mk\.said === '1' && mk\.track\.rest !== was\) \{/);
-    expect(lay).toContain("mk.face ^= 1; mk.els = faces[mk.face].els; mk.tickY = NaN; mk.key = '';");
+    expect(lay).toContain("mk.face ^= 1; mk.els = faces[mk.face]!.els; mk.tickY = NaN; mk.key = '';");
   });
 
   it('at rest, shows the dashes with no planet out and the tick only without it, in ink and grey, with a fade of 150 to 200 ms', () => {

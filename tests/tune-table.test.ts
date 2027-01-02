@@ -129,7 +129,7 @@ const WAS: Was[] = [
   ['--rocket-smooth', 'tune', 'smooth', 1, 'switch'],
   ['--rocket-orbit-roll', 'tune', 'orbitRoll', 28, 'range', 0, 40],
   ['--rocket-orbit-reach', 'tune', 'orbitReach', 35, 'range', 0, 50],
-  ['--rocket-salute', 'tune', 'salute', 1, 'switch'],
+  ['--rocket-salute', 'tune', 'salute', 2, 'range', 0, 2], // (a switch until the salute was given once a page)
   ['--rocket-puff-mark', 'tune', 'puffMark', 1, 'range', 0, 1.5],
   ['--rocket-deorbit', 'tune', 'deorbit', 700, 'range', 0, 2000],
   ['--rocket-3d', 'world', 'r3dCfg', 1, 'free'],
@@ -155,7 +155,7 @@ const DEFAULTS_WAS = {
   boosterFlip: 1, launchZoom: 1, polarTurn: 1, polarClose: 0, cam: 0, crew: 50, alien: 0, deluge: 1, frost: 1, hullLight: 1, strike: 1, glint: 5, dodge: 60, finSteer: 4,
   stageLight: 1, flameLooks: 1, cooling: 1, stageGlint: 1, coolHold: 2.4, coolTint: 0.8, dodgeFlinch: 1, flameHeart: 0.7, fan: 1, stern: 1, birds: 15, birdSize: 1.5,
   relayHold: 4, seaReact: 1, truckLoad: 1, seaLamp: 1.5, keyline: 0.6, towerFar: 0.7, gearJobs: 1, relay: 35, salvage: 50, salvageMiss: 30, burnDrop: 1.6,
-  boosterFall: 0.5, loss: 50, nearPass: 50, hitView: 2.5, smooth: 1, orbitRoll: 28, orbitReach: 35, salute: 1, puffMark: 1, deorbit: 700,
+  boosterFall: 0.5, loss: 50, nearPass: 50, hitView: 2.5, smooth: 1, orbitRoll: 28, orbitReach: 35, salute: 2, puffMark: 1, deorbit: 700,
 };
 /*
  * What has been added since: each was a row of the table from its first day, so what is written here is what was decided for it, and it is held the same
@@ -170,11 +170,17 @@ const ADDED: Added[] = [
   ['--rocket-over-push', 'tune', 'overPush', 1140, 'range', 0, 2400, 60, 'climb'],
   ['--rocket-over-short', 'tune', 'overShort', 1, 'range', 0, 1, 0.05, 'climb'],
   ['--rocket-push-ease', 'tune', 'pushEase', 1, 'range', 0, 1, 0.05, 'climb'],
+  ['--rocket-top-most', 'tune', 'topMost', 460, 'range', 0, 1200, 20, 'climb'],
+  ['--rocket-lean-most', 'tune', 'leanMost', 42, 'range', 0, 80, 1, 'climb'],
+  ['--rocket-wide-arc', 'tune', 'wideArc', 1, 'switch', 0, 1, 1, 'climb'],
   ['--rocket-home-over', 'tune', 'homeOver', 1, 'switch', 0, 1, 1, 'home'],
   ['--rocket-arch-way', 'tune', 'archWay', 61, 'range', 0, 120, 1, 'home'],
   ['--rocket-go-up', 'tune', 'goUp', 1, 'switch', 0, 1, 1, 'home'],
   ['--rocket-handover', 'tune', 'handover', 1, 'switch', 0, 1, 1, 'home'],
   ['--rocket-call-turn', 'tune', 'callTurn', 1, 'switch', 0, 1, 1, 'home'],
+  ['--rocket-fall-gather', 'tune', 'fallGather', 1, 'range', 0, 1, 0.05, 'home'],
+  ['--rocket-flip-turn', 'tune', 'flipTurn', 170, 'range', 0, 600, 10, 'home'],
+  ['--rocket-go-aim', 'tune', 'goAim', 1, 'switch', 0, 1, 1, 'home'],
   ['--rocket-seen-cap', 'tune', 'seenCap', 1, 'switch', 0, 1, 1, 'orbit'],
   ['--rocket-truck-pace', 'tune', 'truckPace', 2, 'range', 1, 3, 0.25, 'pad'],
   ['--rocket-booster-turn', 'tune', 'boosterTurn', 150, 'range', 0, 300, 10, 'climb'],
@@ -205,7 +211,10 @@ const ADDED: Added[] = [
   ['--rocket-flame-close', 'tune', 'flameClose', 0.7, 'range', 0, 1, 0.05, 'climb'],
   ['--rocket-plume-bell', 'tune', 'plumeBell', 1, 'range', 0, 1, 0.05, 'climb'],
   ['--rocket-burn-smoke', 'tune', 'burnSmoke', 1, 'range', 0, 1, 0.05, 'home'],
+  ['--rocket-burn-soft', 'tune', 'burnSoft', 1, 'range', 0, 1, 0.05, 'home'],
   ['--rocket-smoke-thin', 'tune', 'smokeThin', 1, 'range', 0, 1.5, 0.05, 'pad'],
+  ['--rocket-smoke-heads', 'tune', 'smokeHeads', 1, 'range', 0, 1, 0.05, 'pad'],
+  ['--rocket-smoke-column', 'tune', 'smokeColumn', 1, 'range', 0, 1, 0.05, 'pad'],
   ['--rocket-burn-waits', 'tune', 'burnWaits', 2, 'range', 0, 4, 1, 'orbit'],
   ['--rocket-card-keep', 'tune', 'cardKeep', 1, 'switch', 0, 1, 1, 'orbit'],
   ['--rocket-low-arch', 'tune', 'lowArch', 140, 'range', 0, 400, 10, 'home'],
@@ -213,6 +222,14 @@ const ADDED: Added[] = [
   ['--rocket-section-cues', 'tune', 'sectionCues', 1, 'switch', 0, 1, 1, 'host'],
   ['--target-even', 'tune', 'targetEven', 1, 'switch', 0, 1, 1, 'planet'],
   ['--rocket-salvage-late', 'tune', 'salvageLate', 45, 'range', 0, 100, 1, 'orbit'],
+  ['--rocket-crew-jobs', 'tune', 'crewJobs', 1, 'switch', 0, 1, 1, 'pad'],
+  ['--rocket-crew-back', 'tune', 'crewBack', 1, 'switch', 0, 1, 1, 'pad'],
+  ['--rocket-sats-first', 'tune', 'satsFirst', 0, 'switch', 0, 1, 1, 'orbit'],
+  ['--rocket-ask-hold', 'tune', 'askHold', 60, 'range', 0, 120, 1, 'orbit'],
+  ['--rocket-barge-drift', 'tune', 'bargeDrift', 75, 'range', 0, 120, 5, 'climb'],
+  ['--rocket-booster-least', 'tune', 'boosterLeast', 3.8, 'range', 3, 5, 0.1, 'climb'],
+  ['--rocket-turn-again', 'tune', 'turnAgain', 60, 'range', 0, 240, 5, 'orbit'],
+  ['--rocket-lap-first', 'tune', 'lapFirst', 1, 'switch', 0, 1, 1, 'orbit'],
 ]; // (the end of what was added)
 /*
  * Added since and read where it is used, not by the readers above (the planet with its own layout, the primer): its shipped value, how it is held, the
@@ -226,6 +243,8 @@ const ADDED_APART: [name: string, def: number, hold: TuneRow['hold'], lo: number
   ['--target-ink-fade', 400, 'range', 0, 2000, 50, 'planet'],
   ['--target-ring-over-moon', 0.7, 'range', 0, 1, 0.05, 'planet'],
   ['--target-world-act', 1, 'switch', 0, 1, 1, 'planet'],
+  ['--target-pole-true', 1, 'switch', 0, 1, 1, 'planet'],
+  ['--rocket-plan-wait', 60, 'range', 0, 300, 5, 'host'],
 ]; // (the end of what was added apart)
 /* The rows there were before any was added. A new row is one line in one of the two lists above; this number stays. */
 const ROWS_BEFORE = 188;
@@ -349,7 +368,7 @@ describe('the tune table against the code that reads its own properties', () => 
     for (const g of got) same(g);
     // its switches that are on unless set off
     const on = [...text.matchAll(/\bsw\('(--[\w-]+)'\)/g)].map((m) => m[1]);
-    expect(on.length).toBe(7);
+    expect(on.length).toBe(8);
     for (const name of on) expect(row(name), name).toMatchObject({ def: 1, hold: 'switch' });
     // the section marks, read with their own layout
     const marks = row('--target-marks'), len = row('--target-mark-len'), lead = row('--target-mark-lead');
@@ -383,6 +402,8 @@ describe('the tune table against the code that reads its own properties', () => 
     expect(read('src/rocketParts3d.ts')).toContain(`getPropertyValue('--rocket-deploy')) || ${row('--rocket-deploy').def};`);
     const pace = row('--rocket-truck-pace');
     expect(read('src/stage/padStage.ts')).toContain(`pace = clamp(Number.isFinite(paced) ? paced : DEFAULTS.truckPace, ${pace.min}, ${pace.max});`);
+    const plan = row('--rocket-plan-wait');
+    expect(read('src/remote.ts')).toContain(`const WAIT = ${plan.def}, WAIT_MOST = ${plan.max};`);
     expect(read('src/core/boosterPath.ts')).toContain(`export const turnLook = { rate: ${row('--rocket-booster-turn').def} };`);
   });
 
@@ -460,7 +481,7 @@ describe('the tune table in a page', () => {
     expect(asked((n) => readTune(n, world())).sort()).toEqual([...flight].sort());
     expect(asked((n) => { readSky(n, { ...SKY }); readPageEnd(n, { ...PAGE_END }); readWorlds(n, { ...WORLD_SET }); }).sort()).toEqual([...sky].sort());
     // (what is left is read where it is used: the tests above hold each of those to its row)
-    expect(own.length).toBe(69);
+    expect(own.length).toBe(71);
   });
 
   it('ships the values its rows have: what is written out is what a reader gets where nothing is set', async () => {

@@ -99,7 +99,7 @@ export function createBlast(o: BlastInit): Blast {
   if (o.reduced) return b;
   const rnd = mulberry(o.seed);
   for (let k = 0; k < Math.min(o.n, BLAST.maxShards); k++) {
-    const off = qrot(o.q, o.cents[k * 3] * o.r, o.cents[k * 3 + 1] * o.r, o.cents[k * 3 + 2] * o.r);
+    const off = qrot(o.q, o.cents[k * 3]! * o.r, o.cents[k * 3 + 1]! * o.r, o.cents[k * 3 + 2]! * o.r);
     // outward from the moon's middle, with enough scatter that the pieces read as irregular rather than a perfect burst
     let dx = off[0] + (rnd() - 0.5) * o.r * 1.1, dy = off[1] + (rnd() - 0.5) * o.r * 1.1, dz = off[2] + (rnd() - 0.5) * o.r * 1.1;
     const dl = Math.hypot(dx, dy, dz) || 1;

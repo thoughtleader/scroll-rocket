@@ -6,7 +6,7 @@ import type { Space3D } from '../planet3d';
 import { clamp, easeIO, lerp, smooth, wrap } from '../core/math';
 import { GEAR_VIEW, orbitSeen, orbitSettled, orbitShade, orbitTall } from '../core/orbit';
 import { heatStart } from '../assets/hull-light';
-import { STEP, deorbitMs, flopSway } from '../core/physics';
+import { STEP, swayAt } from '../core/physics';
 import { STACK } from '../core/scene';
 import type { Rig } from './rig';
 
@@ -111,22 +111,22 @@ export function createDraw(r: Rig) {
   /** Where each streak leaves the hull (the drawing's y), in the artwork's order. */
   const STREAK_Y = [4.2, 27.5, 10, 18];
   const edge: [number, number][] = [];
-  try { const p = sheath[0], n = p.getTotalLength(); for (let i = 0; i <= 40; i++) edge.push([p.getPointAtLength((n * i) / 40).y, (n * i) / 40]); } catch { /* no path geometry here: the whole sheath, as it was */ }
+  try { const p = sheath[0]!, n = p.getTotalLength(); for (let i = 0; i <= 40; i++) edge.push([p.getPointAtLength((n * i) / 40).y, (n * i) / 40]); } catch { /* no path geometry here: the whole sheath, as it was */ }
   const along = (y: number) => {
-    if (y <= edge[0][0]) return 0;
-    for (let i = 1; i < edge.length; i++) if (y <= edge[i][0]) return lerp(edge[i - 1][1], edge[i][1], (y - edge[i - 1][0]) / Math.max(1e-6, edge[i][0] - edge[i - 1][0]));
-    return edge[edge.length - 1][1];
+    if (y <= edge[0]![0]) return 0;
+    for (let i = 1; i < edge.length; i++) if (y <= edge[i]![0]) return lerp(edge[i - 1]![1], edge[i]![1], (y - edge[i - 1]![0]) / Math.max(1e-6, edge[i]![0] - edge[i - 1]![0]));
+    return edge[edge.length - 1]![1];
   };
   let spanA = -1, spanB = -1, streaksOn = 15;
   const heatSpan = (fore: number, aft: number) => {
     if (edge.length < 2) return;
-    const a = Math.round(along(fore) * 4) / 4, b = Math.round(along(aft) * 4) / 4, whole = a <= 0 && b >= edge[edge.length - 1][1];
+    const a = Math.round(along(fore) * 4) / 4, b = Math.round(along(aft) * 4) / 4, whole = a <= 0 && b >= edge[edge.length - 1]![1];
     if (a !== spanA || b !== spanB) {
       spanA = a; spanB = b;
       for (const p of sheath) { p.style.strokeDasharray = whole ? '' : `${Math.max(0.01, b - a).toFixed(2)} 999`; p.style.strokeDashoffset = whole ? '' : (-a).toFixed(2); }
     }
     let on = 0;
-    for (let i = 0; i < streaks.length; i++) if (STREAK_Y[i] >= fore - 1 && STREAK_Y[i] <= aft + 1) on |= 1 << i;
+    for (let i = 0; i < streaks.length; i++) if (STREAK_Y[i]! >= fore - 1 && STREAK_Y[i]! <= aft + 1) on |= 1 << i;
     if (on !== streaksOn) { streaksOn = on; streaks.forEach((s, i) => { s.style.visibility = on & (1 << i) ? '' : 'hidden'; }); }
   };
 
@@ -218,7 +218,7 @@ export function createDraw(r: Rig) {
     stepRoll(t, sDt);
     const wob = ship.phase === 'chase'
       ? Math.sin(t / 60) * Math.exp(-(t - ship.jinkT) / 500) * 2.5 + (e > 0.3 ? Math.sin(t / 55) * (ship.thrNow / Math.max(1, world.tune.main)) * 2 : 0)
-      : ship.stage === 'flop' ? flopSway(t, t - ship.landT, deorbitMs(world.tune.deorbit, ship.landQuick), clamp(ship.vy / Math.max(1, ship.vTerm), 0, 1), ship.angV) : 0;
+      : swayAt(ship, world.tune.deorbit, t);
     const a = ship.ang + ship.fxNow.spin + wob, ld = art.lead; // (`ld`: even frames; added to where the ship is drawn and to nothing else)
     // 3D or SVG this frame (see drop3d): flying, inside the strip, the switch on and the canvas ready. Decided first, since the depth sizes everything below.
     const gl3 = scrollTarget.gl, xw = ship.x + ship.fxNow.ox;

@@ -130,7 +130,7 @@ export function createBooster(r: Rig) {
 
   /** The vents' shots that are due, `s` seconds from parting: from the ring as the ship is drawn now. */
   const vent = (t: number, s: number) => {
-    while (vented < STAGING.vent.length && s >= STAGING.vent[vented]) {
+    while (vented < STAGING.vent.length && s >= STAGING.vent[vented]!) {
       vented++;
       // (emit takes the depth on the speed itself)
       const z = ship.zK;

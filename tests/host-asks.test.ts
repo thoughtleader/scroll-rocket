@@ -4,11 +4,11 @@ import { Window } from 'happy-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ASKS, type AskState, cueWhy } from '../example/TunePanel';
 import { LAP_EASE, LAP_LEAD, LAP_LEAST, LAP_SLACK, LOOK_EASE, LOOK_RATE, lapBegins } from '../src/core/arc';
-import { AGAIN_MOST, actBusy, eventFlight, gearTurn, hatchHolds, heldHome, homeOwed, keptAsks, lookFits, mayGear, mayLap, mayRocks, maySalute, maySats, mayTurn, rocksHeld, rocksWait, rocksWord, rollFits, satsCalm, shipWhole } from '../src/core/asks';
+import { AGAIN_MOST, actBusy, callWaits, eventFlight, gearTurn, hatchHolds, heldHome, homeOwed, keptAsks, lookFits, mayGear, mayLap, mayRocks, maySalute, maySats, mayTurn, rocksHeld, rocksWait, rocksWord, rollFits, satsCalm, shipWhole } from '../src/core/asks';
 import { createOrbit, orbitJoin, orbitMove, orbitSettled, orbitStart, orbitTurnAgain } from '../src/core/orbit';
 import { initialPad } from '../src/core/pad';
 import { DEFAULTS, pageFlies, pageScrolls } from '../src/core/tune';
-import { ROCKET_CUES, momentOf } from '../src/flight/rig';
+import { ROCKET_CUES, type RocketPhase, momentOf } from '../src/flight/rig';
 import { groundedHolds, groundedHome, notGrounded, orGrounded } from '../src/grounded';
 
 const src = (f: string) => readFileSync(join(__dirname, '..', 'src', f), 'utf8');
@@ -56,7 +56,7 @@ describe("cue('rocks'): true only where the frame will throw them", () => {
     const sats = src('flight/sats.ts');
     // (the rule is given the satellites a rock can still be thrown at, by the test the throw itself makes)
     expect(sats).toMatch(/asked: rocksCued && rocksAt >= 0, live: preySats\(\) \}\)\) return false;/);
-    expect(sats).toMatch(/const preySats = \(\) => \{[^\n]*sw\.sats\[i\]\.live && !sw\.rocks\.some\(\(k\) => k\.live && k\.prey === i\)/);
+    expect(sats).toMatch(/const preySats = \(\) => \{[^\n]*sw\.sats\[i\]!\.live && !sw\.rocks\.some\(\(k\) => k\.live && k\.prey === i\)/);
   });
 
   it('leaves word and throws nothing: the rocks come due a beat on, at a time above 0, so every wait of the flight\'s own rocks holds them', () => {
@@ -276,6 +276,8 @@ describe("the ship's own acts, cued: gear, roll, look, turn, salute", () => {
     const flight = src('flight/flight.ts');
     expect(flight).toContain("ship.orbit.put = scrollTarget.stow.busy || quiet.want !== null || (quiet.cued && (quiet.card === 'roll' || quiet.card === 'look'));");
     expect(flight).toMatch(/\(quiet\.want !== null \|\| ob\.burn > 0\) && !scrollTarget\.stow\.busy && scrollTarget\.stow\.cargo === 0 && gear\.ask === 0\) scrollTarget\.stow\.req = true;/);
+    // a salute asks it too, and keeps asking while it plays: a gear job held back for it must not begin on its first frame and cut it short
+    expect(flight).toContain('(world.tune.salute >= 1.5 && quiet.wagT >= 0) || ');
   });
 
   it('a wreckage card counts as played at a strike, at a piece held to its near pass or step aside, and where the arm goes for a panel', () => {
@@ -372,6 +374,28 @@ describe("the ship's own acts, cued: gear, roll, look, turn, salute", () => {
       expect(cueWhy(cue, { ...orbit, lost: true }), cue).toBe('ship lost');
       expect(cueWhy(cue, { ...orbit, grounded: true }), cue).toBe('grounded');
     }
+  });
+});
+
+describe('an accepted cue and the long idle call (--rocket-ask-hold)', () => {
+  it('holds the call while a cue is owed, no longer than the limit, and never with the limit off or nothing owed', () => {
+    for (const late of [0, 12, 59.9]) expect(callWaits(false, 0, late, true, 60)).toBe(true);
+    for (const late of [60, 500]) expect(callWaits(false, 0, late, true, 60)).toBe(false);
+    for (const late of [0, 30]) { expect(callWaits(false, 0, late, false, 60)).toBe(false); expect(callWaits(false, 0, late, true, 0)).toBe(false); }
+    // (beside the gear job's own wait, the longer of the two)
+    expect(callWaits(true, 12, 30, true, 60)).toBe(true); expect(callWaits(true, 12, 5, false, 60)).toBe(true);
+  });
+
+  it('is asked by the idle call alone, with every cue the flight keeps', () => {
+    const flight = src('flight/flight.ts'), sats = src('flight/sats.ts');
+    expect(flight.match(/callWaits\(/g)?.length).toBe(1);
+    expect(flight).toContain('!callWaits(act.job, world.tune.actHold, (t - callAt()) / 1000, owed(), world.tune.askHold)');
+    expect(flight).toContain("const owed = () => ask.turn || ask.going || quiet.want !== null || (quiet.cued && (quiet.card === 'roll' || quiet.card === 'look')) || quiet.hail || (quiet.hosted && quiet.wagT >= 0) || act.owed();");
+    expect(sats).toContain('r.flight.act.owed = () => !off && (satsOwed || rocksOwed || gearOwed);');
+    // (a cued turn made unannounced is spent as its burn begins: it is owed until the burn is out)
+    expect(flight).toContain('if (ob.turn === 3 && turnWas === 0) ask.going = ask.turn;');
+    expect(flight).toContain('ask.going &&= ob.burn > 0;');
+    expect(sats).toMatch(/const quiet = \(\) => \{[^}]*satsOwed = rocksOwed = gearOwed = false;/);
   });
 });
 
@@ -552,8 +576,292 @@ describe('the `./remote` entry: the mounted flight asked with no ref', () => {
   it('the flight gives the entry the very handle of its ref, before the host is told it has mounted, and takes it back on unmount', () => {
     const rocket = src('Rocket.tsx');
     expect(rocket).toContain('useImperativeHandle(ref, () => handle, [handle]);');
-    expect(rocket).toMatch(/const leave = register\(handle, \(\) => phase\);[^\n]*\n\s+mounted\(\);/);
+    expect(rocket).toMatch(/const leave = register\(handle, \(\) => phase, waits\);[^\n]*\n\s+mounted\(\);/);
+    // (what the flight gives the plan of an act it keeps waiting: the quiet since the other one, a turn taken or announced, and the ship held meanwhile)
+    // (away from a chase, what these remember is stale until the next liftoff: a plan then waits its own seconds and no longer)
+    expect(rocket).toMatch(/const waits = \(act: 'satellites' \| 'turn'\) => \{\n\s+if \(ship\.phase !== 'chase'\) return 0;/);
+    expect(rocket).toMatch(/last = act === 'turn' \? ship\.apart\.satsT : ship\.apart\.turnT, quiet = last < 0 \? 0 : Math\.max\(0, last \+ QUIET_MS - t\);/);
+    expect(rocket).toMatch(/coming = act === 'turn' && \(flight\.ask\.turn \|\| \(ship\.orbit\.on && orbitTurning\(ship\.orbit\)\)\);/);
+    expect(rocket).toMatch(/if \(left > 0\) mind\.engT = t;/);
     expect(rocket).toMatch(/return \(\) => \{\n\s+leave\(\);/);
+  });
+});
+
+describe('a flight plan: `fly` and `data-rocket-plan` (./remote), on a made-up flight', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  /**
+   * A page with the entry fresh on it and a flight that takes what is not in `no`, says where it is, and tells its moments when the test does.
+   * `said` is what the plan says; `asked` is every ask that reached the flight, taken or not.
+   */
+  const page = async (mount = true) => {
+    vi.useFakeTimers();
+    const win = new Window();
+    for (const [k, v] of Object.entries({ window: win, document: win.document, Element: win.Element, CustomEvent: win.CustomEvent })) vi.stubGlobal(k, v);
+    vi.stubGlobal('getComputedStyle', win.getComputedStyle.bind(win));
+    let hidden = false, where: RocketPhase = 'pad';
+    Object.defineProperty(win.document, 'hidden', { configurable: true, get: () => hidden });
+    vi.resetModules();
+    const remote = await import('../src/remote');
+    const no = new Set<string>(), asked: string[] = [], said: string[] = [];
+    const take = (a: string) => { asked.push(a); return !no.has(a); };
+    const ship = { launch: () => take('launch'), home: () => take('home'), cue: (c: string) => take(c) };
+    // (the flight's side of an act it keeps waiting: the ms it has yet to, and every act it was asked about)
+    let quietTill = 0;
+    const waited: string[] = [], quiet = (s: number) => { quietTill = Date.now() + s * 1000; };
+    const waits = (act: 'satellites' | 'turn') => { waited.push(act); return Math.max(0, quietTill - Date.now()); };
+    const mountIt = () => remote.register(ship, () => where, waits);
+    const leave = mount ? mountIt() : () => {};
+    remote.onPlan((n) => said.push(n.state === 'ended' ? `ended ${n.why}` : `${n.state} ${n.step}`));
+    const secs = async (s: number) => { await vi.advanceTimersByTimeAsync(s * 1000); };
+    const PHASE: Record<string, RocketPhase> = { liftoff: 'climb', orbit: 'orbit', 'heading-home': 'home', 'go-around': 'climb', landed: 'pad' };
+    const tell = async (name: string, detail?: string) => {
+      where = PHASE[name] ?? where;
+      win.dispatchEvent(new win.CustomEvent('rocket:event', { detail: { name, detail, flight: 1, phase: where, t: 0 } }));
+      await secs(0);
+    };
+    const set = (v: string) => win.document.documentElement.style.setProperty('--rocket-plan-wait', v);
+    const hide = async () => { hidden = true; win.document.dispatchEvent(new win.Event('visibilitychange')); await secs(0); };
+    return { win, remote, no, asked, said, secs, tell, set, hide, leave, mountIt, quiet, waited, at: (p: RocketPhase) => { where = p; } };
+  };
+
+  it('asks for each step when the one before has been told as done, lets an act be seen through before `home`, and leaves no timer', async () => {
+    const { remote, no, asked, said, secs, tell } = await page();
+    no.add('satellites');
+    remote.fly(['launch', 'satellites', 'rocks', 'salute', 'home']);
+    await secs(3);
+    expect(asked).toEqual(['launch']); // (taken: not asked again while it counts down)
+    await tell('liftoff');
+    await secs(2.5);
+    expect(asked).toEqual(['launch', 'satellites', 'satellites', 'satellites']); // (refused: again about once a second)
+    no.clear();
+    await secs(1);
+    await tell('orbit');
+    await tell('satellites');
+    await tell('rocks');
+    await tell('salute'); // (the flight's own, at the page's end: not the one asked for)
+    expect(said.at(-1)).toBe('done rocks');
+    await tell('salute', 'host');
+    await secs(2.9);
+    expect(asked).not.toContain('home');
+    await secs(0.2);
+    expect(asked.at(-1)).toBe('home');
+    await tell('heading-home', 'host');
+    await tell('landed', 'caught');
+    expect(said).toEqual(['done launch', 'refused satellites', 'done satellites', 'done rocks', 'done salute', 'done home', 'ended flown']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('asks nothing of a flight already on its way home: `home` is done when it lands, with nothing refused', async () => {
+    const { remote, asked, said, secs, tell, at } = await page();
+    at('orbit');
+    remote.fly(['salute', 'home']);
+    await tell('salute', 'host');
+    await tell('heading-home', 'idle'); // (the idle call, inside the salute's own time)
+    await secs(5);
+    await tell('landed', 'caught');
+    expect([asked, said]).toEqual([['salute'], ['done salute', 'done home', 'ended flown']]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('skips a step that can never come at `--rocket-plan-wait`, having reported it refused once, and the rest still fly', async () => {
+    const { remote, no, asked, said, secs, tell, set, at } = await page();
+    set('5');
+    no.add('rocks');
+    at('orbit');
+    remote.fly(['rocks', 'roll', 'gear', 'barge', 'turn']);
+    await secs(4.9);
+    expect(said).toEqual(['refused rocks']);
+    await secs(0.2);
+    expect(said).toEqual(['refused rocks', 'skipped rocks']);
+    await tell('quiet-lap', 'rest');
+    await tell('quiet-lap', 'look');
+    expect(said.at(-1)).toBe('skipped rocks'); // (another move's lap)
+    await tell('quiet-lap', 'roll');
+    // (a turn of the gear and a barge are told by no moment: done once taken)
+    expect(said.slice(2)).toEqual(['done roll', 'done gear', 'done barge']);
+    await secs(5.1); // (taken, and its moment never came)
+    expect(said.slice(5)).toEqual(['skipped turn', 'ended flown']);
+    expect(asked.filter((a) => a === 'turn')).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a number is a wait in seconds; a button\'s `data-rocket-plan` is the same plan; `--rocket-plan-wait: 0` ignores plans', async () => {
+    const { win, asked, said, secs, set } = await page();
+    win.document.body.innerHTML = '<button data-rocket-plan=" 2  gear "><span>Plan</span></button>';
+    const click = () => (win.document.querySelector('span') as unknown as { click(): void }).click();
+    click();
+    await secs(1.9);
+    expect(asked).toEqual([]);
+    await secs(0.2);
+    expect([asked, said]).toEqual([['gear'], ['done 2', 'done gear', 'ended flown']]);
+    set('0');
+    click();
+    await secs(3);
+    expect([asked.length, said.length, vi.getTimerCount()]).toEqual([1, 3, 0]);
+  });
+
+  it.each([['satellites', 'turn', 'polar-turn'], ['turn', 'satellites', 'satellites']] as const)('flies %s and then %s: the second has its seconds from the end of the quiet between them', async (first, second, moment) => {
+    const { remote, said, secs, tell, at, quiet, waited } = await page();
+    at('orbit');
+    remote.fly([first, second]);
+    await tell(first === 'turn' ? 'polar-turn' : first);
+    quiet(90); // (the first act is on: the quiet after it is still whole)
+    await secs(20);
+    quiet(90); // (a step aside, say: the quiet begins again)
+    await secs(100); // (the quiet has run out, and the limit has not)
+    expect(said).toEqual([`done ${first}`]);
+    await tell(moment);
+    expect(said).toEqual([`done ${first}`, `done ${second}`, 'ended flown']);
+    expect(waited).toContain(second);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('skips a step the quiet has put off once its seconds from the end of it are up, and in 300 s whatever the quiet', async () => {
+    const { remote, said, secs, at, quiet } = await page();
+    at('orbit');
+    remote.fly(['turn']);
+    quiet(30);
+    await secs(89);
+    expect(said).toEqual([]);
+    await secs(2);
+    expect(said).toEqual(['skipped turn', 'ended flown']);
+    remote.fly(['turn']);
+    quiet(10000);
+    await secs(299);
+    expect(said).toHaveLength(2);
+    await secs(2);
+    expect(said.slice(2)).toEqual(['skipped turn', 'ended flown']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('waits for a turn the flight refuses because it has one of its own announced', async () => {
+    const { remote, no, said, secs, tell, at, quiet } = await page();
+    at('orbit');
+    no.add('turn');
+    remote.fly(['turn']);
+    await secs(55);
+    quiet(8); // (announced, and not yet made)
+    await secs(11);
+    expect(said).toEqual(['refused turn']);
+    await tell('polar-turn');
+    expect(said).toEqual(['refused turn', 'done turn', 'ended flown']);
+  });
+
+  it('asks the flight about no quiet for a second batch of satellites, which will not come, nor for another act', async () => {
+    const { remote, said, secs, tell, at, quiet, waited } = await page();
+    at('orbit');
+    await tell('satellites');
+    quiet(90);
+    remote.fly(['satellites', 'rocks']);
+    await secs(61);
+    expect(said).toContain('skipped satellites');
+    await secs(61);
+    expect(said.at(-1)).toBe('ended flown');
+    expect(waited).toEqual([]);
+  });
+
+  it('skips a step by no name there is at once, with a warning outside production, and goes on; a button may part its words with commas', async () => {
+    const { win, remote, asked, said, secs, at } = await page();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    at('orbit');
+    remote.fly(['satelites' as 'satellites', 'gear', 'launch,home' as 'home', 'toString' as 'home']);
+    await secs(0);
+    expect(said).toEqual(['skipped satelites', 'done gear', 'skipped launch,home', 'skipped toString', 'ended flown']);
+    expect(asked).toEqual(['gear']);
+    expect(warn.mock.calls.map((c) => c[0])).toEqual(['satelites', 'launch,home', 'toString'].map((w) => `scroll-rocket: a flight plan has no step "${w}"; skipped`));
+    vi.stubEnv('NODE_ENV', 'production');
+    remote.fly(['nonsense' as 'home']);
+    await secs(0);
+    expect(warn).toHaveBeenCalledTimes(3);
+    vi.unstubAllEnvs();
+    win.document.body.innerHTML = '<button data-rocket-plan="gear,barge, 1,gear">Plan</button>';
+    (win.document.querySelector('button') as unknown as { click(): void }).click();
+    await secs(1.1);
+    expect(asked.slice(1)).toEqual(['gear', 'barge', 'gear']);
+    expect(vi.getTimerCount()).toBe(0);
+    warn.mockRestore();
+  });
+
+  it('asks for one batch of satellites a stay: a second is not asked, then skipped; a new lift off has its own', async () => {
+    const { remote, asked, said, secs, tell, at } = await page();
+    at('orbit');
+    remote.fly(['satellites', 'rocks', 'satellites', 'home']);
+    await tell('satellites');
+    await tell('rocks');
+    await secs(61);
+    expect(asked.filter((a) => a === 'satellites')).toHaveLength(1);
+    expect(said).toContain('skipped satellites');
+    await tell('landed', 'caught');
+    // (a batch that came before the plan, the flight's own too, counts all the same)
+    await tell('liftoff');
+    await tell('satellites');
+    remote.fly(['satellites']);
+    await secs(1);
+    expect(asked.filter((a) => a === 'satellites')).toHaveLength(1);
+    await tell('landed', 'caught');
+    await tell('liftoff');
+    await secs(1);
+    expect(asked.filter((a) => a === 'satellites')).toHaveLength(2);
+  });
+
+  it('leaves a flight\'s acts behind once it is lost, never asks them of a later one, and does not take the lost ship for a lift off', async () => {
+    const { remote, no, asked, said, secs, tell, at } = await page();
+    at('orbit');
+    remote.fly(['rocks', 'salute', 'roll', 'launch', 'look']);
+    await tell('rocks');
+    no.add('launch');
+    await tell('ship-lost'); // (the phase stays the orbit's until the pad is clear, and no landing is told)
+    expect(said).toEqual(['done rocks', 'skipped salute', 'skipped roll', 'refused launch']);
+    expect(asked).toEqual(['rocks', 'salute', 'launch']);
+    at('pad');
+    no.clear();
+    await secs(1);
+    expect(asked).toEqual(['rocks', 'salute', 'launch', 'launch']);
+    await tell('liftoff');
+    expect([said.at(-1), asked.at(-1)]).toEqual(['done launch', 'look']);
+  });
+
+  it.each([
+    ['its stop function', 'stopped', async (_: Awaited<ReturnType<typeof page>>, stop: () => void) => stop()],
+    ['a new plan', 'replaced', async (p: Awaited<ReturnType<typeof page>>) => { p.remote.fly([]); }],
+    ['the unmount', 'unmounted', async (p: Awaited<ReturnType<typeof page>>) => p.leave()],
+    ['a hidden tab', 'hidden', async (p: Awaited<ReturnType<typeof page>>) => p.hide()],
+    ['the panel opened on the pad', 'panel', async (p: Awaited<ReturnType<typeof page>>) => {
+      p.win.document.body.innerHTML = '<button class="rocket-pill" data-open></button>';
+      await p.secs(1);
+    }],
+    ['the ship brought home at once', 'snapped', async (p: Awaited<ReturnType<typeof page>>) => p.tell('landed', 'snapped')],
+    ['a go-around', 'scrolled', async (p: Awaited<ReturnType<typeof page>>) => p.tell('go-around')],
+    ['a scroll during the flight home', 'scrolled', async (p: Awaited<ReturnType<typeof page>>) => {
+      p.at('home');
+      p.win.dispatchEvent(new p.win.Event('scroll'));
+    }],
+  ] as const)('is over at %s, with no timer left', async (_, why, end) => {
+    const p = await page();
+    p.no.add('rocks');
+    p.at('orbit');
+    const stop = p.remote.fly(['rocks', 'salute']);
+    p.win.dispatchEvent(new p.win.Event('scroll')); // (a scroll in orbit is the reader's page, and the plan goes on)
+    await p.secs(1);
+    expect(p.said).toEqual(['refused rocks']);
+    await end(p, stop);
+    await p.secs(0);
+    expect(p.said.slice(1).filter((s) => s.startsWith('ended'))[0]).toBe(`ended ${why}`);
+    const asks = p.asked.length;
+    await p.tell('rocks');
+    await p.secs(120);
+    expect([p.asked.length, vi.getTimerCount()]).toEqual([asks, 0]);
+  });
+
+  it('may be given before the flight is up, and lives through a Strict Mode double mount', async () => {
+    const { remote, asked, said, secs, mountIt } = await page(false);
+    remote.fly(['launch']);
+    await secs(2);
+    mountIt()();
+    mountIt();
+    await secs(1);
+    expect([asked, said]).toEqual([['launch'], ['refused launch']]); // (no `ended`)
   });
 });
 

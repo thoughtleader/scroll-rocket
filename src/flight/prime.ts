@@ -229,7 +229,7 @@ export function primePaints(layerEl: HTMLElement, plasmaEl: Element, host: Prime
       if (!fly && (waited += QUIET) > PATIENCE) end(); else arm(QUIET);
       return;
     }
-    const step = todo.splice(i, 1)[0];
+    const step = todo.splice(i, 1)[0]!;
     if (!step.sea || host.sea()) {
       clearTimeout(gone); out();
       if (step.els) { layerEl.append(...step.els); gone = setTimeout(out, STAY); } else step.run?.();

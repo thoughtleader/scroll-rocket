@@ -74,15 +74,15 @@ export function createSaucer3D(flat: (c: V3, order: number) => ShaderMaterial, p
     uniforms: { uL, uCol: { value: new Vector3() }, uDark: { value: new Vector3() }, uHi: { value: new Vector3() }, uInk: { value: new Vector3() }, uGloss: { value: gloss } },
   });
   const skin = lit(1), trail = flat(pal.ink, 1);
-  trail.uniforms.uOpacity.value = 0.4;
+  trail.uniforms.uOpacity!.value = 0.4;
   const beamMat = new ShaderMaterial({
     vertexShader: BEAM_VS, fragmentShader: BEAM_FS, transparent: true, depthWrite: false, side: DoubleSide,
     uniforms: { uCol: { value: new Vector3() }, uInk: { value: new Vector3() }, uK: { value: 0 }, uT: { value: 0 } },
   });
   const paint = (p: Palette) => {
-    (skin.uniforms.uCol.value as Vector3).copy(mix(p.paper, [1, 1, 1], 0.6)); (skin.uniforms.uDark.value as Vector3).copy(mix(p.muted, p.ink, 0.55)); (skin.uniforms.uInk.value as Vector3).set(p.ink[0], p.ink[1], p.ink[2]); (skin.uniforms.uHi.value as Vector3).set(1, 1, 1);
-    (beamMat.uniforms.uCol.value as Vector3).set(1, 1, 1); (beamMat.uniforms.uInk.value as Vector3).set(p.ink[0], p.ink[1], p.ink[2]);
-    (trail.uniforms.uCol.value as Vector3).set(p.ink[0], p.ink[1], p.ink[2]);
+    (skin.uniforms.uCol!.value as Vector3).copy(mix(p.paper, [1, 1, 1], 0.6)); (skin.uniforms.uDark!.value as Vector3).copy(mix(p.muted, p.ink, 0.55)); (skin.uniforms.uInk!.value as Vector3).set(p.ink[0], p.ink[1], p.ink[2]); (skin.uniforms.uHi!.value as Vector3).set(1, 1, 1);
+    (beamMat.uniforms.uCol!.value as Vector3).set(1, 1, 1); (beamMat.uniforms.uInk!.value as Vector3).set(p.ink[0], p.ink[1], p.ink[2]);
+    (trail.uniforms.uCol!.value as Vector3).set(p.ink[0], p.ink[1], p.ink[2]);
   };
   paint(pal);
 
@@ -123,7 +123,7 @@ export function createSaucer3D(flat: (c: V3, order: number) => ShaderMaterial, p
         beam.rotation.z = Math.atan2(tx, -ty);
         beam.scale.set(26, Math.hypot(tx, ty) + 4, 1);
         beam.visible = f.lights;
-        beamMat.uniforms.uK.value = b.k; beamMat.uniforms.uT.value = view.t;
+        beamMat.uniforms.uK!.value = b.k; beamMat.uniforms.uT!.value = view.t;
       }
     },
     setPalette: paint,

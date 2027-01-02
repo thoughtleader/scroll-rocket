@@ -13,7 +13,7 @@ import { PAD_BOX } from '../RocketArt';
 import type { PadAnchors } from '../anchors';
 import { type PadMode, type PadState, type PadWork, workSpeed } from '../core/pad';
 import { clamp } from '../core/math';
-import { DEFAULTS } from '../core/tune';
+import { DEFAULTS, flyMedia } from '../core/tune';
 import { watchWear } from '../core/wear';
 import { MAST_FULL, type Pose, REST, TOWER_KEYS, TYRES, UMBILICAL, WORK, countLeft, giveFor, hoseAt, restPose, towerTween, tyreSpread, workPose, workSpan } from '../core/scene';
 import { orGrounded } from '../grounded';
@@ -21,7 +21,7 @@ import { type PadHost, createPadHost } from './padHost';
 
 const FLY = '(min-width: 768px) and (hover: hover)', STILL = '(prefers-reduced-motion: reduce)';
 /** 'fly' lifts off; 'static' (reduced motion, or the rocket grounded) shows the stack; 'compact' (the plain pill) the ship alone, as with no pad at all. */
-const padMode = (): PadMode => (!matchMedia(FLY).matches ? 'compact' : orGrounded(matchMedia(STILL)).matches ? 'static' : 'fly');
+const padMode = (fly: MediaQueryList): PadMode => (!fly.matches ? 'compact' : orGrounded(matchMedia(STILL)).matches ? 'static' : 'fly');
 
 const TOWER_PARTS = ['mast', 'footing', 'carriage', 'beam', 'front', 'umbilical'] as const;
 /** The truck's wheels, left to right: each widens under the load about its own middle (they are inside the truck's part and go where it goes). */
@@ -38,7 +38,9 @@ export type { PadAnchors };
 
 export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
   const root = document.documentElement;
-  const host: PadHost = createPadHost({ root, booster: true, mode: padMode() });
+  // (FLY with the page's own limit in the place of its 768 px, --rocket-minw; made first, so the mark the stylesheet asks for is there before the pad is drawn)
+  const fly = flyMedia(FLY);
+  const host: PadHost = createPadHost({ root, booster: true, mode: padMode(fly) });
   const glyph = pill.querySelector<HTMLElement>(anchors.glyph);
   const els = Object.fromEntries(Array.from(pill.querySelectorAll<SVGSVGElement>('[data-pad]'), (e) => [e.dataset.pad as string, e])) as Partial<Record<Part, SVGElement | HTMLElement>>;
   // The box round the icon, which has no transform of its own: every part's move then runs off the main thread, so the load's busy page never parts them.
@@ -85,7 +87,7 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
       case 'halo': return { transform: move(p.boosterX, p.booster), opacity: String(p.boosterShown) };
       case 'ship': return { transform: `translate(${(p.shipX * u).toFixed(2)}px, ${((p.ship - REST) * u).toFixed(2)}px)` };
       // wider only: its height and its place on the road are kept
-      default: return { transform: `scaleX(${(1 + TYRES.share[TYRE_PARTS.indexOf(part)] * p.tyres * load).toFixed(3)})` };
+      default: return { transform: `scaleX(${(1 + TYRES.share[TYRE_PARTS.indexOf(part)]! * p.tyres * load).toFixed(3)})` };
     }
   };
 
@@ -260,8 +262,8 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
     if (!s.work) vehicles(s);
   });
 
-  const fly = matchMedia(FLY), still = orGrounded(matchMedia(STILL));
-  const onMode = () => host.send({ type: 'mode', mode: padMode() });
+  const still = orGrounded(matchMedia(STILL));
+  const onMode = () => host.send({ type: 'mode', mode: padMode(fly) });
   fly.addEventListener('change', onMode);
   still.addEventListener('change', onMode);
   // Before the flight is up nothing else brings the pad home: the pill pressed, the tab hidden.
@@ -284,7 +286,7 @@ export function createPadStage(pill: HTMLElement, anchors: PadAnchors) {
       measure();
       const ms = 700 * slow, n = Math.ceil(ms / FRAME), shown = { ...restPose(host.s), truckShown: 1, deck: 1 };
       for (const part of ['deck', 'truck', 'bed'] as const) els[part]?.animate([style(part, shown), style(part, shown)], { duration: ms });
-      TYRE_PARTS.forEach((part, i) => els[part]?.animate(Array.from({ length: n + 1 }, (_, f) => ({ transform: `scaleX(${(1 + TYRES.share[i] * tyreSpread((ms * f) / n / slow - 150) * gain * load).toFixed(3)})` })), { duration: ms }));
+      TYRE_PARTS.forEach((part, i) => els[part]?.animate(Array.from({ length: n + 1 }, (_, f) => ({ transform: `scaleX(${(1 + TYRES.share[i]! * tyreSpread((ms * f) / n / slow - 150) * gain * load).toFixed(3)})` })), { duration: ms }));
     },
   };
 

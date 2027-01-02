@@ -19,13 +19,13 @@ export function gearEase(ms: number, start: number, end: number): number {
 
 export function gearAt(keys: Keys, ms: number, col = 1): number {
   for (let i = 1; i < keys.length; ++i) {
-    const b = keys[i];
-    if (ms <= b[0]) {
-      const a = keys[i - 1];
-      return a[col] + (b[col] - a[col]) * gearEase(ms, a[0], b[0]);
+    const b = keys[i]!;
+    if (ms <= b[0]!) {
+      const a = keys[i - 1]!;
+      return a[col]! + (b[col]! - a[col]!) * gearEase(ms, a[0]!, b[0]!);
     }
   }
-  return keys[keys.length - 1][col];
+  return keys[keys.length - 1]![col]!;
 }
 
 // ms, blend from local +Y to the filtered, live satellite bearing.
@@ -92,7 +92,7 @@ export const relay = [
 
 // Each light stays at its full `hold` times as long as the table has it (a tenth of a second at full is a flicker on a body a few px across).
 // Its start is kept, so the four still come in the table's uneven beat; `relayHoldMost` is the longest hold at which no two are on at once.
-export const relayHoldMost = Math.min(...[0, 1, 2].map((s) => 1 + (relay[s + 1][0] - relay[s][3]) / (relay[s][2] - relay[s][1]))) - 0.5;
+export const relayHoldMost = Math.min(...[0, 1, 2].map((s) => 1 + (relay[s + 1]![0] - relay[s]![3]) / (relay[s]![2] - relay[s]![1]))) - 0.5;
 const relayMore = (stop: 0 | 1 | 2 | 3, hold: number) => (relay[stop][2] - relay[stop][1]) * (Math.max(1, Math.min(relayHoldMost, hold)) - 1);
 
 /** When light `stop` is dark again, ms. */

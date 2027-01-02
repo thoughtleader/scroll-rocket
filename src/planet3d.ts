@@ -170,6 +170,8 @@ export type PlanetFrame = {
   acting?: boolean; tip?: number; wobbleLag?: number; sweep?: number; sweepAt?: number;
   /** How many times the reach of one pixel the edges of the ring's shadow on the disc are softened over (0 or absent: the fixed, fine edge). */
   shadowSoft?: number;
+  /** The pink band's spot and clouds are as wide as the body's own latitude makes them, the spot a little smaller on a much widened band (false or absent: as the band's latitude makes them). */
+  poleTrue?: boolean;
   /** Time, s (precession, the moons' tumble). */
   t: number;
   /** A clicked moon (moonBlast): its flash, shards and dust, and each moon's own scale and opacity. Absent: nothing is broken. */
@@ -258,7 +260,7 @@ export function inSlices(steps: WarmStep[], later: (f: () => void) => void, go: 
   const slice = () => {
     if (!go()) return;
     const t0 = now();
-    while (i < steps.length && steps[i]() !== false) { i++; if (now() - t0 >= budget) break; }
+    while (i < steps.length && steps[i]!() !== false) { i++; if (now() - t0 >= budget) break; }
     after();
     if (i < steps.length) later(slice);
   };
@@ -340,6 +342,9 @@ const GLSL_CAST = /* glsl */ `
   }
 `;
 
+/** How many times as wide as first drawn a pink band may be and still take its spot with it (`--target-pole-true`). */
+export const SPOT_MOST = 1.7;
+
 const SPHERE_VS = /* glsl */ `
   varying vec3 vObj; varying vec3 vN; varying vec3 vW;
   void main() {
@@ -355,7 +360,7 @@ const SPHERE_FS = /* glsl */ `
   precision highp float;
   varying vec3 vObj; varying vec3 vN; varying vec3 vW;
   uniform vec3 uLit, uMuted, uInk, uAccent, uZone, uZoneCloud, uZoneWave;
-  uniform float uSpin, uZoneA, uZoneB, uShadow, uShadowSoft, uLimb, uPale, uSoft, uLift;
+  uniform float uSpin, uZoneA, uZoneB, uShadow, uShadowSoft, uLimb, uPale, uSoft, uLift, uPoleTrue;
   uniform vec3 uRingN, uCam;
   uniform vec4 uEdge;     // the edge line: its strength (0: none), its width and its fade at the window's edge (device px), and the canvas's width (device px)
   uniform vec3 uBelts[${BELT_N}];   // this world's grey belts: from and to (degrees of latitude) and weight (an empty one is all zeros)
@@ -369,15 +374,16 @@ const SPHERE_FS = /* glsl */ `
     return smoothstep(lo * D2R - aa, lo * D2R + aa, lat) - smoothstep(hi * D2R - aa, hi * D2R + aa, lat);
   }
   // rounded box on the surface: f = (lon, lat, half length, half thickness), degrees
-  float feat(float lon, float lat, vec4 f, float aa) {
-    vec2 p = vec2(wrapd(lon - f.x * D2R) * cos(lat), lat - f.y * D2R);
+  // (cw: how wide a degree of longitude is there, the cosine of the latitude on the body; lat may be the band's own)
+  float feat(float lon, float lat, float cw, vec4 f, float aa) {
+    vec2 p = vec2(wrapd(lon - f.x * D2R) * cw, lat - f.y * D2R);
     vec2 h = vec2(f.z, f.w) * D2R;
     vec2 q = abs(p) - h + h.y;
     float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - h.y;
     return 1.0 - smoothstep(-aa, aa, d);
   }
-  float ell(float lon, float lat, vec4 f, float aa) {
-    vec2 p = vec2(wrapd(lon - f.x * D2R) * cos(lat), lat - f.y * D2R) / (vec2(f.z, f.w) * D2R);
+  float ell(float lon, float lat, float cw, vec4 f, float aa) {
+    vec2 p = vec2(wrapd(lon - f.x * D2R) * cw, lat - f.y * D2R) / (vec2(f.z, f.w) * D2R);
     float d = (length(p) - 1.0) * min(f.z, f.w) * D2R;
     return 1.0 - smoothstep(-aa, aa, d);
   }
@@ -390,6 +396,7 @@ const SPHERE_FS = /* glsl */ `
     vec4(-70.0, 0.5, 26.0, 2.1), vec4(-22.0, -8.0, 20.0, 2.2), vec4(28.0, 2.5, 33.0, 1.9), vec4(5.0, -12.5, 14.0, 1.7), vec4(80.0, -4.0, 15.0, 2.1));
   const vec4 SWIRL[3] = vec4[3](vec4(-62.0, -10.0, 13.0, 1.3), vec4(2.0, -2.0, 16.0, 1.2), vec4(48.0, -12.0, 14.0, 1.2));
   const vec4 SPOT = vec4(-24.0, -5.7, 8.0, 4.1);
+  const float SPOT_MOST = ${SPOT_MOST.toFixed(2)};   // round, the spot draws the eye: it does not grow with a band made wider than this many times
 
   void main() {
     vec3 o = normalize(vObj);
@@ -405,23 +412,26 @@ const SPHERE_FS = /* glsl */ `
     col = mix(col, uInk, uLook.z * surf * clamp(bands, 0.0, 1.0));
     float ls = lon - uSpin;
     float st = 0.0;
-    for (int i = 0; i < 9; i++) st = max(st, feat(ls, lat, STREAKS[i], aa));
+    for (int i = 0; i < 9; i++) st = max(st, feat(ls, lat, cos(lat), STREAKS[i], aa));
     col = mix(col, uInk, 0.2 * surf * st);
 
     // the accent band: lighter accent, its weather layers sliding at their own speeds (the churn). It, its weather and the spot are drawn in a latitude of
     // their own (zl), which is the body's latitude on the first world and is moved north or south and widened on another
     float zl = (lat - uLook.x) / uLook.y;
     float zm = smoothstep(-17.5 * D2R, -10.5 * D2R, zl) * (1.0 - smoothstep(0.0, 5.7 * D2R, zl));
+    // (their widths go by the body's latitude: by the band's own, a band moved up to a pole draws the spot and the clouds as slivers standing toward it)
+    float zw = cos(uPoleTrue > 0.5 ? lat : zl);
+    float small = uPoleTrue > 0.5 ? min(1.0, SPOT_MOST / uLook.y) : 1.0;
     float cloud = 0.0;
-    for (int i = 0; i < 5; i++) cloud = max(cloud, feat(lon - uZoneA, zl, LENS[i], aa));
+    for (int i = 0; i < 5; i++) cloud = max(cloud, feat(lon - uZoneA, zl, zw, LENS[i], aa));
     float swirl = 0.0;
-    for (int i = 0; i < 3; i++) swirl = max(swirl, ell(lon - uZoneB, zl, SWIRL[i], aa));
+    for (int i = 0; i < 3; i++) swirl = max(swirl, ell(lon - uZoneB, zl, zw, SWIRL[i], aa));
     float wl = zl + 4.4 * D2R - 1.5 * D2R * sin((lon - uZoneB) * 4.0 + 0.6);
     swirl = max(swirl, 1.0 - smoothstep(0.55 * D2R - aa, 0.55 * D2R + aa, abs(wl)));
     col = mix(col, uZone, 0.9 * zm);
     col = mix(col, uZoneCloud, zm * cloud);
     col = mix(col, uZoneWave, zm * 0.8 * swirl);
-    col = mix(col, uAccent, ell(ls, zl, SPOT, aa));
+    col = mix(col, uAccent, ell(ls, zl, zw, vec4(SPOT.xy, SPOT.zw * small), aa));
 
     vec3 n = normalize(vN);
     // limb shading: the surface turning away from the eye goes darker in two flat steps, so the curve reads
@@ -717,33 +727,33 @@ export function shardPlan(seed: number, n: number) {
     fc.push(c);
     const d = c.clone().normalize();
     let best = 0, bs = -9;
-    for (let k = 0; k < n; k++) { const sc = d.dot(dirs[k]) * reach[k]; if (sc > bs) { bs = sc; best = k; } }
-    faces[best].push(f);
+    for (let k = 0; k < n; k++) { const sc = d.dot(dirs[k]!) * reach[k]!; if (sc > bs) { bs = sc; best = k; } }
+    faces[best]!.push(f);
   }
   // a cluster that won no face takes the face its direction points at best, from the biggest cluster
   for (let k = 0; k < n; k++) {
-    if (faces[k].length) continue;
+    if (faces[k]!.length) continue;
     let big = 0;
-    for (let j = 1; j < n; j++) if (faces[j].length > faces[big].length) big = j;
-    if (faces[big].length < 2) break;
+    for (let j = 1; j < n; j++) if (faces[j]!.length > faces[big]!.length) big = j;
+    if (faces[big]!.length < 2) break;
     let bi = 0, bs = -9;
-    faces[big].forEach((f, i) => { const sc = fc[f].clone().normalize().dot(dirs[k]); if (sc > bs) { bs = sc; bi = i; } });
-    faces[k].push(faces[big].splice(bi, 1)[0]);
+    faces[big]!.forEach((f, i) => { const sc = fc[f]!.clone().normalize().dot(dirs[k]!); if (sc > bs) { bs = sc; bi = i; } });
+    faces[k]!.push(faces[big]!.splice(bi, 1)[0]!);
   }
   const cents = new Float32Array(n * 3), geos: BufferGeometry[] = [];
   const v = [new Vector3(), new Vector3(), new Vector3()], apex = new Vector3(), c = new Vector3();
   for (let k = 0; k < n; k++) {
     c.set(0, 0, 0);
-    for (const f of faces[k]) c.add(fc[f]);
-    if (faces[k].length) c.multiplyScalar(1 / faces[k].length); else c.copy(dirs[k]);
+    for (const f of faces[k]!) c.add(fc[f]!);
+    if (faces[k]!.length) c.multiplyScalar(1 / faces[k]!.length); else c.copy(dirs[k]!);
     cents.set([c.x, c.y, c.z], k * 3);
     apex.copy(c).multiplyScalar(-0.62);   // local: a point 0.38 of the way from the moon's middle to the cluster
     const out: number[] = [];
     const tri = (p: Vector3, q: Vector3, r: Vector3) => out.push(p.x, p.y, p.z, q.x, q.y, q.z, r.x, r.y, r.z);
-    for (const f of faces[k]) {
-      for (let j = 0; j < 3; j++) v[j].fromBufferAttribute(pos, f * 3 + j).sub(c);
-      tri(v[0], v[1], v[2]);
-      tri(v[1], v[0], apex); tri(v[2], v[1], apex); tri(v[0], v[2], apex);
+    for (const f of faces[k]!) {
+      for (let j = 0; j < 3; j++) v[j]!.fromBufferAttribute(pos, f * 3 + j).sub(c);
+      tri(v[0]!, v[1]!, v[2]!);
+      tri(v[1]!, v[0]!, apex); tri(v[2]!, v[1]!, apex); tri(v[0]!, v[2]!, apex);
     }
     const geo = new BufferGeometry();
     geo.setAttribute('position', new Float32BufferAttribute(out, 3));
@@ -752,7 +762,7 @@ export function shardPlan(seed: number, n: number) {
   }
   g.dispose();
   // Three of them, spread round the moon, are whole stones of three sizes (assets/wreckage) in place of a cluster of its faces: what is left of a moon reads as stone. No more pieces than before.
-  moonPieces.forEach((name, i) => { const k = Math.floor((i * n) / moonPieces.length); if (i < n) { geos[k].dispose(); geos[k] = solid(fragments[name].positions); } });
+  moonPieces.forEach((name, i) => { const k = Math.floor((i * n) / moonPieces.length); if (i < n) { geos[k]!.dispose(); geos[k] = solid(fragments[name].positions); } });
   const plan = { geos, cents };
   shardPlans.set(key, plan);
   return plan;
@@ -781,7 +791,7 @@ function haloGeometry() {
   const offs: [number, number][] = [[0, 0]];
   for (let k = 0; k < 12; k++) offs.push([Math.cos((k / 12) * 2 * Math.PI), Math.sin((k / 12) * 2 * Math.PI)]);
   const out = new Float32Array(base.length * offs.length);
-  offs.forEach(([ox, oy], j) => { for (let i = 0; i < base.length; i += 3) { out[j * base.length + i] = base[i] + ox; out[j * base.length + i + 1] = base[i + 1] + oy; out[j * base.length + i + 2] = 0; } });
+  offs.forEach(([ox, oy], j) => { for (let i = 0; i < base.length; i += 3) { out[j * base.length + i] = base[i]! + ox; out[j * base.length + i + 1] = base[i + 1]! + oy; out[j * base.length + i + 2] = 0; } });
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(out, 3));
   return g;
@@ -818,7 +828,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   const pal: Palette = { ...FALLBACK };
   const v3 = (c: [number, number, number]) => new Vector3(c[0], c[1], c[2]);
   // The world drawn now (a PlanetFrame's `world`; `setWorld` below): the uniforms start as the first world, the planet as first drawn.
-  let world: World = WORLDS[0];
+  let world: World = WORLDS[0]!;
   const rows = (of: World['ring'], n: number) => Array.from({ length: n }, (_, i) => new Vector3(...(of[i] ?? [0, 0, 0])));
   const U = {
     uL: { value: new Vector3(-1, 0.3, 0.5).normalize() },
@@ -842,7 +852,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       uLit: { value: v3(pal.lit) }, uMuted: { value: v3(pal.muted) }, uInk: { value: v3(pal.ink) }, uAccent: { value: v3(pal.accent) },
       uZone: { value: v3(pal.zone) }, uZoneCloud: { value: v3(pal.zoneCloud) }, uZoneWave: { value: v3(pal.zoneWave) },
       uSpin: { value: 0 }, uZoneA: { value: 0 }, uZoneB: { value: 0 }, uRingN: { value: new Vector3(0, 1, 0) }, uCam: { value: new Vector3(0, 0, 1300) },
-      uShadow: { value: 1 }, uShadowSoft: { value: 0 }, uLimb: { value: 0 }, uPale: { value: 0 }, uSoft: { value: 0 }, uLift: { value: 0 },
+      uShadow: { value: 1 }, uShadowSoft: { value: 0 }, uLimb: { value: 0 }, uPale: { value: 0 }, uSoft: { value: 0 }, uLift: { value: 0 }, uPoleTrue: { value: 0 },
       uEdge: { value: new Vector4(0, EDGE_W_MIN, EDGE_FADE, 1) },
       uBelts: { value: rows(world.belts, BELT_N) }, uLook: { value: new Vector3((world.zoneLat * Math.PI) / 180, world.zoneWide, world.beltInk) },
     },
@@ -890,20 +900,20 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   // it happens while the planet is out of sight; the first world puts back exactly what the uniforms started as.
   const tint = () => {
     const toward = (u: Vector3, c: [number, number, number], k: number) => { const to = k < 0 ? pal.paper : pal.muted, a = Math.min(1, Math.abs(k)); u.set(c[0] + (to[0] - c[0]) * a, c[1] + (to[1] - c[1]) * a, c[2] + (to[2] - c[2]) * a); };
-    toward(sphereMat.uniforms.uLit.value, pal.lit, world.tone);
-    toward(ringMat.uniforms.uRing.value, pal.ring, world.ringTone); toward(lipMat.uniforms.uCol.value, pal.ring, world.ringTone);
+    toward(sphereMat.uniforms.uLit!.value, pal.lit, world.tone);
+    toward(ringMat.uniforms.uRing!.value, pal.ring, world.ringTone); toward(lipMat.uniforms.uCol!.value, pal.ring, world.ringTone);
   };
   const setWorld = (w: World) => {
     world = w;
     const fill = (to: Vector3[], of: World['ring']) => to.forEach((v, i) => { const r = of[i]; if (r) v.set(r[0], r[1], r[2]); else v.set(0, 0, 0); });
-    fill(U.uBands.value, w.ring); fill(sphereMat.uniforms.uBelts.value, w.belts);
-    (sphereMat.uniforms.uLook.value as Vector3).set((w.zoneLat * Math.PI) / 180, w.zoneWide, w.beltInk);
-    const from = w.ring.length ? w.ring[0][0] : RING_IN;
-    (ringMat.uniforms.uSpan.value as Vector2).set(from, RING_OUT);
+    fill(U.uBands.value, w.ring); fill(sphereMat.uniforms.uBelts!.value, w.belts);
+    (sphereMat.uniforms.uLook!.value as Vector3).set((w.zoneLat * Math.PI) / 180, w.zoneWide, w.beltInk);
+    const from = w.ring.length ? w.ring[0]![0] : RING_IN;
+    (ringMat.uniforms.uSpan!.value as Vector2).set(from, RING_OUT);
     lipIn.scale.set(from / LIP_IN, 1, from / LIP_IN);
     ring.visible = w.ring.length > 0;
     roll.rotation.z = (w.roll * Math.PI) / 180;
-    ringMat.uniforms.uGap.value = w.gapInk ?? RING_GAP_INK;
+    ringMat.uniforms.uGap!.value = w.gapInk ?? RING_GAP_INK;
     tint();
   };
 
@@ -929,52 +939,52 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   // shards: one mesh and one material per (moon, cluster), made when first needed. The materials share the moon's own colour and light uniforms, so the palette reaches them.
   const shardPool: ({ mesh: Mesh; mat: ShaderMaterial } | undefined)[][] = MOON_SEEDS.map(() => []);
   const shardOf = (mo: number, k: number) => {
-    let it = shardPool[mo][k];
+    let it = shardPool[mo]![k];
     if (!it) {
-      const mm = moonMats[mo].uniforms;
+      const mm = moonMats[mo]!.uniforms;
       const mat = new ShaderMaterial({
         vertexShader: MOON_VS, fragmentShader: MOON_FS, side: DoubleSide, transparent: true, depthWrite: false,
-        uniforms: { ...PU, uMoon: mm.uMoon, uMuted: mm.uMuted, uInk: mm.uInk, uPC: mm.uPC, uPR: mm.uPR, uAlpha: { value: 1 }, uNightBack: nightBack },
+        uniforms: { ...PU, uMoon: mm.uMoon!, uMuted: mm.uMuted!, uInk: mm.uInk!, uPC: mm.uPC!, uPR: mm.uPR!, uAlpha: { value: 1 }, uNightBack: nightBack },
       });
       const mesh = new Mesh(undefined, mat);
       mesh.frustumCulled = false; mesh.visible = false; mesh.rotation.order = 'XYZ';
       scene.add(mesh);
-      it = shardPool[mo][k] = { mesh, mat };
+      it = shardPool[mo]![k] = { mesh, mat };
     }
     return it;
   };
   const hideFx = () => {
     // (by index: this runs every frame the planet is whole, and nothing is made in a frame)
-    for (let r = 0; r < shardPool.length; r++) { const row = shardPool[r]; for (let k = 0; k < row.length; k++) { const it = row[k]; if (it) it.mesh.visible = false; } }
-    for (let k = 0; k < flashes.length; k++) flashes[k].visible = false;
+    for (let r = 0; r < shardPool.length; r++) { const row = shardPool[r]!; for (let k = 0; k < row.length; k++) { const it = row[k]; if (it) it.mesh.visible = false; } }
+    for (let k = 0; k < flashes.length; k++) flashes[k]!.visible = false;
     dust.visible = false;
   };
   const applyFx = (pf: PlanetFrame) => {
     const fx = pf.fx;
     for (let i = 0; i < moons.length; i++) {
-      const m = moons[i];
+      const m = moons[i]!;
       const sc = fx ? fx.moonS[i] : 1, al = fx ? fx.moonA[i] : 1;
-      if (m.visible && (sc <= 0.001 || al <= 0.001)) m.visible = false;
-      else if (m.visible) { m.scale.multiplyScalar(sc); moonMats[i].uniforms.uAlpha.value = al; moonMats[i].transparent = al < 0.999; moonMats[i].depthWrite = al >= 0.999; }
+      if (m.visible && (sc! <= 0.001 || al! <= 0.001)) m.visible = false;
+      else if (m.visible) { m.scale.multiplyScalar(sc!); moonMats[i]!.uniforms.uAlpha!.value = al; moonMats[i]!.transparent = al! < 0.999; moonMats[i]!.depthWrite = al! >= 0.999; }
     }
     if (!fx || !pf.moonsOn) { hideFx(); return; }
     for (let i = 0; i < flashes.length; i++) {
-      const f = flashes[i], o = i * 5, a = fx.flash[o + 4];
+      const f = flashes[i]!, o = i * 5, a = fx.flash[o + 4]!;
       f.visible = a > 0.003;
-      if (f.visible) { f.position.set(fx.flash[o], fx.flash[o + 1], pf.zp + fx.flash[o + 2]); f.scale.setScalar(fx.flash[o + 3]); (f.material as ShaderMaterial).uniforms.uOpacity.value = a; }
+      if (f.visible) { f.position.set(fx.flash[o]!, fx.flash[o + 1]!, pf.zp + fx.flash[o + 2]!); f.scale.setScalar(fx.flash[o + 3]!); (f.material as ShaderMaterial).uniforms.uOpacity!.value = a; }
     }
     for (const row of shardPool) for (const it of row) if (it) it.mesh.visible = false;
     for (let j = 0; j < fx.shardN; j++) {
-      const o = j * SHARD_STRIDE, mo = fx.shards[o] | 0, k = fx.shards[o + 1] | 0, a = fx.shards[o + 10];
+      const o = j * SHARD_STRIDE, mo = fx.shards[o]! | 0, k = fx.shards[o + 1]! | 0, a = fx.shards[o + 10]!;
       if (a <= 0.003) continue;
       const it = shardOf(mo, k);
-      const plan = shardPlan(MOON_SEEDS[mo], fx.counts[mo]);
+      const plan = shardPlan(MOON_SEEDS[mo]!, fx.counts[mo]!);
       if (!plan.geos[k]) continue;
       it.mesh.geometry = plan.geos[k];
-      it.mesh.position.set(fx.shards[o + 2], fx.shards[o + 3], pf.zp + fx.shards[o + 4]);
-      it.mesh.quaternion.set(fx.shards[o + 5], fx.shards[o + 6], fx.shards[o + 7], fx.shards[o + 8]);
-      it.mesh.scale.setScalar(fx.shards[o + 9]);
-      it.mat.uniforms.uAlpha.value = a;
+      it.mesh.position.set(fx.shards[o + 2]!, fx.shards[o + 3]!, pf.zp + fx.shards[o + 4]!);
+      it.mesh.quaternion.set(fx.shards[o + 5]!, fx.shards[o + 6]!, fx.shards[o + 7]!, fx.shards[o + 8]!);
+      it.mesh.scale.setScalar(fx.shards[o + 9]!);
+      it.mat.uniforms.uAlpha!.value = a;
       it.mesh.visible = true;
     }
     const nd = fx.dustN;
@@ -982,13 +992,13 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     if (nd > 0) {
       for (let j = 0; j < nd; j++) {
         const o = j * DUST_STRIDE;
-        dustPos[j * 3] = fx.dust[o]; dustPos[j * 3 + 1] = fx.dust[o + 1]; dustPos[j * 3 + 2] = pf.zp + fx.dust[o + 2]; dustA[j] = fx.dust[o + 3];
+        dustPos[j * 3] = fx.dust[o]!; dustPos[j * 3 + 1] = fx.dust[o + 1]!; dustPos[j * 3 + 2] = pf.zp + fx.dust[o + 2]!; dustA[j] = fx.dust[o + 3]!;
       }
       (dustGeo.getAttribute('position') as BufferAttribute).needsUpdate = true;
       (dustGeo.getAttribute('aA') as BufferAttribute).needsUpdate = true;
       dustGeo.setDrawRange(0, nd);
-      dustMat.uniforms.uDpr.value = renderer.getPixelRatio();
-      dustMat.uniforms.uCamD.value = pf.camD;
+      dustMat.uniforms.uDpr!.value = renderer.getPixelRatio();
+      dustMat.uniforms.uCamD!.value = pf.camD;
     }
   };
 
@@ -1051,7 +1061,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
   // On a close pass in front of the planet, with the steel side toward the eye, a pale bowed limb crosses the steel once (a sweep of under a second), at most
   // once a pass and with a long rest after. Never under a motion trace or with motion reduced. This only publishes where the limb is (uSmall.xy): the hull's
   // shader draws it.
-  const ECHO_MS = planetEcho.track[planetEcho.track.length - 1][0];
+  const ECHO_MS = planetEcho.track[planetEcho.track.length - 1]![0];
   let echoT0 = -1, echoNext = 0, echoSpent = false, echoSeen = 0, echoForce = false;
   const stepEcho = (rf: RocketFrame, pf: PlanetFrame | null, rz: number, camD: number, rollDeg: number) => {
     const t = rf.t * 1000, k = pf?.echo ?? 0;
@@ -1125,7 +1135,7 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     camera.updateMatrixWorld();
 
     if (pf) {
-      if ((pf.world ?? WORLDS[0]) !== world) setWorld(pf.world ?? WORLDS[0]);
+      if ((pf.world ?? WORLDS[0]) !== world) setWorld(pf.world ?? WORLDS[0]!);
       const az = (pf.light * Math.PI) / 180;
       U.uL.value.set(-Math.cos(az), 0.3, Math.sin(az)).normalize();
       const dz = ((pf.dayLight ?? pf.light) * Math.PI) / 180;
@@ -1133,8 +1143,8 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       U.uSteps.value = Math.max(2, Math.round(pf.steps));
       U.uTerm.value = pf.termOn ? 1 : 0;
       PU.uDayEdge.value = Math.min(1, Math.max(0, pf.dayEdge ?? 0));
-      const mu = moonMats[0].uniforms;
-      nightBack.value = pf.moonNight ? MOON_NIGHT.ink - moonNightInk(pf.moonNight, grey(mu.uMoon.value), grey(sphereMat.uniforms.uLit.value), grey(mu.uInk.value), pf.lift ?? 0) : 0;
+      const mu = moonMats[0]!.uniforms;
+      nightBack.value = pf.moonNight ? MOON_NIGHT.ink - moonNightInk(pf.moonNight, grey(mu.uMoon!.value), grey(sphereMat.uniforms.uLit!.value), grey(mu.uInk!.value), pf.lift ?? 0) : 0;
       U.uContrast.value = pf.ringContrast * (1 - 0.8 * (pf.pale ?? 0));   // in the pale morning the ring's bands are nearer one grey; they are clear by the first third
       planet.visible = true;
       planet.position.set(0, 0, pf.zp);
@@ -1146,55 +1156,56 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
       const open = (tau + ex) * (1 - (pf.tip ?? 0));
       ringPivot.rotation.set(open, 0, ez);
       body.rotation.set(pf.tiltOn ? open : 0, 0, pf.tiltOn ? ez : 0);
-      ringMat.uniforms.uTiltS.value = Math.sin(open);
+      ringMat.uniforms.uTiltS!.value = Math.sin(open);
       scene.updateMatrixWorld();
       tmpN.set(0, 0, 1).transformDirection(ring.matrixWorld);
-      (sphereMat.uniforms.uRingN.value as Vector3).copy(tmpN);
-      (sphereMat.uniforms.uCam.value as Vector3).set(0, 0, camD);
-      sphereMat.uniforms.uSpin.value = pf.spin;
-      sphereMat.uniforms.uZoneA.value = pf.zoneA;
-      sphereMat.uniforms.uZoneB.value = pf.zoneB;
-      sphereMat.uniforms.uShadow.value = pf.shadowOn ? pf.ringShade ?? 1 : 0;
-      sphereMat.uniforms.uShadowSoft.value = pf.shadowSoft ?? 0;
-      sphereMat.uniforms.uPale.value = pf.pale ?? 0;
-      sphereMat.uniforms.uSoft.value = pf.soft ?? 0;
-      sphereMat.uniforms.uLift.value = pf.lift ?? 0;
-      ringMat.uniforms.uShadow.value = pf.shadowOn ? 1 : 0;
-      sphereMat.uniforms.uLimb.value = pf.limbOn ? 1 : 0;
+      (sphereMat.uniforms.uRingN!.value as Vector3).copy(tmpN);
+      (sphereMat.uniforms.uCam!.value as Vector3).set(0, 0, camD);
+      sphereMat.uniforms.uSpin!.value = pf.spin;
+      sphereMat.uniforms.uZoneA!.value = pf.zoneA;
+      sphereMat.uniforms.uZoneB!.value = pf.zoneB;
+      sphereMat.uniforms.uShadow!.value = pf.shadowOn ? pf.ringShade ?? 1 : 0;
+      sphereMat.uniforms.uShadowSoft!.value = pf.shadowSoft ?? 0;
+      sphereMat.uniforms.uPoleTrue!.value = pf.poleTrue ? 1 : 0;
+      sphereMat.uniforms.uPale!.value = pf.pale ?? 0;
+      sphereMat.uniforms.uSoft!.value = pf.soft ?? 0;
+      sphereMat.uniforms.uLift!.value = pf.lift ?? 0;
+      ringMat.uniforms.uShadow!.value = pf.shadowOn ? 1 : 0;
+      sphereMat.uniforms.uLimb!.value = pf.limbOn ? 1 : 0;
       const edgeW = Math.max(EDGE_W_MIN, (EDGE_W * pf.Rw * camD) / Math.max(camD - pf.zp, 1));   // (the radius on screen: the swell is a dolly)
-      (sphereMat.uniforms.uEdge.value as Vector4).set(Math.min(1, Math.max(0, pf.line ?? 0)), edgeW * dpr, EDGE_FADE * dpr, cw * dpr);
-      (ringMat.uniforms.uOver.value as Vector4).set(0, 0, (camD - pf.zp) / pf.Rw, Math.min(1, Math.max(0, pf.ringSolid ?? 0)));
-      ringMat.uniforms.uGlint.value = pf.glintOn ? 1 : 0;
-      ringMat.uniforms.uGlintA.value = (pf.spin * 0.6) % (2 * Math.PI) - Math.PI;
+      (sphereMat.uniforms.uEdge!.value as Vector4).set(Math.min(1, Math.max(0, pf.line ?? 0)), edgeW * dpr, EDGE_FADE * dpr, cw * dpr);
+      (ringMat.uniforms.uOver!.value as Vector4).set(0, 0, (camD - pf.zp) / pf.Rw, Math.min(1, Math.max(0, pf.ringSolid ?? 0)));
+      ringMat.uniforms.uGlint!.value = pf.glintOn ? 1 : 0;
+      ringMat.uniforms.uGlintA!.value = (pf.spin * 0.6) % (2 * Math.PI) - Math.PI;
       // (the sweep goes the glint's way, from the near half's left end to where it passes out of the window)
-      (ringMat.uniforms.uSweep.value as Vector2).set(-Math.PI * (1 - 0.72 * smooth(pf.sweepAt ?? 0)), pf.glintOn ? pf.sweep ?? 0 : 0);
+      (ringMat.uniforms.uSweep!.value as Vector2).set(-Math.PI * (1 - 0.72 * smooth(pf.sweepAt ?? 0)), pf.glintOn ? pf.sweep ?? 0 : 0);
       lipOut.visible = lipIn.visible = pf.shadowOn && ring.visible;
-      (ringMat.uniforms.uWall.value as Vector4).set(tmpN.x, tmpN.y, tmpN.z, lipOut.visible ? LIP_H : 0);
+      (ringMat.uniforms.uWall!.value as Vector4).set(tmpN.x, tmpN.y, tmpN.z, lipOut.visible ? LIP_H : 0);
       lastPlanet.set(0, 0, pf.zp);
       for (let i = 0; i < moons.length; i++) {
-        const m = moons[i], s = pf.moons[i];
+        const m = moons[i]!, s = pf.moons[i];
         if (!pf.moonsOn || !s) { m.visible = false; continue; }
         m.visible = true;
         m.position.set(s.x, -s.y, pf.zp + s.z);
         m.scale.setScalar(s.r);
         m.rotation.set(pf.t * (0.35 + 0.2 * i), pf.t * (0.5 - 0.15 * i), 0.4 * i);
-        moonMats[i].uniforms.uPR.value = pf.Rw;
-        (moonMats[i].uniforms.uPC.value as Vector3).set(0, 0, pf.zp);
+        moonMats[i]!.uniforms.uPR!.value = pf.Rw;
+        (moonMats[i]!.uniforms.uPC!.value as Vector3).set(0, 0, pf.zp);
       }
       applyFx(pf);
       // and the paper under the ring for a moon behind it (a moon that is forming has as much as it is there)
-      const under = Math.min(1, Math.max(0, pf.ringOverMoon ?? 0)), uk = ringMat.uniforms.uUnderK.value as Vector2;
+      const under = Math.min(1, Math.max(0, pf.ringOverMoon ?? 0)), uk = ringMat.uniforms.uUnderK!.value as Vector2;
       for (let i = 0; i < moons.length; i++) {
-        const m = moons[i];
-        (ringMat.uniforms.uUnder.value as Vector4[])[i].set(m.position.x / pf.Rw, m.position.y / pf.Rw, (m.position.z - pf.zp) / pf.Rw, (m.scale.x * MOONS[i].reach) / pf.Rw);
-        uk.setComponent(i, m.visible ? under * moonMats[i].uniforms.uAlpha.value : 0);
+        const m = moons[i]!;
+        (ringMat.uniforms.uUnder!.value as Vector4[])[i]!.set(m.position.x / pf.Rw, m.position.y / pf.Rw, (m.position.z - pf.zp) / pf.Rw, (m.scale.x * MOONS[i]!.reach) / pf.Rw);
+        uk.setComponent(i, m.visible ? under * moonMats[i]!.uniforms.uAlpha!.value : 0);
       }
       // the moons' shadows: where each moon is and how big, for the planet's and the ring's shaders (a moon that is forming casts a smaller one)
       const ck = pf.moonCast ?? 0;
       CU.uCastK.value = ck * moonShadow.strength;
       for (let i = 0; i < moons.length; i++) {
-        const m = moons[i], c = CU.uMoonCast.value[i];
-        if (ck > 0 && m.visible) c.set(m.position.x / pf.Rw, m.position.y / pf.Rw, (m.position.z - pf.zp) / pf.Rw, (m.scale.x * moonMats[i].uniforms.uAlpha.value) / pf.Rw);
+        const m = moons[i]!, c = CU.uMoonCast.value[i]!;
+        if (ck > 0 && m.visible) c.set(m.position.x / pf.Rw, m.position.y / pf.Rw, (m.position.z - pf.zp) / pf.Rw, (m.scale.x * moonMats[i]!.uniforms.uAlpha!.value) / pf.Rw);
         else c.w = 0;
       }
     } else {
@@ -1373,8 +1384,8 @@ export function createSpace3D(host: HTMLElement, onLost: () => void): Space3D | 
     setPlanet(f) { planetF = f; dbg.planet = f; mark(); },
     prewarm(n) {
       for (let mo = 0; mo < MOON_SEEDS.length; mo++) {
-        const plan = shardPlan(MOON_SEEDS[mo], n);
-        for (let k = 0; k < plan.geos.length; k++) shardOf(mo, k).mesh.geometry = plan.geos[k];
+        const plan = shardPlan(MOON_SEEDS[mo]!, n);
+        for (let k = 0; k < plan.geos.length; k++) shardOf(mo, k).mesh.geometry = plan.geos[k]!;
       }
       warm();
     },
@@ -1432,7 +1443,7 @@ export function resolvePalette(): Partial<Palette> {
       cx.fillStyle = computed;
       cx.fillRect(0, 0, 1, 1);
       const d = cx.getImageData(0, 0, 1, 1).data;
-      out[k] = [d[0] / 255, d[1] / 255, d[2] / 255];
+      out[k] = [d[0]! / 255, d[1]! / 255, d[2]! / 255];
     }
   }
   probe.remove();

@@ -33,7 +33,7 @@ function tally(k: number): Mark {
 
 const BAND_TOP = [18, 15, 12, 20.5, 9.5, 16, 13, 19];
 const STREAKS: [number, number][] = [[9, 14], [14.8, 11], [7.4, 16], [16.5, 9.5], [11.8, 12.5], [13.2, 8], [8.3, 10], [15.8, 13]];
-export const MARKS: readonly Mark[] = Array.from({ length: WEAR_MAX }, (_, k) => [band(k, BAND_TOP[k]), streak(k, ...STREAKS[k]), tally(k)]).flat();
+export const MARKS: readonly Mark[] = Array.from({ length: WEAR_MAX }, (_, k) => [band(k, BAND_TOP[k]!), streak(k, ...STREAKS[k]!), tally(k)]).flat();
 
 /**
  * The count after the pad moved from `was` to `s`, with a clean booster due every `limit` catches (0: never marked). A catch adds one; the
@@ -108,7 +108,7 @@ export function shipScars(seed: number): Scar[] {
 }
 /** A mark's outline down its length, the same for both ships: [y, middle, half width] at the head (a hair), the shoulder, the widest and the foot. */
 export const scarRows = (m: Scar): [number, number, number][] =>
-  [[0, 0.15], [0.45 * m.waist, 0.7], [m.waist, 1], [1, 0.45]].map(([t, w]) => [m.top + (m.bottom - m.top) * t, m.x + m.lean * (t - 0.5), m.half * w]);
+  [[0, 0.15], [0.45 * m.waist, 0.7], [m.waist, 1], [1, 0.45]].map(([t, w]) => [m.top + (m.bottom - m.top) * t!, m.x + m.lean * (t! - 0.5), m.half * w!]);
 
 /**
  * The light on the ship's hull beyond its marks (assets/hull-light has the tables). One progression drives everything hot on a flight home: the glow on the
@@ -135,7 +135,7 @@ export type HullLight = {
 };
 export const createHullLight = (): HullLight => ({ gain: 1, spread: -1, cool: -1, t: -1, p: 0, from: 0, fore: 0, aft: 0, belly: 0, fins: 0, rim: 0, scar: -1, wear: 0, glint: 0, cloud: 0, cloudAt: NaN });
 /** The heat has gone and the mark is whole this long after the flip, ms. */
-export const COOLED = cooling[cooling.length - 1][0];
+export const COOLED = cooling[cooling.length - 1]![0];
 /** A ship that is home before it has cooled (a very short way down) cools this many times faster from there, so nothing hot stands on the pad for long. */
 const COOL_HOME = 5;
 /** The glow keeps something of itself through a slow fall (a low flight home hardly gets up to speed): the heat's share of full, of which this much is always there. */
@@ -173,7 +173,7 @@ export function heatStep(h: HullLight, flop: boolean, plasma: number, scorch: nu
  */
 export type Sun = { peak: number; ms: number; held: number; low: number; back: boolean; dim: number; fin: number; steel: number; glass: number; tiles: number };
 export const createSun = (): Sun => ({ peak: 0, ms: -1, held: 0, low: 0, back: false, dim: 0, fin: 0, steel: 0, glass: 0, tiles: 0 });
-const SUN_END = sun[sun.length - 1][0];
+const SUN_END = sun[sun.length - 1]![0];
 /** The shade must climb this far above its lowest since the way out began to count as going back in. */
 const SUN_BACK = 0.08;
 /** One frame of it: `raw` is the shade where the ship is (0 to 1), `dt` ms; `staged` false keeps the plain dimming (reduced motion, or tuned off). */

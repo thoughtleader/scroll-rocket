@@ -11,10 +11,11 @@ import { DEFAULTS, type Tuned, readTune } from '../src/core/tune';
  * A flight home from `up` px above the arms, set up as the flight's own beginLand does, and stepped to the touchdown. Each row is one physics step
  * of the last stage (upright, down into the arms): seconds since that stage began, the fall's speed, the engine's thrust and the height left.
  * With `then`, the same ship flies home a second time from that height, as after a go-around: its rows follow the first landing's.
+ * `way` is every step of the way home, both stages: the fall's speed, the speed over both axes, the nose's rate and how far it is off the pad.
  */
-function land(up: number, { quick = false, burnDrop = DEFAULTS.burnDrop, burnEven = DEFAULTS.burnEven, thrust = 0, then = 0 } = {}) {
-  const ship = createShip(), world = createWorld(900, 1440, 4000), time = { clock: 10000 };
-  world.tune.burnDrop = burnDrop; world.tune.burnEven = burnEven;
+function land(up: number, { quick = false, burnDrop = DEFAULTS.burnDrop, burnEven = DEFAULTS.burnEven, thrust = 0, then = 0, fallGather = DEFAULTS.fallGather, flipTurn = DEFAULTS.flipTurn, vh = 900, clock = 10000 } = {}) {
+  const ship = createShip(), world = createWorld(vh, 1440, 4000), time = { clock };
+  world.tune.burnDrop = burnDrop; world.tune.burnEven = burnEven; world.tune.fallGather = fallGather; world.tune.flipTurn = flipTurn;
   world.dims.pad = { x: 1408, y: 790, g: 20, ok: true };
   const sky = { on: false, left: 1440, y: 100, moonN: 0, stow: { busy: false, req: false } } as unknown as Parameters<typeof createGeometry>[0]['sky'];
   const geo = createGeometry({ ship, world, sky, booster: () => true, stacked: () => false });
@@ -23,6 +24,7 @@ function land(up: number, { quick = false, burnDrop = DEFAULTS.burnDrop, burnEve
   const phys = createPhysics({ ship, world, mind: createMind(), sky, geo, time, now: () => time.clock, seq, burst: () => {} });
   const landY = geo.landY();
   const rows: { s: number; v: number; thrust: number; above: number }[] = [];
+  const way: { s: number; stage: string; vy: number; v: number; rate: number; off: number }[] = [];
   let sec = 0;
   const stage = () => ship.stage as string;
   for (const from of then ? [up, then] : [up]) {
@@ -38,11 +40,12 @@ function land(up: number, { quick = false, burnDrop = DEFAULTS.burnDrop, burnEve
     let flipAt = -1;
     for (const till = sec + 20; stage() !== 'bounce' && sec < till;) {
       time.clock += 1000 / 240; sec += 1 / 240; phys.stepLand(1 / 240);
+      way.push({ s: sec, stage: stage(), vy: ship.vy, v: Math.hypot(ship.vx, ship.vy), rate: ship.angV, off: ship.x - world.dims.pad.x });
       if (stage() === 'flip') { if (flipAt < 0) flipAt = sec; rows.push({ s: sec - flipAt, v: ship.vy, thrust: ship.Tact, above: landY - ship.y }); }
     }
   }
   const lit = rows.findIndex((r) => r.thrust > 0);
-  return { rows, lit, fall: ship.vTerm, sec, sent, down: stage() === 'bounce' };
+  return { rows, way, lit, fall: ship.vTerm, sec, sent, down: stage() === 'bounce' };
 }
 
 describe('the ship’s landing burn', () => {
@@ -92,11 +95,13 @@ describe('the ship’s landing burn', () => {
     expect(plain.sec).toBeGreaterThan(shipped.sec + 0.3);
   });
 
+  /** The fall that keeps one speed and the turn upright with no top rate: what the burn's own numbers below were taken on. */
+  const ONE_SPEED = { fallGather: 0, flipTurn: 0 };
   /** How long after the light the fall still goes at the speed it lit at, s: the steps on which the speed did not change at all. */
   const held = ({ rows, lit }: ReturnType<typeof land>) => { let n = 0; while (lit + n + 1 < rows.length && rows[lit + n + 1].v === rows[lit].v) n++; return n / 240; };
 
   it('brakes from the light: tuned to 0.7 the hold at the speed it lit at is cut by more than half, and as shipped (1) only the engine’s spool-up is left of it', () => {
-    const was = land(560, { burnEven: 0 }), mid = land(560, { burnEven: 0.7 }), even = land(560);
+    const was = land(560, { ...ONE_SPEED, burnEven: 0 }), mid = land(560, { ...ONE_SPEED, burnEven: 0.7 }), even = land(560, ONE_SPEED);
     // (the engine takes about a tenth of a second to carry the ship's weight: until then the air still does, at any setting)
     expect(held(was)).toBeGreaterThan(1.1);
     expect(held(mid)).toBeLessThan(0.6); expect(held(mid)).toBeLessThan(0.5 * held(was));
@@ -115,7 +120,7 @@ describe('the ship’s landing burn', () => {
   });
 
   it('tuned to 0 the burn is the one it was: the same steps to the same touch', () => {
-    const { rows, lit } = land(560, { burnEven: 0 });
+    const { rows, lit } = land(560, { ...ONE_SPEED, burnEven: 0 });
     expect([rows.length, lit]).toEqual([707, 72]);
     expect(rows[lit].v).toBeCloseTo(102.53773895512934, 9);
     expect(rows[rows.length - 2].v).toBeCloseTo(17.280342520492887, 9);
@@ -135,9 +140,11 @@ describe('the ship’s landing burn', () => {
   });
 
   it('fixes the rate once a landing: a second landing by the same ship, after a go-around, takes its own', () => {
-    const high = land(560), low = land(180, { burnEven: 0 }), both = land(560, { then: 180 });
+    const high = land(560), both = land(560, { then: 180 });
+    // on the second landing's own clock: the sway the fall is drawn with runs on the frame's time, and the nose takes it on into the turn upright
+    const low = land(180, { burnEven: 0, clock: 10000 + high.sec * 1000 });
     expect(both.rows.length).toBe(high.rows.length + low.rows.length);
-    expect(both.rows.slice(high.rows.length).every((r, k) => r.v === low.rows[k].v)).toBe(true);
+    both.rows.slice(high.rows.length).forEach((r, k) => expect(r.v).toBeCloseTo(low.rows[k].v, 6));
   });
 
   it('reads both falls from the tune: clamped, and the booster’s path is told its own', () => {
@@ -150,5 +157,33 @@ describe('the ship’s landing burn', () => {
     expect(world.tune.burnEven).toBe(1);
     expect(fallLook.gather).toBe(0);
     fallLook.gather = was;
+  });
+});
+
+describe('the way home gathers speed', () => {
+  it.each([330, 460, 560, 700])('from %s px up: the fall only gains once under way, is no faster at its top, turns over gently, touches as softly and takes no longer', (up) => {
+    const now = land(up), was = land(up, { fallGather: 0, flipTurn: 0 });
+    expect(now.down).toBe(true);
+    const flop = now.way.filter((r) => r.stage === 'flop'), flip = now.way.filter((r) => r.stage === 'flip');
+    for (let k = 1; k < flop.length; k++) if (flop[k].s > 1) expect(flop[k].vy - flop[k - 1].vy, `${flop[k].s.toFixed(3)} s`).toBeGreaterThan(-1e-9);
+    const top = (f: ReturnType<typeof land>) => Math.max(...f.way.map((r) => r.v));
+    expect(top(now)).toBeLessThanOrEqual(top(was) + 1); // (the drop into the burn's light peaks where it did, to within a px/s)
+    const touch = now.rows[now.rows.length - 2].v;
+    expect(touch).toBeGreaterThan(12); expect(touch).toBeLessThan(18);
+    expect(Math.abs(flip[flip.length - 1].off)).toBeLessThan(0.05);
+    expect(Math.max(...flip.map((r) => Math.abs(r.rate)))).toBeLessThanOrEqual(DEFAULTS.flipTurn + 1e-6);
+    expect(now.sec).toBeLessThanOrEqual(was.sec + 0.1);
+    // (the change is there: the fall goes faster at its end than the one speed it had)
+    if (up >= 560) expect(flop[flop.length - 1].vy).toBeGreaterThan(1.2 * was.fall);
+  });
+
+  it('without the turn\'s top rate the nose swung faster over the pad, and a very fast fall is still stopped by the burn', () => {
+    const rate = (f: ReturnType<typeof land>) => Math.max(...f.way.filter((r) => r.stage === 'flip').map((r) => Math.abs(r.rate)));
+    expect(rate(land(560, { flipTurn: 0 }))).toBeGreaterThan(220);
+    for (const [up, vh] of [[1300, 1440], [2000, 2160]]) {
+      const f = land(up, { vh });
+      expect(f.down, `${up}`).toBe(true);
+      expect(f.rows[f.rows.length - 2].v, `${up}`).toBeLessThan(20);
+    }
   });
 });

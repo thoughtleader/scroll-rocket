@@ -113,6 +113,8 @@ export type Orbit = Lie & {
   capped: boolean;
   /** What its swing into a new lie moved it by in the last step, px/s: a move its velocities do not have. */
   ux: number; uy: number;
+  /** Written by the flight (--rocket-go-aim): the share of its pull that the orbit's middle goes after its planet with (1: all of it). */
+  pullK: number;
 };
 /** Nobody touching the page sends it home after a while; round a planet it stays this many times as long, or it would never see its orbit over the poles. */
 export const ORBIT_STAYS = 2.5;
@@ -120,7 +122,7 @@ export const ORBIT_STAYS = 2.5;
 export const ORBIT_LAP = LAP;
 
 export const createOrbit = (): Orbit => ({
-  on: false, th: JOIN, pass: 0, ...FIRST, want: { ...FIRST }, v: { far: 0, inc: 0, ax: 0 }, cx: 0, cy: 0, cvx: 0, cvy: 0, burn: 0, next: 3, thrust: 0, z: 0, vz: 0, age: 0,
+  on: false, th: JOIN, pass: 0, ...FIRST, want: { ...FIRST }, v: { far: 0, inc: 0, ax: 0 }, cx: 0, cy: 0, cvx: 0, cvy: 0, burn: 0, next: 3, thrust: 0, pullK: 1, z: 0, vz: 0, age: 0,
   pace: 1, came: 1, flip: 0, tail: 0, dir: 0, beat: 0, hurry: false, hf: 1, held: 0, tug: 0, quick: 1, lag: 0, cue: 0,
   hx: 0, hy: Number.POSITIVE_INFINITY, sx: 0, sy: 0, room: Number.POSITIVE_INFINITY, asked: 0,
   turn: 0, turnT: 0, lead: 0, bank: 0, jets: 0, by: 0, free: true, vw: Number.POSITIVE_INFINITY, vh: Number.POSITIVE_INFINITY, turnK: 1, close: 0, hold: false,
@@ -195,7 +197,7 @@ export function orbitRejoin(o: Orbit, ship: { x: number; y: number; vx: number; 
   if (rest) o.v = { far: 0, inc: 0, ax: 0 };
   // (a turn up over the poles it was called home out of is let go of, as the call lets go of it)
   Object.assign(o, {
-    on: true, pass: Math.max(o.pass, 2), cue: 2, waited: 0, pace: 1, came: 1, flip: 0, tail: 0, beat: 0, burn: 0, thrust: 0, age: 0, hurry: false, hf: 1, held: 0, tug: 0, quick: 1,
+    on: true, pass: Math.max(o.pass, 2), cue: 2, waited: 0, pace: 1, came: 1, flip: 0, tail: 0, beat: 0, burn: 0, thrust: 0, pullK: 1, age: 0, hurry: false, hf: 1, held: 0, tug: 0, quick: 1,
     asked: 0, ux: 0, uy: 0, room: Number.POSITIVE_INFINITY, turn: o.turn === 2 ? 3 : o.turn === 1 ? 0 : o.turn, dir: heading(ship.vx, ship.vy),
   });
   o.next = Math.max(o.next, o.pass + 1);
@@ -253,7 +255,7 @@ export function orbitMove(o: Orbit, h: number, x: number, y: number, r: number, 
   // (held to a top speed that is seen, --rocket-seen-cap: what the swing into a new lie adds to the move is taken off what it may fly after the planet at)
   const chase = o.capped ? top - Math.hypot(o.ux, o.uy) : top;
   const ex = x - o.cx, ey = y - o.cy, d = Math.hypot(ex, ey), go = Math.min(chase, 3 * d, Math.sqrt(1.3 * PULL * d)) / Math.max(d, 1e-6);
-  const dx = ex * go - o.cvx, dy = ey * go - o.cvy, dv = Math.hypot(dx, dy), k = dv > PULL * h ? (PULL * h) / dv : 1, sped = Math.hypot(o.cvx, o.cvy);
+  const dx = ex * go - o.cvx, dy = ey * go - o.cvy, dv = Math.hypot(dx, dy), pull = PULL * o.pullK * h, k = dv > pull ? pull / dv : 1, sped = Math.hypot(o.cvx, o.cvy);
   o.cvx += dx * k; o.cvy += dy * k; o.cx += o.cvx * h; o.cy += o.cvy * h;
   const chasing = Math.hypot(o.cvx, o.cvy) > sped + 0.3 * PULL * h ? 1 : 0;
   // an orbit left far behind by its planet (the page jumped) flies after it, and the ship goes round again as it comes up to it
@@ -376,9 +378,10 @@ export const turnWaits = (opens: Opens | null, asked: boolean, can: boolean) => 
  * How long in its slow orbit before the satellites are due, ms: the short wait on a flight that opens with them, or the turn would wait for them through a
  * flight that ends before they come; far longer on one that opens with the turn (they are for whoever stays on after it). `flight`: which flight of the visit
  * it is, from 1. The first keeps the short wait whatever it opens with.
+ * `first` (--rocket-sats-first): on a flight that opens with its satellites they come sooner still, ahead of the ship's own gear (GEAR_WAIT_AFTER).
  */
-export const SATS_WAIT = 40000, SATS_WAIT_LATER = 90000;
-export const satsWait = (opens: Opens | null, flight: number) => (opens === 'sats' || flight <= 1 ? SATS_WAIT : SATS_WAIT_LATER);
+export const SATS_WAIT = 40000, SATS_WAIT_LATER = 90000, SATS_WAIT_FIRST = 20000;
+export const satsWait = (opens: Opens | null, flight: number, first = false) => (first && opens === 'sats' ? SATS_WAIT_FIRST : opens === 'sats' || flight <= 1 ? SATS_WAIT : SATS_WAIT_LATER);
 /**
  * What the first flight of a page load opens with (--rocket-opens, `by`), told from what the page has anyway and nothing kept from one load to the next:
  * 0, the satellites on every load, as it was; 1, by the calendar day (`day`: a whole number that goes up by one each day, the reader's own days): the
@@ -394,15 +397,18 @@ export const firstOpens = (by: number, day: number, page: number, draw = 0): Ope
  * and the gear's longest turn is some 27 s), or the hatch would come late on a flight nobody keeps up, and might not come before it is called home.
  */
 export const GEAR_WAIT = 2.4, GEAR_WAIT_MOST = 12, GEAR_WAIT_SATS = 8;
+/** Under --rocket-sats-first the gear of a flight that opens with its satellites waits until they are out, s. Chance has no part in it: the same on every such flight. */
+export const GEAR_WAIT_AFTER = 45;
 /**
  * What a flight is dealt at its liftoff: which of the two it opens with, and how long its own gear waits before it first comes out, so that the same seconds
  * do not come round on every flight. `last`, `forced`: as for orbitOpens; `first`: what the first flight of the page load opens with (firstOpens). `jitter`
  * (--rocket-wait-jitter, 0 to 1): how far the wait may go from GEAR_WAIT toward the longest (0: it is GEAR_WAIT on every flight, as it was), and `u`: the
- * flight's draw, 0 to 1. The satellites' own waits (SATS_WAIT, SATS_WAIT_LATER) and the quiet stretch are not drawn: they stand as they are.
+ * flight's draw, 0 to 1. The satellites' own waits (satsWait) and the quiet stretch are not drawn: they stand as they are. `satsFirst`
+ * (--rocket-sats-first): a flight that opens with its satellites puts its gear after them instead, at GEAR_WAIT_AFTER.
  */
-export const flightDeal = (last: Opens | null, forced: Opens | null, first: Opens, jitter: number, u: number) => {
+export const flightDeal = (last: Opens | null, forced: Opens | null, first: Opens, jitter: number, u: number, satsFirst = false) => {
   const opens = forced ?? (last === null ? first : orbitOpens(last));
-  return { opens, gear: lerp(GEAR_WAIT, opens === 'sats' ? GEAR_WAIT_SATS : GEAR_WAIT_MOST, clamp(jitter, 0, 1) * clamp(u, 0, 1)) };
+  return { opens, gear: satsFirst && opens === 'sats' ? GEAR_WAIT_AFTER : lerp(GEAR_WAIT, opens === 'sats' ? GEAR_WAIT_SATS : GEAR_WAIT_MOST, clamp(jitter, 0, 1) * clamp(u, 0, 1)) };
 };
 /**
  * The wait a flight was dealt for its first gear, s (0: none was dealt, and the gear's own dwell stands). flight/sats writes it at each liftoff; the gear

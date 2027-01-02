@@ -12,13 +12,13 @@ export const dayKeys = [
 export function dayValue(progress: number, column: 1 | 2): number {
   if (progress <= 0) return dayKeys[0][column]
   for (let i = 1; i < dayKeys.length; i++) {
-    const a = dayKeys[i - 1], b = dayKeys[i]
+    const a = dayKeys[i - 1]!, b = dayKeys[i]!
     if (progress > b[0]) continue
     const w = b[0] - a[0], t = (progress - a[0]) / w
     return a[column] + (b[column] - a[column]) * t * t * (3 - 2 * t)
-      + w * t * (1 - t) * ((1 - t) * a[column + 2] - t * b[column + 2])
+      + w * t * (1 - t) * ((1 - t) * a[column + 2]! - t * b[column + 2]!)
   }
-  return dayKeys[dayKeys.length - 1][column]
+  return dayKeys[dayKeys.length - 1]![column]
 }
 
 // The existing unit uL = normalize(-cos(az), 0.3, sin(az)).

@@ -32,7 +32,7 @@ import {
 import { scrollTarget } from './ScrollTarget';
 import { guardContext } from './glContextGuard';
 import { webglAvailable } from './webglProbe';
-import { quietTicker } from './flight/atmos';
+import { quietTicker } from './core/ticker';
 import { askAgain, handed, shipFrames } from './core/frames';
 import { extrasOn } from './core/extras';
 import { lull, lullClear } from './core/arc';
@@ -56,10 +56,10 @@ const N = LAYERS.reduce((s, l) => s + l.n, 0);
 /** The meteor's dots come after the stars in the same buffers (so it is the same draw); they stay at no opacity until it runs. */
 const NP = N + farMeteor.count;
 /** The stars the ship may pass in front of: the indices of the star pass's layer. */
-const PASS_0 = LAYERS.slice(0, starPass.layer).reduce((s, l) => s + l.n, 0), PASS_1 = PASS_0 + LAYERS[starPass.layer].n;
+const PASS_0 = LAYERS.slice(0, starPass.layer).reduce((s, l) => s + l.n, 0), PASS_1 = PASS_0 + LAYERS[starPass.layer]!.n;
 /** The ship's speed across the window is smoothed over this long (s), and so runs this far behind. */
 const V_LAG = 0.15;
-const PASS_MS = starPass.track[starPass.track.length - 1][0], METEOR_MS = farMeteor.track[farMeteor.track.length - 1][0];
+const PASS_MS = starPass.track[starPass.track.length - 1]![0], METEOR_MS = farMeteor.track[farMeteor.track.length - 1]![0];
 /** The meteor: each dot's share of the streak's opacity (the dots overlap, so one alone is fainter than the line), how much fainter the tail's end is, and how far from the planet's centre it may start (planet radii: past the outer moon). */
 const METEOR_DOT = 0.6, METEOR_TAPER = 0.85, METEOR_FROM = 2.4, METEOR_TO = 3.8;
 /** Of the stars (not the dust): the share that are mid dots, and the share that are standing 4-point sparkles (the rest are specks that can flare when they twinkle). */
@@ -110,7 +110,7 @@ function vnoise(x: number, y: number) {
  */
 const NOISE = new Float64Array(3);
 function noise() {
-  const x = NOISE[0], y = NOISE[1];
+  const x = NOISE[0]!, y = NOISE[1]!;
   const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
   const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
   const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
@@ -163,7 +163,7 @@ function resolveColors(): { ink: RGB; muted: RGB; accent: RGB } {
       cx.fillStyle = getComputedStyle(probe).color;
       cx.fillRect(0, 0, 1, 1);
       const d = cx.getImageData(0, 0, 1, 1).data;
-      out[k] = [d[0] / 255, d[1] / 255, d[2] / 255];
+      out[k] = [d[0]! / 255, d[1]! / 255, d[2]! / 255];
     }
   }
   probe.remove();
@@ -184,7 +184,7 @@ export function createStarColours(count: number, of: (i: number) => RGB) {
   const step = (now: number) => {
     if (!easing) return;
     const k = over > 0 ? clamp((now - t0) / over, 0, 1) : 1, e = smooth(0, 1, k);
-    if (k >= 1) { drawn.set(to); easing = false; } else for (let i = 0; i < drawn.length; i++) drawn[i] = from[i] + (to[i] - from[i]) * e;
+    if (k >= 1) { drawn.set(to); easing = false; } else for (let i = 0; i < drawn.length; i++) drawn[i] = from[i]! + (to[i]! - from[i]!) * e;
     attr.needsUpdate = true;
   };
   return {
@@ -205,8 +205,8 @@ export const ahead = (p: number, v: number, a: number, s: number, lag = 0) => p 
 export function nearestStar(from: number, to: number, x: ArrayLike<number>, y: ArrayLike<number>, alpha: ArrayLike<number>, floor: number, tx: number, ty: number, miss: number) {
   let best = -1, bd = miss;
   for (let i = from; i < to; i++) {
-    if (alpha[i] <= floor) continue;
-    const dx = x[i] - tx, dy = y[i] - ty, d = Math.sqrt(dx * dx + dy * dy);
+    if (alpha[i]! <= floor) continue;
+    const dx = x[i]! - tx, dy = y[i]! - ty, d = Math.sqrt(dx * dx + dy * dy);
     if (d <= bd) { bd = d; best = i; }
   }
   return best;
@@ -223,7 +223,7 @@ export function meteorDot(ms: number, i: number, out: { x: number; y: number; si
 type Box = { x0: number; y0: number; x1: number; y1: number; pad: number };
 /** Two walks of the page saw the same boxes, give or take the rounding of a scrolled page: the mask made from them stands. */
 export const sameBoxes = (a: Box[], b: Box[]) =>
-  a.length === b.length && a.every((p, i) => Math.abs(p.x0 - b[i].x0) < 0.5 && Math.abs(p.y0 - b[i].y0) < 0.5 && Math.abs(p.x1 - b[i].x1) < 0.5 && Math.abs(p.y1 - b[i].y1) < 0.5 && p.pad === b[i].pad);
+  a.length === b.length && a.every((p, i) => Math.abs(p.x0 - b[i]!.x0) < 0.5 && Math.abs(p.y0 - b[i]!.y0) < 0.5 && Math.abs(p.x1 - b[i]!.x1) < 0.5 && Math.abs(p.y1 - b[i]!.y1) < 0.5 && p.pad === b[i]!.pad);
 
 export function mountStarfield(ignore?: string): Starfield | null {
   if (typeof window === 'undefined') return null;
@@ -258,7 +258,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
     // Where they go: a Poisson-disc scatter (no two closer than a radius) whose radius and acceptance follow gentle two-octave noise, so the field has soft clumps (small
     // radius, accepted often) and voids (large radius, accepted rarely) instead of an even sprinkle. Built in a nominal strip, then taken as fractions.
     const NOM_W = 560 + 2 * WRAP_M, NOM_H = 1000 + 2 * WRAP_M;
-    const dens = (x: number, y: number, seed: number) => 0.62 * vnoise(x / 230 + seed * 5.3, y / 230 + seed * 2.1) + 0.38 * vnoise(x / 95 + seed * 1.7, y / 95 - seed * 3.9);
+    const dens = (x: number, y: number, seed: number) => 0.62 * vnoise(x / 230 + seed * 5.3, y / 230 + seed * 2.1)! + 0.38 * vnoise(x / 95 + seed * 1.7, y / 95 - seed * 3.9)!;
     let i = 0;
     LAYERS.forEach((L, li) => {
       const xs: number[] = [], ys: number[] = [];
@@ -271,18 +271,18 @@ export function mountStarfield(ignore?: string): Starfield | null {
         if (rnd() > 0.12 + 0.88 * Math.pow(q, 1.4) * 1.5) continue;    // voids take few stars
         const r = d0 * relax * (1.5 - 0.95 * q);        // clumps pack tighter
         let ok = true;
-        for (let k = 0; k < xs.length; k++) { if (Math.hypot(xs[k] - x, ys[k] - y) < r) { ok = false; break; } }
+        for (let k = 0; k < xs.length; k++) { if (Math.hypot(xs[k]! - x, ys[k]! - y) < r) { ok = false; break; } }
         if (ok) { xs.push(x); ys.push(y); }
       }
       while (xs.length < L.n) { xs.push(rnd() * NOM_W); ys.push(rnd() * NOM_H); }   // packing ran out: top up uniformly
       for (let k = 0; k < L.n; k++, i++) {
-        layerOf[i] = li; ux[i] = xs[k] / NOM_W; uy[i] = ys[k] / NOM_H; rank[i] = rnd();
-        base[i] = L.alpha[0] + (L.alpha[1] - L.alpha[0]) * rnd();
+        layerOf[i] = li; ux[i] = xs[k]! / NOM_W; uy[i] = ys[k]! / NOM_H; rank[i] = rnd();
+        base[i] = L.alpha[0]! + (L.alpha[1]! - L.alpha[0]!) * rnd();
         const kind = L.dust ? 0 : rnd();                 // < SPARKLE_SHARE a sparkle, then the mid dots, the rest specks
         const isSp = !L.dust && kind < SPARKLE_SHARE, isMid = !L.dust && !isSp && kind < SPARKLE_SHARE + MID_SHARE;
         sparkle[i] = isSp ? 1 : 0;
-        size[i] = isSp ? SPARKLE_SIZE[0] + (SPARKLE_SIZE[1] - SPARKLE_SIZE[0]) * rnd() * (0.6 + 0.2 * li)
-          : isMid ? L.mid[0] + (L.mid[1] - L.mid[0]) * rnd() : L.speck[0] + (L.speck[1] - L.speck[0]) * rnd();
+        size[i] = isSp ? SPARKLE_SIZE[0]! + (SPARKLE_SIZE[1]! - SPARKLE_SIZE[0]!) * rnd() * (0.6 + 0.2 * li)
+          : isMid ? L.mid[0]! + (L.mid[1]! - L.mid[0]!) * rnd() : L.speck[0]! + (L.speck[1]! - L.speck[0]!) * rnd();
         const c = rnd();
         tint[i] = c < 0.46 ? 0 : c < 0.86 ? 1 : 2;
         wob[i] = rnd() * 6.283;
@@ -331,7 +331,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
   const tw = Array.from({ length: SLOTS_MAX }, () => ({ i: -1, t0: 0, dur: 2, wait: Math.random() * 2 }));
   /** Each star's pulse this frame (0: not twinkling), and the star each slot pulsed last frame (-1: none). Made once: the frame makes nothing. */
   const pulse = new Float64Array(N), pulsed = new Int32Array(SLOTS_MAX).fill(-1);
-  const twinkling = (c: number) => { for (let s = 0; s < SLOTS_MAX; s++) if (tw[s].i === c) return true; return false; };
+  const twinkling = (c: number) => { for (let s = 0; s < SLOTS_MAX; s++) if (tw[s]!.i === c) return true; return false; };
   const tr = rng(777);
   const frameMs: number[] = [];
   let lastScroll = -1, maskDirty = true;
@@ -409,8 +409,8 @@ export function mountStarfield(ignore?: string): Starfield | null {
     }
     // blur: separable [1 2 1]/4, BLUR passes
     for (let pass = 0; pass < BLUR; pass++) {
-      for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const i = y * gw + x; tmpM[i] = (mask[i] * 2 + (x > 0 ? mask[i - 1] : mask[i]) + (x < gw - 1 ? mask[i + 1] : mask[i])) / 4; }
-      for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const i = y * gw + x; mask[i] = (tmpM[i] * 2 + (y > 0 ? tmpM[i - gw] : tmpM[i]) + (y < gh - 1 ? tmpM[i + gw] : tmpM[i])) / 4; }
+      for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const i = y * gw + x; tmpM[i] = (mask[i]! * 2 + (x > 0 ? mask[i - 1]! : mask[i]!) + (x < gw - 1 ? mask[i + 1]! : mask[i]!)) / 4; }
+      for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const i = y * gw + x; mask[i] = (tmpM[i]! * 2 + (y > 0 ? tmpM[i - gw]! : tmpM[i]!) + (y < gh - 1 ? tmpM[i + gw]! : tmpM[i]!)) / 4; }
     }
     maskDirty = false;
   };
@@ -418,7 +418,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
   const maskAt = (x: number, y: number) => {
     const fx = x / CELL - 0.5, fy = y / CELL - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
     const g = (cx: number, cy: number) => (cx < 0 || cy < 0 || cx >= gw || cy >= gh ? 0 : mask[cy * gw + cx]);
-    return (g(x0, y0) * (1 - tx) + g(x0 + 1, y0) * tx) * (1 - ty) + (g(x0, y0 + 1) * (1 - tx) + g(x0 + 1, y0 + 1) * tx) * ty;
+    return (g(x0, y0)! * (1 - tx) + g(x0 + 1, y0)! * tx) * (1 - ty) + (g(x0, y0 + 1)! * (1 - tx) + g(x0 + 1, y0 + 1)! * tx) * ty;
   };
 
   /* ---- sizing ---- */
@@ -433,10 +433,10 @@ export function mountStarfield(ignore?: string): Starfield | null {
       gw = Math.ceil(W / CELL) + 1; gh = Math.ceil(H / CELL) + 1;
       mask = new Float32Array(gw * gh); tmpM = new Float32Array(gw * gh);
       // home positions: x over the strip plus its wrap margins, y over the window plus the margins
-      for (let i = 0; i < N; i++) { sx[i] = -WRAP_M + ux[i] * (W + 2 * WRAP_M); sy[i] = -WRAP_M + uy[i] * (H + 2 * WRAP_M); }
+      for (let i = 0; i < N; i++) { sx[i] = -WRAP_M + ux[i]! * (W + 2 * WRAP_M); sy[i] = -WRAP_M + uy[i]! * (H + 2 * WRAP_M); }
       maskDirty = true;
     }
-    pmat.uniforms.uPx.value = dpr;
+    pmat.uniforms.uPx!.value = dpr;
     idle(() => collect());
   };
 
@@ -529,22 +529,22 @@ export function mountStarfield(ignore?: string): Starfield | null {
     const rate = cfg.twinkle;
     const nSlots = Math.min(SLOTS_MAX, Math.round(SLOTS * rate));
     for (let s = 0; s < SLOTS_MAX; s++) {
-      const sl = tw[s];
+      const sl = tw[s]!;
       if (s >= nSlots) { if (sl.i >= 0 && nowTw - sl.t0 >= sl.dur) sl.i = -1; continue; }
-      if (sl.i >= 0 && nowTw - sl.t0 >= sl.dur) { sl.i = -1; sl.wait = nowTw + REST[0] + (REST[1] - REST[0]) * tr() / Math.max(0.3, Math.min(rate, 2)); }
+      if (sl.i >= 0 && nowTw - sl.t0 >= sl.dur) { sl.i = -1; sl.wait = nowTw + REST[0]! + (REST[1]! - REST[0]!) * tr() / Math.max(0.3, Math.min(rate, 2)); }
       if (sl.i < 0 && nowTw >= sl.wait) {
         for (let tries = 0; tries < 24; tries++) {
           const c = Math.floor(tr() * N);
-          if (alphaA[c] > 0.22 && c !== passI && !twinkling(c)) { sl.i = c; sl.t0 = nowTw; sl.dur = PULSE[0] + (PULSE[1] - PULSE[0]) * tr(); break; }
+          if (alphaA[c]! > 0.22 && c !== passI && !twinkling(c)) { sl.i = c; sl.t0 = nowTw; sl.dur = PULSE[0]! + (PULSE[1]! - PULSE[0]!) * tr(); break; }
         }
         if (sl.i < 0) sl.wait = nowTw + 0.25;
       }
     }
     // clear any slot whose clock ran backwards (a pinned clock)
     // (and each twinkling star's pulse, 0 to 1 and back, where the loop below finds it by the star's number: last frame's are wiped first)
-    for (let s = 0; s < SLOTS_MAX; s++) if (pulsed[s] >= 0) pulse[pulsed[s]] = 0;
+    for (let s = 0; s < SLOTS_MAX; s++) if (pulsed[s]! >= 0) pulse[pulsed[s]!] = 0;
     for (let s = 0; s < SLOTS_MAX; s++) {
-      const sl = tw[s];
+      const sl = tw[s]!;
       if (sl.i >= 0 && nowTw < sl.t0) sl.i = -1;
       pulsed[s] = sl.i;
       if (sl.i >= 0) { const u = clamp01((nowTw - sl.t0) / sl.dur); const sn = Math.sin(Math.PI * u); pulse[sl.i] = sn * sn; }
@@ -552,21 +552,21 @@ export function mountStarfield(ignore?: string): Starfield | null {
 
     const starA = starAlphaTmp;
     for (let i = 0; i < N; i++) {
-      const L = LAYERS[layerOf[i]];
+      const L = LAYERS[layerOf[i]!]!;
       const dr = t;
       // wrap: the layer's own drift and its scroll parallax, then the wobble
-      let px = mod(sx[i] + WRAP_M - L.drift * 0.5 * dr, domW) - WRAP_M;
-      let py = mod(sy[i] + WRAP_M - L.drift * 0.85 * dr - L.par * par * (sY - 1.4 * scrollTarget.climb), domH) - WRAP_M;
-      px += Math.sin(wob[i] + dr * 0.15) * 1.6; py += Math.cos(wob[i] * 1.3 + dr * 0.12) * 1.6;
+      let px = mod(sx[i]! + WRAP_M - L.drift * 0.5 * dr, domW) - WRAP_M;
+      let py = mod(sy[i]! + WRAP_M - L.drift * 0.85 * dr - L.par * par * (sY - 1.4 * scrollTarget.climb), domH) - WRAP_M;
+      px += Math.sin(wob[i]! + dr * 0.15) * 1.6; py += Math.cos(wob[i]! * 1.3 + dr * 0.12) * 1.6;
       // the planet's approach swells the layers about it
       const zk = 1 + (sc - 1) * L.zoom;
       px = pcx + (px - pcx) * zk; py = pcy + (py - pcy) * zk;
 
       // envelope: planet field, rocket field, with noise on the radius so the boundary is irregular
       // (distances are a square root of the squares here, not Math.hypot, which puts its numbers on the heap: see `noise`)
-      NOISE[0] = px / 90 + 3.1 * layerOf[i]; NOISE[1] = py / 90 + t * 0.018;
+      NOISE[0] = px / 90 + 3.1 * layerOf[i]!; NOISE[1] = py / 90 + t * 0.018;
       noise();
-      const nz = NOISE[2] - 0.5;
+      const nz = NOISE[2]! - 0.5;
       const ex = (px - pcx) / (Rx * L.reach), ey = (py - pcy) / (Ry * L.reach);
       const dP = Math.sqrt(ex * ex + ey * ey) * (1 + ENV_NOISE * nz * 2);
       let env = (1 - smooth(0.2, 1.0, dP)) * wP;
@@ -580,16 +580,16 @@ export function mountStarfield(ignore?: string): Starfield | null {
       const m = maskAt(px, py);
       const clear = 1 - smooth(MASK_LO, MASK_HI, m);
       // density: a per-star threshold, soft
-      const dn = smooth(rank[i] - 0.05, rank[i] + 0.05, dens);
-      let alpha = base[i] * env * clear * dn;
+      const dn = smooth(rank[i]! - 0.05, rank[i]! + 0.05, dens);
+      let alpha = base[i]! * env * clear * dn;
       starA[i] = alpha;
       // burn: nearby stars brighten
       let bright = 1;
       if (burn > 0.01 && rf) { const bx = px - rcx, by = py - rcy, dd = Math.sqrt(bx * bx + by * by); bright += BURN_GAIN * burn * (1 - smooth(0, BURN_R, dd)); }
-      const p = pulse[i];
+      const p = pulse[i]!;
       alpha = Math.min(1, alpha * bright * (1 + FLARE_GAIN * p));
       let flare = sparkle[i] ? 0.9 + 0.1 * p : p * 0.95;
-      let sz = size[i] * (1 + FLARE_GROW * p) * (sparkle[i] ? 1 : 1) * (1 + 0.25 * (bright - 1));
+      let sz = size[i]! * (1 + FLARE_GROW * p) * (sparkle[i] ? 1 : 1) * (1 + 0.25 * (bright - 1));
       // the star the ship is passing in front of: a little bigger and darker for the moment, still off the text
       if (i === passI) { const m = sky.starPass * detailAt(starPass.track, t * 1000 - passT0); alpha += (starPass.alpha * clear - alpha) * m; sz += (starPass.diameterPx - sz) * m; flare *= 1 - m; }
       // world position under the camera model: screen = centre + (X, -Y) * camD / (camD - z), so X = (px - cx) (camD - z) / camD
@@ -630,11 +630,11 @@ export function mountStarfield(ignore?: string): Starfield | null {
     }
     // the meteor: its dots follow the head down its line; when it is over they go back to nothing
     if (metT0 >= 0) {
-      const e = ms - metT0, over = e >= METEOR_MS || e < 0, f = (camD - LAYERS[farMeteor.layer].z) / camD;
+      const e = ms - metT0, over = e >= METEOR_MS || e < 0, f = (camD - LAYERS[farMeteor.layer]!.z) / camD;
       for (let j = 0; j < farMeteor.count; j++) {
         const o = N + j;
         meteorDot(e, j, dot);
-        posA[o * 3] = (metX + dot.x - pcx) * f; posA[o * 3 + 1] = -(metY + dot.y - pcy) * f; posA[o * 3 + 2] = LAYERS[farMeteor.layer].z;
+        posA[o * 3] = (metX + dot.x - pcx) * f; posA[o * 3 + 1] = -(metY + dot.y - pcy) * f; posA[o * 3 + 2] = LAYERS[farMeteor.layer]!.z;
         sizeA[o] = dot.size; alphaA[o] = over ? 0 : dot.alpha; flareA[o] = 0;
       }
       if (over) metT0 = -1;
@@ -738,18 +738,18 @@ export function mountStarfield(ignore?: string): Starfield | null {
     pin: (v: number | null) => { pin = v; cancelAnimationFrame(raf); raf = 0; step(performance.now()); },
     force: (v: boolean) => { force = v; wake(); },
     /** Active twinkle slots now: [star index, progress 0..1]. */
-    twinkles: () => tw.filter((s) => s.i >= 0).map((s) => [s.i, +(((pin ?? clock) - s.t0) / s.dur).toFixed(2), +alphaA[s.i].toFixed(2), +s.t0.toFixed(3), +s.dur.toFixed(3)]),
+    twinkles: () => tw.filter((s) => s.i >= 0).map((s) => [s.i, +(((pin ?? clock) - s.t0) / s.dur).toFixed(2), +alphaA[s.i]!.toFixed(2), +s.t0.toFixed(3), +s.dur.toFixed(3)]),
     clock: () => clock,
     /** Twinkling stars that are actually drawn (alpha above the floor). */
-    twinklesVisible: (floor = 0.05) => tw.filter((s) => s.i >= 0 && alphaA[s.i] > floor).length,
+    twinklesVisible: (floor = 0.05) => tw.filter((s) => s.i >= 0 && alphaA[s.i]! > floor).length,
     /** How many stars are drawn (alpha above the given floor) and the total alpha mass. */
-    visible: (floor = 0.04) => { let n = 0; for (let i = 0; i < N; i++) if (alphaA[i] > floor) n++; return n; },
+    visible: (floor = 0.04) => { let n = 0; for (let i = 0; i < N; i++) if (alphaA[i]! > floor) n++; return n; },
     /** Alpha of the stars whose centre falls in the given window rects, drawn now: the clearance test. */
     overRects: (rects: { left: number; top: number; right: number; bottom: number }[], floor = 0.004) => {
       const x0w = vw - W; let hits = 0;
       for (let i = 0; i < N; i++) {
-        if (alphaA[i] <= floor) continue;
-        const px = scrX[i] + x0w, py = scrY[i];
+        if (alphaA[i]! <= floor) continue;
+        const px = scrX[i]! + x0w, py = scrY[i]!;
         for (const r of rects) if (px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) { hits++; break; }
       }
       return hits;
@@ -765,10 +765,10 @@ export function mountStarfield(ignore?: string): Starfield | null {
         let n = 0;
         const xa = Math.max(0, Math.floor((r.left - x0w) * kx)), xb = Math.min(bw - 1, Math.ceil((r.right - x0w) * kx));
         const ya = Math.max(0, Math.floor(r.top * ky)), yb = Math.min(bh - 1, Math.ceil(r.bottom * ky));
-        for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) if (buf[((bh - 1 - y) * bw + x) * 4 + 3] > a) n++;
+        for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) if (buf[((bh - 1 - y) * bw + x) * 4 + 3]! > a) n++;
         per.push(n); total += n;
       }
-      let all = 0; for (let i = 3; i < buf.length; i += 4) if (buf[i] > a) all++;
+      let all = 0; for (let i = 3; i < buf.length; i += 4) if (buf[i]! > a) all++;
       return { total, per, allVisiblePixels: all };
     },
     boxes: () => boxes.length,
@@ -786,7 +786,7 @@ export function mountStarfield(ignore?: string): Starfield | null {
       return cv.toDataURL('image/png');
     },
     /** Window-px centres of the stars drawn (alpha above the floor), with size and alpha: for elementFromPoint spot checks. */
-    positions: (floor = 0.004) => { const x0w = vw - W, o: number[][] = []; for (let i = 0; i < N; i++) if (alphaA[i] > floor) o.push([+(scrX[i] + x0w).toFixed(1), +scrY[i].toFixed(1), +sizeA[i].toFixed(1), +alphaA[i].toFixed(3), i]); return o; },
+    positions: (floor = 0.004) => { const x0w = vw - W, o: number[][] = []; for (let i = 0; i < N; i++) if (alphaA[i]! > floor) o.push([+(scrX[i]! + x0w).toFixed(1), +scrY[i]!.toFixed(1), +sizeA[i]!.toFixed(1), +alphaA[i]!.toFixed(3), i]); return o; },
   };
   // Dev hooks for the rare events. `starPass`: put an ordinary star of the right layer where the ship will be and start the pass now (false: the ship is not out).
   // `meteor`: run it now (false: no room for it); `events`: where both stand.
@@ -796,9 +796,9 @@ export function mountStarfield(ignore?: string): Starfield | null {
       if (!rf || passI >= 0) return false;
       const s = starPass.aheadMs / 1000, tx = ahead(rpx, rvx, rax, s, V_LAG), ty = ahead(rpy, rvy, ray, s, V_LAG);
       let c = -1, bd = Infinity;
-      for (let i = PASS_0; i < PASS_1; i++) { const d = Math.hypot(scrX[i] - tx, scrY[i] - ty); if (!sparkle[i] && tint[i] !== 2 && size[i] < 2.1 && alphaA[i] > 0.2 && d < bd) { bd = d; c = i; } }
+      for (let i = PASS_0; i < PASS_1; i++) { const d = Math.hypot(scrX[i]! - tx, scrY[i]! - ty); if (!sparkle[i] && tint[i] !== 2 && size[i]! < 2.1 && alphaA[i]! > 0.2 && d < bd) { bd = d; c = i; } }
       if (c < 0) return false;
-      sx[c] += tx - scrX[c]; sy[c] += ty - scrY[c];
+      sx[c]! += tx - scrX[c]!; sy[c]! += ty - scrY[c]!;
       passI = c; passT0 = (pin ?? clock) * 1000;
       return { star: c, moved: +bd.toFixed(1), speed: +Math.hypot(rvx, rvy).toFixed(1), at: [+(tx + vw - W).toFixed(1), +ty.toFixed(1)] };
     },
